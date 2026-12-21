@@ -2,7 +2,7 @@
 //
 //   SMOKE_DIST       the assembled static assets (backend/build_site.py --out), default ../dist
 //   CHROME_PATH      a Chrome or Chromium binary (CI: /usr/bin/google-chrome)
-//   SITE_THEMES_DIR  a checkout of akshayDev17/site-themes: serve the site through
+//   SITE_THEMES_DIR  a checkout of akshaydev17-portfolio-apps/site-themes: serve the site through
 //                    the atlas Worker and the real site-shell in `wrangler dev`
 //                    instead (shell-contract/session.mjs; it serves ../dist), so
 //                    every page is composed as in production, with /_site/*
