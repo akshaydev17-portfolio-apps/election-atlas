@@ -18,7 +18,7 @@ outline (Natural Earth, public domain) filled with its flag (flag-icons, MIT), b
 at build time as WebP (`frontend/landing/`). The page self-hosts one Newsreader subset that
 covers Latin Extended-A, so an accented name never pulls a second font file.
 
-The shared site theme comes from site-shell (`akshayDev17/site-themes`, `shell/`). The Worker binds
+The shared site theme comes from site-shell (`akshaydev17-portfolio-apps/site-themes`, `shell/`). The Worker binds
 it as `SHELL` and passes each of the five pages' HTML (the four atlas pages and the country list)
 through its `compose()`, which adds the theme's boot script and tokens right after
 `<meta charset>`, and fills the `<site-slot name="site-path">` at the top of each page's masthead
@@ -81,7 +81,7 @@ The publisher allow-list lives in one place, `countries/<CC>/sources.json` (toda
 
 | workflow | trigger | does |
 |---|---|---|
-| `ci.yml` | pull request, push | gate tests, Worker tests, the full JSON → D1 → JSON round trip in a local SQLite, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site), and the Worker with `akshayDev17/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, then the browser smoke again through it); the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below |
+| `ci.yml` | pull request, push | gate tests, Worker tests, the full JSON → D1 → JSON round trip in a local SQLite, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site), and the Worker with `akshaydev17-portfolio-apps/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, then the browser smoke again through it); the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below |
 | `r2-upload.yml` | manual | uploads every manifest-listed PDF of the pinned commit to R2, verifying sha256 before and after |
 | `d1-import.yml` | manual, `day` = 1 or 2 | applies migrations, then imports one day (1: assembly, cabinets, by-elections; 2: Lok Sabha), printing D1's rows written; the free plan allows 100,000 a day |
 | `deploy.yml` | manual, and automatically after a passing push to main | builds the frontend, exports D1, diffs it against the committed JSON, derives the country list from that D1, runs the gate, deploys the Worker, and smoke-tests the preview (including the old address's redirect, the country list, and that every page is composed by site-shell) |

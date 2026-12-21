@@ -1,5 +1,5 @@
 // <site-theme-picker>: the shared theme picker. site-shell's composed <head>
-// links the script that defines it (akshayDev17/site-themes, shell/); without
+// links the script that defines it (akshaydev17-portfolio-apps/site-themes, shell/); without
 // site-shell it stays an empty, unstyled element.
 import type { DetailedHTMLProps, HTMLAttributes } from 'react';
 

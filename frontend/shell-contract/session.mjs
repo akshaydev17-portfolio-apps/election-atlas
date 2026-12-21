@@ -18,7 +18,7 @@ const wrangler = join(frontend, 'node_modules/.bin/wrangler');
 export const APP = join(backend, 'wrangler.jsonc');
 /** Test only: a site-shell whose compose() always rejects. */
 export const THROWING_SHELL = join(here, 'throwing-shell.jsonc');
-/** The checkout of akshayDev17/site-themes named by SITE_THEMES_DIR, if any. */
+/** The checkout of akshaydev17-portfolio-apps/site-themes named by SITE_THEMES_DIR, if any. */
 export const siteThemes = process.env.SITE_THEMES_DIR ? resolve(process.env.SITE_THEMES_DIR) : null;
 export const SHELL = siteThemes && join(siteThemes, 'shell/wrangler.jsonc');
 /** The assembled site the atlas Worker serves (backend/build_site.py --out dist). */

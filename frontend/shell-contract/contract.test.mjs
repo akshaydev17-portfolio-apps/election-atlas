@@ -2,7 +2,7 @@
 // one `wrangler dev` session over the assembled site, with no Cloudflare
 // account. It needs the assembled site in dist/ (`npm run build`, then
 // `python3 backend/build_site.py --out dist --db <D1 copy>`) and a checkout of
-// akshayDev17/site-themes:
+// akshaydev17-portfolio-apps/site-themes:
 //
 //   SITE_THEMES_DIR=/path/to/site-themes npm run test:shell
 import assert from 'node:assert/strict';
@@ -46,7 +46,7 @@ const TAILS = {
 
 let build, assetBase, apps;
 before(async () => {
-  assert.ok(siteThemes, 'set SITE_THEMES_DIR to a checkout of akshayDev17/site-themes');
+  assert.ok(siteThemes, 'set SITE_THEMES_DIR to a checkout of akshaydev17-portfolio-apps/site-themes');
   assert.ok(existsSync(SHELL), `no site-shell config at ${SHELL}`);
   assert.ok(existsSync(join(SITE, 'index.html')), 'no assembled site: run `npm run build` and backend/build_site.py first');
   build = JSON.parse(readFileSync(join(siteThemes, 'shell/generated/build.json'), 'utf8'));
