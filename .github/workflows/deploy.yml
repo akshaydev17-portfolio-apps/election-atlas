@@ -1,20 +1,76 @@
 name: Deploy
 
-# Builds the Next.js frontend, exports the atlas's data files from D1, refuses to
-# deploy unless they are what the pinned github.io commit committed and the
-# provenance gate passes over both the export and D1 itself, then deploys the
-# Worker. The atlas is served at /elections/india/ and the country list, derived
-# from D1, at /elections/; the old address /work/election-atlas/* answers 308 to
-# the atlas. The config carries no routes: the four live routes are attached
-# outside it by portfolio-app.
+# Deploys the Worker to one environment. The steps and their order are the same
+# for both; only what they point at differs.
 #
-# The deploy only reads D1. It never applies a migration (the Import into D1
-# workflow does). Its last step prints what it read, in D1's own numbers
-# (backend/d1/rows_read.py).
+# - preprod: the Worker election-atlas-preprod (backend/wrangler.jsonc,
+#   env.preprod), on preprod.akshayprabhakant.com/elections* and
+#   /work/election-atlas*, behind the one Cloudflare Access app that covers that
+#   whole hostname. Its D1 database is election-atlas-preprod and its bucket
+#   election-atlas-docs-preprod. Runs from main only.
+# - production: the live Worker election-atlas, on akshayprabhakant.com, with
+#   the D1 database election-atlas and the bucket election-atlas-docs.
+#
+# ci.yml calls this workflow twice after the tests pass on a push to main:
+# preprod, and when that is green, production. A manual run takes one of them.
+#
+# Steps, in this order:
+#  1. Guard: the environment is one of the two; preprod runs from main only; both
+#     deploy secrets are set and, for preprod, both values of the service token
+#     that step 9 needs. Every database and bucket name the later steps use
+#     is read from the Worker config for this environment
+#     (backend/worker_config.py), never written in a step.
+#  2. check-env: refuses a config whose pre-prod environment could touch a live
+#     resource (wrangler copies the live routes into an environment that does
+#     not state its own).
+#  3. preprod only, check-access: refuses to deploy unless one Access app guards
+#     the whole pre-prod hostname with the sign-in policy and has no Bypass.
+#     Asked of the Cloudflare API, before anything is deployed.
+#  4. preprod only, seed: replaces election-atlas-preprod with a copy of the live
+#     database, on every run (one export of election-atlas, a rewrite of the
+#     twin). So whatever was imported into the live database reaches pre-prod
+#     here, and an import made only into pre-prod is lost here.
+#  5. preprod only, migrate: applies the migrations the live database, and so the
+#     copy, does not have yet: the restore point, the migration, D1's foreign-key
+#     check and each table's rows before and after. When one is pending the
+#     tool copies the live database a second time first.
+#     The production job has neither step 4 nor step 5: it reads election-atlas
+#     and never writes it. A migration reaches the live database through the
+#     "Import into D1" workflow.
+#  6. Exports this environment's database, refuses to go on unless the data
+#     files written from it are what the pinned github.io commit committed,
+#     builds the frontend, assembles the site, and runs the provenance gate over
+#     the export and over the database itself.
+#  7. wrangler deploy, with the commit as the version's tag and message.
+#  8. verify-deploy: Cloudflare must say the Worker is running this commit.
+#  9. The smoke check at the deployment's own address (backend/smoke.py <base
+#     URL>), then the provenance gate over what that address serves.
+#     production: the live Worker's workers.dev address.
+#     preprod: https://preprod.akshayprabhakant.com, with the Access service
+#     token "preprod-checks".
+# 10. What the run read from this environment's database, in D1's own numbers
+#     (backend/d1/rows_read.py). For preprod that is the twin: step 4's read of
+#     the live database is not in it.
+#
+# Steps 2, 3, 4, 5 and 8 are the portfolio-app tool's actions
+# (akshaydev17-portfolio-apps/my-skills-package), the same for every app.
+#
+# GitHub environments `preprod` and `production`, each with the secrets
+# CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (the same narrow deploy token);
+# `preprod` also holds CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET, the
+# service token. `portfolio-app bootstrap --env preprod` creates `preprod` and
+# sets all four. No job outside this workflow may declare `environment: preprod`:
+# the tool's release gate reads GitHub's newest preprod deployment record for a
+# commit, and any job with that environment makes one.
 
 on:
   workflow_dispatch:
     inputs:
+      environment:
+        description: 'Where to deploy: preprod (preprod.akshayprabhakant.com, from main only) or production (the live site)'
+        type: choice
+        options: [preprod, production]
+        default: preprod
       pending_ok:
         description: 'Deploy before every import day has run: list the data files D1 does not hold yet as pending (the pages show "not available yet") instead of failing'
         type: boolean
@@ -23,6 +79,10 @@ on:
   # by itself; the same gates run, with pending_ok false.
   workflow_call:
     inputs:
+      environment:
+        description: 'preprod or production'
+        type: string
+        required: true
       pending_ok:
         description: 'Deploy before every import day has run: list the data files D1 does not hold yet as pending (the pages show "not available yet") instead of failing'
         type: boolean
@@ -37,17 +97,53 @@ env:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    # One deploy at a time, never cancelled halfway, whether this workflow was
-    # dispatched by hand or called from ci.yml.
+    # One deploy per environment at a time, never cancelled halfway, whether this
+    # workflow was dispatched by hand or called from ci.yml. A pre-prod run of
+    # "Import into D1" is in the pre-prod group too: both write the twin. GitHub
+    # keeps only one more run of a group pending, and a newer pending run replaces
+    # an older one. So a newer deploy or import can cancel a merge's pending
+    # pre-prod deploy, and with it that merge's live deploy, and a deploy can
+    # cancel a pending import. A cancelled run shows as cancelled. Re-run a
+    # cancelled deploy only if no newer merge has deployed since: the newer deploy
+    # already contains its commit, and a re-run would put the older commit back
+    # over it. A cancelled import is simply run again.
     concurrency:
-      group: deploy
+      group: deploy-${{ inputs.environment }}
       cancel-in-progress: false
-    environment: production
+    environment: ${{ inputs.environment }}
     env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      DOMAIN: akshayprabhakant.com
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
+      - name: Guard
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_ID || '' }}
+          CF_ACCESS_CLIENT_SECRET: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_SECRET || '' }}
+        run: |
+          case "$ENVIRONMENT" in
+            preprod | production) ;;
+            *) echo "::error title=Not deployed::environment must be preprod or production, not '$ENVIRONMENT'."; exit 1 ;;
+          esac
+          if [ "$ENVIRONMENT" = preprod ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error title=Not deployed::Pre-prod is deployed from main only, so it always equals one commit of main; this run is on $GITHUB_REF."
+            exit 1
+          fi
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error title=Not deployed::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must both be set in the $ENVIRONMENT environment. For preprod, 'portfolio-app bootstrap --env preprod --repo $GITHUB_REPOSITORY' creates the environment and sets both."
+            exit 1
+          fi
+          if [ "$ENVIRONMENT" = preprod ] && { [ -z "$CF_ACCESS_CLIENT_ID" ] || [ -z "$CF_ACCESS_CLIENT_SECRET" ]; }; then
+            echo "::error title=Not deployed::CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET must both be set in the preprod environment: without the service token this run could not check the pages it deploys. 'portfolio-app bootstrap --env preprod --repo $GITHUB_REPOSITORY' sets both."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
+      - name: The names this environment's steps use, from the Worker config
+        run: |
+          python3 backend/worker_config.py "$ENVIRONMENT" | tee -a "$GITHUB_ENV"
+          test "${PIPESTATUS[0]}" = 0
       - name: Read the pinned atlas source
         id: src
         run: |
@@ -73,31 +169,73 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Refuse a Worker config with routes
-        run: python3 backend/check_no_routes.py backend/wrangler.jsonc
+      # The Worker's live routes are attached outside its config, so its two live
+      # prefixes are given here; with them given, a config that states routes at
+      # its top level is refused too.
+      - name: Refuse a config whose pre-prod environment could touch a live resource
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v1
+        with:
+          domain: ${{ env.DOMAIN }}
+          path: |
+            /elections
+            /work/election-atlas
       - name: Refuse to run before the database id is committed
         run: |
           if grep -q REPLACE_AFTER_d1_create backend/wrangler.jsonc; then
             echo "::error::backend/wrangler.jsonc still has the D1 placeholder"; exit 1
           fi
 
+      - name: Refuse to deploy unless the pre-prod hostname is behind its sign-in app (preprod)
+        if: env.ENVIRONMENT == 'preprod'
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-access@v1
+        with:
+          env: preprod
+          domain: ${{ env.DOMAIN }}
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      # Pre-prod only, on every run. The action takes no environment: it reads the
+      # live database, writes only its twin, and prints table and row counts.
+      - name: Replace the pre-prod database with a copy of the live one (preprod)
+        if: env.ENVIRONMENT == 'preprod'
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/seed@v1
+        with:
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      # Pre-prod only. `env: preprod` is written out, not taken from the input, so
+      # this step can never be handed the live database: the production job
+      # applies no migration. When one is pending, the tool copies the live
+      # database again before it applies it.
+      - name: Apply pending migrations to the pre-prod database (preprod)
+        if: env.ENVIRONMENT == 'preprod'
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/migrate@v1
+        with:
+          env: preprod
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
       # D1's analytics for the database (the 24-hour figures `wrangler d1 info`
-      # shows), taken before this deploy reads a row; the last step takes them again.
+      # shows), taken before the export below; the last step takes them again. For
+      # preprod they are the twin's, after the copy and the migrations.
       # A failure here is reported there as a warning and does not stop the deploy.
-      - name: D1's analytics before this deploy reads anything
+      - name: D1's analytics before the export
         working-directory: backend
         run: |
-          $WRANGLER d1 info election-atlas --json > ../d1-info-before.json \
+          # shellcheck disable=SC2086
+          $WRANGLER d1 info "$D1_DATABASE" $WRANGLER_ENV --json > ../d1-info-before.json \
             || echo "::warning::wrangler d1 info failed; the rows-read report will say the analytics are missing"
 
       - name: Export D1
         working-directory: backend
         run: |
-          $WRANGLER d1 export election-atlas --remote --output ../d1.sql --skip-confirmation
+          # shellcheck disable=SC2086
+          $WRANGLER d1 export "$D1_DATABASE" $WRANGLER_ENV --remote --output ../d1.sql --skip-confirmation
           python3 -c "import sqlite3; c = sqlite3.connect('../d1.sqlite'); c.executescript(open('../d1.sql').read()); c.commit()"
 
       - name: Write the data files from D1 and diff them against the committed JSON
         run: |
+          echo "exported from the D1 database $D1_DATABASE"
           python3 backend/d1/export.py --db d1.sqlite --out exported \
             --compare atlas-source/work/election-atlas/data --overlay countries/IN/inputs
 
@@ -128,7 +266,8 @@ jobs:
       - name: Provenance gate, asked of D1 directly
         working-directory: backend
         run: |
-          $WRANGLER d1 execute election-atlas --remote --json --command "
+          # shellcheck disable=SC2086
+          $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --json --command "
             SELECT
               (SELECT count(*) FROM term WHERE provenance <> 'published' OR source_id IS NULL)
             + (SELECT count(*) FROM document WHERE provenance <> 'published' OR source_id IS NULL)
@@ -171,58 +310,59 @@ jobs:
           echo "assets: $n files, $big over 25 MiB"
           test "$n" -lt 20000 && test "$big" = 0
 
-      - name: Deploy the Worker (no routes)
+      # The version carries the commit as its tag, so what is running can be read
+      # back from Cloudflare. For preprod the two routes in env.preprod are
+      # attached by this step; the live Worker's config has no routes to attach.
+      - name: Deploy the Worker
         working-directory: backend
-        run: $WRANGLER deploy | tee ../deploy.log
-
-      - name: Smoke test the preview
-        env:
-          PENDING_OK: ${{ inputs.pending_ok }}
         run: |
-          base=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)
-          echo "preview: $base/elections/india/"
-          test -n "$base"
-          echo "$base" > preview-base.txt
-          # A new deploy can take a few seconds to answer on workers.dev: wait for the
-          # atlas root (up to 2 minutes) before judging anything.
-          for _ in $(seq 1 24); do
-            [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/elections/india/")" = 200 ] && break
-            sleep 5
-          done
-          for p in "" data/manifest.json data/availability.json data/results/ac/IN-UP/2022.json state/ mp/ mla/; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "$base/elections/india/$p")
-            echo "$code /elections/india/$p"; test "$code" = 200
-          done
-          # the old address answers a permanent redirect to the same URL here, query kept
-          want="$base/elections/india/state/?s=IN-UP&y=2024"
-          got=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$base/work/election-atlas/state/?s=IN-UP&y=2024")
-          echo "$got /work/election-atlas/state/?s=IN-UP&y=2024"; test "$got" = "308 $want"
-          # the country list: /elections answers 308 to it, it lists India (D1 holds
-          # its published result and its page exists; with pending_ok, D1 may list no
-          # country yet and the page says "not available yet"), and its search index answers
-          got=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$base/elections?page=1")
-          echo "$got /elections?page=1"; test "$got" = "308 $base/elections/?page=1"
-          code=$(curl -s -o list.html -w '%{http_code}' "$base/elections/")
-          echo "$code /elections/"; test "$code" = 200
-          grep -q '<a class="btn" href="/elections/india/">Open India</a>' list.html \
-            || { test "$PENDING_OK" = true && grep -q 'Not available yet' list.html && ! grep -q '<article' list.html; }
-          code=$(curl -s -o /dev/null -w '%{http_code}' "$base/elections/index.json")
-          echo "$code /elections/index.json"; test "$code" = 200
-          # every page passes through site-shell (the SHELL binding), and the picker
-          # script it links at the shared /_site/ path answers on the site, where
-          # akshayprabhakant.com/_site/* is routed to site-shell
-          for p in "" state/ mp/ mla/; do
-            shell=$(curl -s -D - -o page.html "$base/elections/india/$p" | tr -d '\r' | sed -n 's/^x-site-shell: //Ip')
-            echo "x-site-shell: $shell /elections/india/$p"; test -n "$shell"
-          done
-          shell=$(curl -s -D - -o /dev/null "$base/elections/" | tr -d '\r' | sed -n 's/^x-site-shell: //Ip')
-          echo "x-site-shell: $shell /elections/"; test -n "$shell"
-          js=$(grep -oE '"/_site/[0-9a-f]{12}/site\.js"' page.html | tr -d '"' | head -1)
-          code=$(curl -s -o /dev/null -w '%{http_code}' "https://akshayprabhakant.com$js")
-          echo "$code $js"; test -n "$js" && test "$code" = 200
+          set -o pipefail
+          # shellcheck disable=SC2086
+          $WRANGLER deploy $WRANGLER_ENV --tag "$GITHUB_SHA" --message "$GITHUB_SHA" | tee ../deploy.log
 
-      - name: Provenance gate over what the preview serves
-        run: python3 tools/check_provenance.py dist/elections/india/data --remote "$(cat preview-base.txt)/elections/india/"
+      - name: Cloudflare must say the Worker is running this commit
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/verify-deploy@v1
+        with:
+          env: ${{ env.ENVIRONMENT }}
+          sha: ${{ github.sha }}
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      # Where the deployment answers. The live Worker's workers.dev address is
+      # public. The pre-prod host is behind the sign-in gate, which a runner passes
+      # with the service token the Guard step required.
+      - name: The address to check
+        id: target
+        run: |
+          if [ "$ENVIRONMENT" = production ]; then
+            base=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)
+            test -n "$base" || { echo "::error::no workers.dev address in wrangler's output"; exit 1; }
+            { echo "base=$base"; echo "site=https://$DOMAIN"; echo "shell=live"; } >> "$GITHUB_OUTPUT"
+          else
+            { echo "base=https://preprod.$DOMAIN"; echo "site=https://preprod.$DOMAIN"; echo "shell=preprod"; } >> "$GITHUB_OUTPUT"
+          fi
+
+      # The service token's two values are given to the two steps below, as to the
+      # Guard step, only in the preprod job. Each sends them to the pre-prod host and to no other,
+      # and follows no redirect off it.
+      - name: Smoke-check the deployment at its own address
+        env:
+          BASE: ${{ steps.target.outputs.base }}
+          SITE: ${{ steps.target.outputs.site }}
+          SHELL_KIND: ${{ steps.target.outputs.shell }}
+          PENDING_OK: ${{ inputs.pending_ok && '--pending-ok' || '' }}
+          CF_ACCESS_CLIENT_ID: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_ID || '' }}
+          CF_ACCESS_CLIENT_SECRET: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_SECRET || '' }}
+        run: |
+          # shellcheck disable=SC2086
+          python3 backend/smoke.py "$BASE" --site "$SITE" --shell "$SHELL_KIND" $PENDING_OK
+
+      - name: Provenance gate over what the deployment serves
+        env:
+          BASE: ${{ steps.target.outputs.base }}
+          CF_ACCESS_CLIENT_ID: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_ID || '' }}
+          CF_ACCESS_CLIENT_SECRET: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_SECRET || '' }}
+        run: python3 tools/check_provenance.py dist/elections/india/data --remote "$BASE/elections/india/"
 
       # What this deploy read from D1, in D1's own numbers: each query's response
       # metadata, and the database's analytics before and after (the only figure
@@ -230,7 +370,8 @@ jobs:
       - name: D1 rows read by this deploy
         working-directory: backend
         run: |
-          $WRANGLER d1 info election-atlas --json > ../d1-info-after.json \
+          # shellcheck disable=SC2086
+          $WRANGLER d1 info "$D1_DATABASE" $WRANGLER_ENV --json > ../d1-info-after.json \
             || echo "::warning::wrangler d1 info failed; the analytics at the end of the deploy are missing"
           python3 d1/rows_read.py --before ../d1-info-before.json --after ../d1-info-after.json \
             --query "provenance gate=../d1-gate.json"

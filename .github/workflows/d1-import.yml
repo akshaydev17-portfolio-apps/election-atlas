@@ -1,8 +1,12 @@
 name: Import into D1
 
-# The first import of the published atlas data into the election-atlas D1
-# database, split over two UTC days to stay under the free plan's 100,000 rows
-# written per day (backend/d1/ingest.py):
+# The import of the published atlas data into one environment's D1 database:
+# `preprod` writes election-atlas-preprod, `production` writes election-atlas,
+# the live one. The steps are the same for both; every database name in them is
+# read from the Worker config for the chosen environment
+# (backend/worker_config.py). The import is split over two UTC days, which kept
+# the first one under the free plan's 100,000 rows written per day
+# (backend/d1/ingest.py):
 #
 #   day 1  assembly results, councils of ministers, Lok Sabha by-elections
 #   day 2  Lok Sabha general elections
@@ -12,16 +16,49 @@ name: Import into D1
 # missing), validates every record (harvest/validate.py) before any SQL
 # exists, and prints D1's own rows-written count for the import.
 #
-# This is the only workflow that writes to D1, so it is also how a migration
-# reaches it: with every document already in D1 a run applies the outstanding
+# This is the only workflow that writes to the live database, and only when it
+# is run by hand with `production`. So it is also how a migration reaches the
+# live database: with every document already in D1 a run applies the outstanding
 # migrations and imports nothing. Before it writes anything it prints the Time
 # Travel bookmark of the database as it stands, which is the point to restore to:
 #
-#   npx wrangler d1 time-travel restore election-atlas --bookmark=<that bookmark>
+#   npx wrangler d1 time-travel restore <database> --bookmark=<that bookmark>
+#
+# The migrations are applied by the portfolio-app tool's `migrate` action, the
+# same step for both environments. With `preprod`, when a migration is pending,
+# it first replaces election-atlas-preprod with a copy of the live database (a
+# read of election-atlas), so the migration and the import that follows run on
+# today's data. A pre-prod run is from main only, like a pre-prod deploy, so no
+# branch's migration reaches the shared pre-prod database.
+#
+# What a pre-prod run imports lasts until the next pre-prod deploy, which
+# replaces election-atlas-preprod with a copy of the live database. For the same
+# reason a merge that bumps backend/atlas-source.json and carries no migration
+# needs only the `production` import, run from the branch before the merge.
+#
+# A merge that carries a migration goes the other way round, because a
+# `production` run from its branch would apply the migration to the live database
+# before pre-prod has rehearsed it: merge first; the merge's pre-prod job
+# rehearses the migration on a copy of the live database; then run this workflow
+# from main with `production`; then re-run the live deploy job if it failed, and
+# only if no newer merge has deployed since. A data bump that also needs a
+# migration goes in as two merges, the migration first. Nothing enforces this
+# order.
+#
+# The job's GitHub environment is `production` for both: it holds the same
+# narrow deploy token as `preprod`, and no job outside deploy.yml may declare
+# `environment: preprod` (the tool's release gate reads GitHub's newest preprod
+# deployment record for a commit, and any job with that environment makes one).
 
 on:
   workflow_dispatch:
     inputs:
+      environment:
+        description: 'Which database to write: preprod (election-atlas-preprod, from main only) or production (election-atlas, the live one)'
+        required: true
+        type: choice
+        options: [preprod, production]
+        default: preprod
       day:
         description: 'Import day (1: assembly, cabinets, by-elections; 2: Lok Sabha)'
         required: true
@@ -39,8 +76,17 @@ on:
 permissions:
   contents: read
 
+# One writer per database at a time. A pre-prod run shares the pre-prod deploy's
+# group: that deploy replaces the twin with a copy of the live database.
+# GitHub runs one run of a group at a time and keeps only one more pending: a
+# newer pending run replaces an older one. So this run can cancel a merge's
+# pending pre-prod deploy, and with it that merge's live deploy, and a newer
+# deploy or import can cancel this one while it is pending. A cancelled run shows
+# as cancelled. A cancelled import is simply run again. Re-run a cancelled deploy
+# only if no newer merge has deployed since: the newer deploy already contains
+# its commit, and a re-run would put the older commit back over it.
 concurrency:
-  group: d1-write
+  group: ${{ inputs.environment == 'preprod' && 'deploy-preprod' || 'd1-write' }}
   cancel-in-progress: false
 
 env:
@@ -49,18 +95,36 @@ env:
 jobs:
   import:
     runs-on: ubuntu-latest
+    # Always `production`, whichever database is written: see the header.
     environment: production
     defaults:
       run:
         working-directory: backend
     env:
+      ENVIRONMENT: ${{ inputs.environment }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       DAY: ${{ inputs.day }}
       YEARS: ${{ inputs.years }}
       MAX_ROWS: ${{ inputs.max_rows }}
     steps:
+      - name: Guard
+        working-directory: .
+        run: |
+          case "$ENVIRONMENT" in
+            preprod | production) ;;
+            *) echo "::error title=Nothing imported::environment must be preprod or production, not '$ENVIRONMENT'."; exit 1 ;;
+          esac
+          if [ "$ENVIRONMENT" = preprod ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error title=Nothing imported::The pre-prod database is written from main only; this run is on $GITHUB_REF."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
+      - name: The names this environment's steps use, from the Worker config
+        run: |
+          python3 worker_config.py "$ENVIRONMENT" | tee -a "$GITHUB_ENV"
+          test "${PIPESTATUS[0]}" = 0
       - name: Read the pinned atlas source
         id: src
         run: |
@@ -84,15 +148,26 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Refuse a config whose pre-prod environment could touch a live resource
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v1
+        with:
+          domain: akshayprabhakant.com
+          clone: ${{ github.workspace }}
+          path: |
+            /elections
+            /work/election-atlas
       - name: Refuse to run before the database id is committed
         run: |
           if grep -q REPLACE_AFTER_d1_create wrangler.jsonc; then
-            echo "::error::wrangler.jsonc still has the D1 placeholder; run portfolio-app bootstrap --public first."
+            echo "::error::wrangler.jsonc still has the D1 placeholder; run portfolio-app bootstrap first."
             exit 1
           fi
 
       - name: Where the database lives
-        run: $WRANGLER d1 info election-atlas
+        run: |
+          echo "this run writes the D1 database $D1_DATABASE ($ENVIRONMENT)"
+          # shellcheck disable=SC2086
+          $WRANGLER d1 info "$D1_DATABASE" $WRANGLER_ENV
 
       # The database as it stands before this run writes anything. Restoring to this
       # bookmark undoes the run, migrations included (D1 keeps 7 days of history on
@@ -100,15 +175,25 @@ jobs:
       # the run: a restore also takes --timestamp, and this log is timestamped.
       - name: Time Travel bookmark before any write (the rollback point)
         run: |
-          $WRANGLER d1 time-travel info election-atlas \
+          # shellcheck disable=SC2086
+          $WRANGLER d1 time-travel info "$D1_DATABASE" $WRANGLER_ENV \
             || echo "::warning::could not read the Time Travel bookmark; to roll back, restore with --timestamp set to a moment before this step"
 
+      # The tool's step, the same for both databases: the migrations not yet
+      # applied (for preprod, on a fresh copy of the live database), D1's
+      # foreign-key check, and each table's rows before and after.
       - name: Apply migrations
-        run: $WRANGLER d1 migrations apply election-atlas --remote
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/migrate@v1
+        with:
+          env: ${{ inputs.environment }}
+          clone: ${{ github.workspace }}
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       - name: List the documents D1 already holds
         run: |
-          $WRANGLER d1 execute election-atlas --remote --json \
+          # shellcheck disable=SC2086
+          $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --json \
             --command "SELECT path FROM document" > present.json
           jq -r '.[0].results[].path' present.json > present.txt
           echo "documents already in D1: $(wc -l < present.txt)"
@@ -127,13 +212,15 @@ jobs:
       - name: Import
         if: env.empty != '1'
         run: |
-          $WRANGLER d1 execute election-atlas --remote --file "day$DAY.sql" --yes | tee import.log
+          # shellcheck disable=SC2086
+          $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --file "day$DAY.sql" --yes | tee import.log
 
       # One row of scalar subqueries: D1 refuses a compound SELECT of more than a
       # few UNION terms ("too many terms in compound SELECT").
       - name: What D1 now holds
         run: |
-          $WRANGLER d1 execute election-atlas --remote --command "
+          # shellcheck disable=SC2086
+          $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --command "
             SELECT
               (SELECT count(*) FROM document) AS documents,
               (SELECT count(*) FROM source) AS sources,
@@ -156,7 +243,8 @@ jobs:
       # this run migrated or imported. Any row it returns fails the run.
       - name: Foreign keys, checked by D1
         run: |
-          $WRANGLER d1 execute election-atlas --remote --json --command "PRAGMA foreign_key_check" > fk.json \
+          # shellcheck disable=SC2086
+          $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --json --command "PRAGMA foreign_key_check" > fk.json \
             || { cat fk.json; exit 1; }
           jq -c '.[0].meta | {rows_read, rows_written}' fk.json
           n=$(jq '[.[].results[]] | length' fk.json)
@@ -165,4 +253,6 @@ jobs:
 
       # The same 24-hour figures as the first step, after this run's writes.
       - name: D1's usage after this run
-        run: $WRANGLER d1 info election-atlas
+        run: |
+          # shellcheck disable=SC2086
+          $WRANGLER d1 info "$D1_DATABASE" $WRANGLER_ENV

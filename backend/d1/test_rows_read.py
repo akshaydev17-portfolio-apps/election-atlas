@@ -63,7 +63,7 @@ class RowsRead(unittest.TestCase):
             '--query', 'provenance gate=' + self.file('gate.json', GATE)])
         self.assertEqual(code, 0, out)
         self.assertIn('query "provenance gate": 13,819 rows read, 0 written (response metadata)', out)
-        self.assertIn('before this deploy read anything: 898,431 rows read, 120,391 written, 38 read queries', out)
+        self.assertIn('before the export: 898,431 rows read, 120,391 written, 38 read queries', out)
         self.assertIn('at the end of this deploy: 1,018,681 rows read, 120,391 written, 41 read queries', out)
         self.assertIn('difference between the two readings: 120,250 rows read', out)
         self.assertIn('the last 24 hours are 20.4% of that', out)
@@ -88,7 +88,7 @@ class RowsRead(unittest.TestCase):
             '--before', self.file('before.json', ''), '--after', self.file('after.json', no_figures),
             '--query', 'provenance gate=' + self.file('gate.json', GATE)])
         self.assertEqual(code, 0, out)
-        self.assertIn('::warning::D1 analytics before this deploy read anything are missing', out)
+        self.assertIn('::warning::D1 analytics before the export are missing', out)
         self.assertIn('::warning::D1 analytics at the end of this deploy are missing', out)
         self.assertNotIn('difference between', out)
         self.assertNotIn('free plan', out)
