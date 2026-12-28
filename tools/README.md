@@ -47,8 +47,8 @@ checks the registry's shape and that both gates read it.
   - with `--db <SQLite copy of D1>`: every fact row is published and names an
     existing source, every source is a registered publisher on one of its https
     hosts with a sha256 and a fetched_at, and D1's own publisher allow-list (the
-    `publisher` table once there is one; until then the CHECK on `source.publisher`)
-    names exactly the registry's publishers
+    `publisher` table) is exactly the registry's publishers, each with the
+    registry's country, name, hosts, licence, licence_url and licence_checked
   - run: `python3 tools/check_provenance.py data` (add `--db <SQLite copy of D1>` to check D1 too)
   - negative tests: `python3 -m unittest discover -s tools -p 'test_*.py'`
   - CI: `.github/workflows/ci.yml` on every pull request and push to main, and

@@ -2,7 +2,8 @@ name: CI
 
 # On every pull request and push: the provenance gate and its negative tests, the
 # tool and Worker unit tests, the full JSON -> D1 -> JSON round trip in a local
-# SQLite built from the migration, the Next.js frontend (type-checked build,
+# SQLite built from the migrations, migration 0003 over a copy of the import as D1
+# held it before (India's export must not change by a byte), the Next.js frontend (type-checked build,
 # library tests, export contract, and a browser smoke over the assembled site),
 # the /elections country list derived from that D1 and its tests,
 # and the Worker with the real site-shell in local workerd (contract and the
@@ -79,20 +80,30 @@ jobs:
         run: |
           python3 backend/d1/ingest.py --data atlas-source/work/election-atlas/data --day 1 --out day1.sql
           python3 backend/d1/ingest.py --data atlas-source/work/election-atlas/data --day 2 --out day2.sql
-          python3 - <<'PY'
-          import sqlite3
-          con = sqlite3.connect('d1.sqlite')
-          con.execute('PRAGMA foreign_keys = ON')
-          import glob
-          for m in sorted(glob.glob('backend/migrations/*.sql')):
-              con.executescript(open(m).read())
-          for day in ('day1.sql', 'day2.sql'):
-              con.executescript('BEGIN;' + open(day).read() + 'COMMIT;')
-          bad = con.execute('PRAGMA foreign_key_check').fetchall()
-          assert not bad, bad
-          PY
+          python3 backend/d1/migrations.py --db d1.sqlite --load day1.sql day2.sql
           python3 backend/d1/export.py --db d1.sqlite --out exported --compare atlas-source/work/election-atlas/data \
             --overlay countries/IN/inputs
+
+      # The database D1 was before migration 0003 (migrations 0001 and 0002, then
+      # the import as it was written then), and a copy of it with 0003 applied in
+      # one transaction, foreign keys on, as D1 applies it. Fails on any difference
+      # between India's export before and after, on a row or id that changed, on a
+      # foreign-key or integrity error, on a provenance violation, or if the
+      # migrated copy is not the database built above from every migration.
+      - name: Migration 0003 over a copy of the import — India's export before and after
+        run: |
+          python3 backend/d1/migration_proof.py --data atlas-source/work/election-atlas/data \
+            --work migration-proof --fresh d1.sqlite
+          diff -r migration-proof/before exported
+          diff -r -x manifest.json migration-proof/before migration-proof/after
+          echo "India's export: $(find migration-proof/after -name '*.json' ! -name manifest.json | wc -l) files, byte-identical before and after migration 0003, and equal to the export gated above"
+
+      # The /elections card for India, from the generic latest-result query over the
+      # import above: the figures pinned in backend/d1/test_countries.py.
+      - name: India's card from the import
+        env:
+          ATLAS_D1: ${{ github.workspace }}/d1.sqlite
+        run: python3 -m unittest discover -s backend/d1 -p 'test_countries.py' -k IndiasCardFromTheImport -v
 
       # The data files are build artifacts here: materialize them from the export
       # so the tools that read data/results and data/cabinet can be tested. The

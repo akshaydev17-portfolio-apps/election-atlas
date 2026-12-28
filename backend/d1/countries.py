@@ -5,18 +5,29 @@
 
 A country is listed only when both hold:
 
-  * D1 has its published national result: a `region` of kind 'nation' whose
-    national house ('ls') has a general election with a published constituency
-    file (family 'ls-pc') or region roll-up ('ls-rollup'); every such row is
-    provenance 'published' with a source, by D1's CHECK constraints, and the
-    deploy runs the provenance gate over D1 before anything ships;
+  * D1 has its published national result: a row of `country` with a national
+    house (house.national = 1) that has a certified general election whose seats
+    D1 holds; every such row is provenance 'published' with a source, by D1's
+    CHECK constraints, and the deploy runs the provenance gate over D1 before
+    anything ships;
   * its country page exists in the assembled site: <site>/elections/<slug>/index.html.
 
-Nothing else decides which countries show: there is no hand-kept list. The
-figures are read the way the atlas's own export reads them (export.py), so the
-card says what the country page says: seats are the constituencies each party
-won at the general election, and a vote share is the party's votes over every
-vote polled (NOTA included), as the national page derives them.
+Nothing else decides which countries show: there is no hand-kept list, and no
+country, house or electoral system is named here. One query shape reads every
+country's latest result:
+
+  * seats per party are the members returned at the general election
+    (seat_holding began_by 'general'), and, for a contest whose seats were
+    allocated to lists or parties (a list district, a US state's electors), the
+    published allocation instead of its members;
+  * where D1 holds an election only as region roll-ups (India's Lok Sabha before
+    the atlas geometry), the seats and votes are the roll-ups';
+  * votes per party are each general contest's party totals where the source
+    prints them, else its candidates' votes, a seat returned unopposed left out;
+    a share is the party's votes over every vote polled (NOTA included);
+  * the source is the one the counted rows cite.
+
+India's card is what the national page derives from the files export.py writes.
 
 The output is a build artifact that the page builder (frontend/landing/build.mjs)
 renders, in an order kept only so the file is deterministic: the builder puts
@@ -25,76 +36,83 @@ and search aliases are the builder's own assets.
 """
 import argparse
 import json
-import re
 import sqlite3
 import sys
 import unicodedata
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from export import body_ls_pc, body_ls_rollup, loads  # noqa: E402
+# What a card counts, by electoral system; every other system counts seats.
+UNIT = {'electoral-college': 'electoral votes'}
 
-# A house kind's name on a card. D1's national house kind is 'ls' (CHECK on house.kind).
-HOUSE_NAME = {'ls': 'Lok Sabha'}
-RESULT_FAMILIES = ('ls-pc', 'ls-rollup')
+# The general elections of a country's national houses, newest first. Two national
+# houses polled in one year are ordered by house id, so the list is deterministic.
+ELECTIONS = '''
+    SELECT h.name, h.system, t.id, t.election_year, t.label
+    FROM region r
+    JOIN house h ON h.region_code = r.code AND h.national = 1
+    JOIN term t ON t.house_id = h.id AND t.provenance = 'published' AND t.source_id IS NOT NULL
+               AND t.status = 'certified'
+    WHERE r.country = ?
+    ORDER BY t.election_year DESC, h.id'''
+
+# Seats per party at a general election. An allocated contest counts its published
+# allocation and not the members returned for its seat, so a list district held
+# both ways is counted once.
+SEATS = '''
+    SELECT party_code, SUM(seats) FROM (
+        SELECT a.party_code AS party_code, a.seats AS seats
+        FROM contest c JOIN allocation a ON a.contest_id = c.id
+        WHERE c.term_id = :term AND c.seq = 0
+        UNION ALL
+        SELECT sh.party_code, 1
+        FROM seat_holding sh
+        WHERE sh.term_id = :term AND sh.began_by = 'general'
+          AND NOT EXISTS (SELECT 1 FROM contest c JOIN allocation a ON a.contest_id = c.id
+                          WHERE c.term_id = sh.term_id AND c.seat_id = sh.seat_id AND c.seq = 0)
+    ) GROUP BY party_code'''
+
+# Votes per party over the general contests that went to a poll: a contest's party
+# totals where it has them, else its candidates'.
+VOTES = '''
+    SELECT k.party_code, SUM(k.votes)
+    FROM contest c JOIN candidacy k ON k.contest_id = c.id
+    WHERE c.term_id = :term AND c.seq = 0 AND c.uncontested = 0
+      AND k.basis = CASE WHEN EXISTS (SELECT 1 FROM candidacy p WHERE p.contest_id = c.id AND p.basis = 'party')
+                         THEN 'party' ELSE 'candidate' END
+    GROUP BY k.party_code'''
+
+# The party that won each single-member seat the atlas can draw (it has a geometry key).
+WINNERS = '''
+    SELECT s.geo_uid, sh.party_code
+    FROM seat_holding sh JOIN seat s ON s.id = sh.seat_id
+    WHERE sh.term_id = :term AND sh.began_by = 'general' AND s.magnitude = 1 AND s.geo_uid IS NOT NULL'''
+
+ROLLUP = 'SELECT party_code, SUM(seats), SUM(votes) FROM region_party_tally WHERE term_id = :term GROUP BY party_code'
+ROLLUP_TOTAL = 'SELECT SUM(seats) FROM region_tally WHERE term_id = :term'
+
+# The source most of the counted rows cite (the lowest id breaks a tie).
+CONTEST_SOURCE = '''SELECT source_id FROM contest WHERE term_id = :term AND seq = 0
+                    GROUP BY source_id ORDER BY COUNT(*) DESC, source_id LIMIT 1'''
+ROLLUP_SOURCE = '''SELECT source_id FROM region_tally WHERE term_id = :term
+                   GROUP BY source_id ORDER BY COUNT(*) DESC, source_id LIMIT 1'''
 
 
-def slug_of(name):
-    """'India' -> 'india', 'United Kingdom' -> 'united-kingdom', 'Côte d'Ivoire' -> 'cote-d-ivoire'."""
-    ascii_name = unicodedata.normalize('NFKD', name).encode('ascii', 'ignore').decode()
-    return re.sub(r'[^a-z0-9]+', '-', ascii_name.lower()).strip('-')
-
-
-def nations(con):
-    return con.execute("SELECT code, name FROM region WHERE kind = 'nation' ORDER BY code").fetchall()
-
-
-def national_elections(con, code):
-    """Each general election of the nation's national house that has a published result
-    file, newest first: (house kind, term id, year, label, document row)."""
-    rows = con.execute(
-        f'''SELECT h.kind, t.id, t.election_year, t.label, d.path, d.family, d.head, d.source_id
-            FROM house h
-            JOIN term t ON t.house_id = h.id AND t.provenance = 'published' AND t.source_id IS NOT NULL
-            JOIN document d ON d.term_id = t.id AND d.provenance = 'published' AND d.source_id IS NOT NULL
-            WHERE h.region_code = ? AND h.kind = 'ls'
-              AND d.family IN ({",".join("?" * len(RESULT_FAMILIES))})
-            ORDER BY t.election_year DESC''', (code, *RESULT_FAMILIES)).fetchall()
-    by_term = {}
-    for kind, term_id, year, label, path, family, head, source_id in rows:
-        docs = by_term.setdefault(term_id, {'kind': kind, 'term_id': term_id, 'year': year, 'label': label, 'docs': {}})
-        docs['docs'][family] = {'path': path, 'family': family, 'term_id': term_id, 'head': head, 'source_id': source_id}
-    return sorted(by_term.values(), key=lambda e: -e['year'])
-
-
-def tallies_from_pc(con, doc):
-    """Seats won and votes per party, the seat winners and the seat count, from the
-    constituency file: the national page's aggregate()."""
-    seats = body_ls_pc(con, doc)
-    party = {}
-    winners = {}
-    for uid, c in seats.items():
-        t = party.setdefault(c['p'], [0, 0])
-        t[0] += 1
-        t[1] += c['v']
-        winners[uid] = c['p']
-        for code, votes in c['o'].items():
-            party.setdefault(code, [0, 0])[1] += votes
-    return party, len(seats), winners
-
-
-def tallies_from_rollup(con, doc):
-    """The same from the region roll-up, the only result for an election whose
-    boundaries predate the atlas geometry: the national page's aggregateStates()."""
-    party = {}
-    total = 0
-    for region in body_ls_rollup(con, doc).values():
-        total += region['seats']
-        for p in region['parties']:
-            t = party.setdefault(p['code'], [0, 0])
-            t[0] += p['seats']
-            t[1] += p['votes']
-    return party, total, None
+def result(con, term_id):
+    """A general election's seats: ({party: [seats, votes]}, total seats, source id,
+    {geometry key: winning party} or None), or None when D1 holds no seats for it."""
+    term = {'term': term_id}
+    seats = dict(con.execute(SEATS, term).fetchall())
+    if seats:
+        party = {code: [n, 0] for code, n in seats.items()}
+        for code, votes in con.execute(VOTES, term):
+            party.setdefault(code, [0, 0])[1] = votes
+        winners = dict(sorted(con.execute(WINNERS, term).fetchall()))
+        return party, sum(seats.values()), con.execute(CONTEST_SOURCE, term).fetchone()[0], winners or None
+    party = {code: [n, votes] for code, n, votes in con.execute(ROLLUP, term)}
+    total = con.execute(ROLLUP_TOTAL, term).fetchone()[0] or 0
+    if total <= 0 or not party:
+        return None
+    return party, total, con.execute(ROLLUP_SOURCE, term).fetchone()[0], None
 
 
 def headline(con, party, total, n=2):
@@ -115,11 +133,12 @@ def headline(con, party, total, n=2):
     return {'total': total, 'votesPolled': votes_polled, 'top': top}
 
 
-def source_of(con, doc):
-    url, publisher = con.execute('SELECT url, publisher FROM source WHERE id = ?', (doc['source_id'],)).fetchone()
-    head_source = loads(doc['head']).get('source') or {}
-    name = head_source.get('publisher') if isinstance(head_source.get('publisher'), str) else None
-    return {'publisher': name or publisher, 'url': url}
+def source_of(con, source_id):
+    """The source as a card cites it: the publisher by its registered name."""
+    url, publisher = con.execute(
+        'SELECT s.url, p.name FROM source s JOIN publisher p ON p.id = s.publisher WHERE s.id = ?',
+        (source_id,)).fetchone()
+    return {'publisher': publisher, 'url': url}
 
 
 def colours_of(con, codes):
@@ -127,33 +146,29 @@ def colours_of(con, codes):
         f'SELECT code, colour FROM party WHERE code IN ({",".join("?" * len(codes))})', sorted(codes))} if codes else {}
 
 
-def country(con, code, name):
+def country(con, code, name, slug):
     """The country's latest published national result, or None when D1 holds none."""
-    elections = national_elections(con, code)
+    elections = []
+    for house, system, term_id, year, label in con.execute(ELECTIONS, (code,)):
+        counted = result(con, term_id)
+        if counted:
+            elections.append((house, system, year, label, counted))
     if not elections:
         return None
-    latest = elections[0]
-    if 'ls-pc' in latest['docs']:
-        doc = latest['docs']['ls-pc']
-        party, total, winners = tallies_from_pc(con, doc)
-    else:
-        doc = latest['docs']['ls-rollup']
-        party, total, winners = tallies_from_rollup(con, doc)
-    if total <= 0:
-        return None
+    house, system, year, label, (party, total, source_id, winners) = elections[0]
     out = {
         'code': code,
         'name': name,
-        'slug': slug_of(name),
+        'slug': slug,
         'election': {
-            'year': latest['year'],
-            'label': latest['label'],
-            'house': HOUSE_NAME[latest['kind']],
-            'unit': 'seats',
+            'year': year,
+            'label': label,
+            'house': house,
+            'unit': UNIT.get(system, 'seats'),
             **headline(con, party, total),
-            'source': source_of(con, doc),
+            'source': source_of(con, source_id),
         },
-        'history': {'elections': len(elections), 'first': elections[-1]['year']},
+        'history': {'elections': len(elections), 'first': min(e[2] for e in elections)},
         'seats': None,
     }
     if winners:
@@ -166,17 +181,18 @@ def page_exists(site, slug):
 
 
 def derive(db_path, site):
-    """(listed countries A to Z, [(code, why) for each nation D1 holds that is not listed])."""
+    """(listed countries A to Z, [(code, why) for each country D1 holds that is not listed])."""
     con = sqlite3.connect(db_path)
     listed, skipped = [], []
-    for code, name in nations(con):
-        c = country(con, code, name)
+    for code, name, slug in con.execute('SELECT code, name, slug FROM country ORDER BY code').fetchall():
+        c = country(con, code, name, slug)
         if c is None:
             skipped.append((code, 'no published national result in D1'))
-        elif not page_exists(site, c['slug']):
-            skipped.append((code, f'no country page at /elections/{c["slug"]}/'))
+        elif not page_exists(site, slug):
+            skipped.append((code, f'no country page at /elections/{slug}/'))
         else:
             listed.append(c)
+    con.close()
     listed.sort(key=lambda c: (unicodedata.normalize('NFKD', c['name']).casefold(), c['code']))
     return listed, skipped
 

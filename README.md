@@ -11,8 +11,11 @@ The same Worker serves the country list at
 country with its latest national result, A to Z, ten to a page with the page in the address
 (`/elections/?page=3`), and a search that runs on the device over one small index of every
 country. **Which countries it lists comes from D1, not from a hand-kept list**
-(`backend/d1/countries.py`): a nation whose published national result D1 holds, and whose
-country page (`/elections/<slug>/`) the site has. Today that is India. Each card's picture is
+(`backend/d1/countries.py`): a country whose published national result D1 holds, and whose
+country page (`/elections/<slug>/`) the site has. One query reads every country's latest result
+(the members its national house returned, or the published allocation where seats go to lists
+or to a state's electors); no country, house or electoral system is named in it. Today that is
+India. Each card's picture is
 the country's result map where the atlas publishes seat boundaries (India), and otherwise its
 outline (Natural Earth, public domain) filled with its flag (flag-icons, MIT), both generated
 at build time as WebP (`frontend/landing/`). The page self-hosts one Newsreader subset that
@@ -59,7 +62,9 @@ history, no bill PDFs and no stored portraits. `CONTEXT.md` defines the terms us
 
 ## Where the data lives
 
-- **D1 `election-atlas` is the system of record for results and councils of ministers.** `backend/migrations/0001_init.sql` is the schema. Every fact row is `provenance = 'published'` by a CHECK constraint and names a `source` row: an allow-listed government publisher, an https URL, the sha256 of the fetched file and when it was fetched.
+- **D1 `election-atlas` is the system of record for results and councils of ministers.** `backend/migrations/` is the schema, applied in file order. Every fact row is `provenance = 'published'` by a CHECK constraint and names a `source` row: a publisher in the `publisher` table (the mirror of the registry below), an https URL, the sha256 of the fetched file and when it was fetched.
+- **The schema carries many countries; the data is India's.** Migration 0003 added `country` and `publisher`, a country on every region and party, a name, electoral system and `national` flag on every house, and the tables a list or two-round election needs (`allocation`, `contest_round`, `round_tally`, `party_line`, `party_link`, `list_member`, `cross_check`). India keeps the ids it had (`ls`, `vs:IN-UP`, party codes as the Election Commission prints them), so two conventions stand side by side: India's unprefixed ids, and `<CC>:<id>` (`GB:commons`, `GB:Lab`) for any other country. `backend/d1/migration_proof.py`, which CI runs, proves the migration changes no row, no id and no byte of India's exported files.
+- **A local copy of D1 is built with `backend/d1/migrations.py`,** which applies each migration file in one transaction with foreign keys on, as D1 does. Run statement by statement, a migration that rebuilds a table other rows name fails.
 - **The JSON under `data/results/` and `data/cabinet/` is a build artifact.** The deploy exports it from D1 (`backend/d1/export.py`) at the same paths and in the same shape the pages have always read.
 - **Import inputs.** The import reads the data of the pinned github.io commit, except where `countries/IN/inputs/` holds a file at the same path. That covers the Lok Sabha 1980–2004 state files, rebuilt from the ECI reports after the move (`countries/IN/inputs/README.md`).
 - **A nation's V-Dem regime tier is frontend config, not data the pages fetch.** `frontend/lib/regime.ts` holds each nation's Regimes of the World tier (V-Dem v16, 2026; data year 2025, as Our World in Data publishes it) and V-Dem's four tier definitions, for the pill on each country's card on `/elections` and the dialog behind it (the country list's renderer reads that module by the card's ISO code, so `build_site.py` runs it under node's type stripping; the nation page itself shows no pill). It is neither in D1 nor under `data/`: the provenance gate is for government-published election facts, and a V-Dem rating is a research classification with its own source, cited in that file.
@@ -71,8 +76,8 @@ history, no bill PDFs and no stored portraits. `CONTEXT.md` defines the terms us
 Nothing but published data reaches D1, the exported files or the site:
 
 1. `harvest/validate.py` runs over every record inside `backend/d1/ingest.py` before any SQL is written.
-2. D1's CHECK constraints refuse any other provenance, a missing source, a publisher off the allow-list, a URL that is not https, or a missing sha256.
-3. `tools/check_provenance.py <data> --db <D1 copy>` runs over the export and over D1 before every deploy, and fails if D1's publisher allow-list differs from the registry.
+2. D1's constraints refuse any other provenance, a missing source, a publisher that is not in its `publisher` table, a URL that is not https, or a missing sha256.
+3. `tools/check_provenance.py <data> --db <D1 copy>` runs over the export and over D1 before every deploy, and fails if D1's `publisher` table differs from the registry in any publisher or any mirrored field.
 4. CI runs the negative tests on every pull request: planted synthetic or dummy data must fail each check.
 
 The publisher allow-list lives in one place, `countries/<CC>/sources.json` (today `countries/IN/sources.json`), which both gates read; its fields and how each gate matches a host are in `tools/README.md`. Adding a publisher is an edit there plus a migration, never an edit to a gate.
@@ -81,10 +86,12 @@ The publisher allow-list lives in one place, `countries/<CC>/sources.json` (toda
 
 | workflow | trigger | does |
 |---|---|---|
-| `ci.yml` | pull request, push | gate tests, Worker tests, the full JSON → D1 → JSON round trip in a local SQLite, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site), and the Worker with `akshaydev17-portfolio-apps/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, then the browser smoke again through it); the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below |
+| `ci.yml` | pull request, push | gate tests, Worker tests, the full JSON → D1 → JSON round trip in a local SQLite, migration 0003 over a copy of the import as D1 held it before (India's export, byte for byte, before and after), India's card from that import against its pinned figures, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site), and the Worker with `akshaydev17-portfolio-apps/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, then the browser smoke again through it); the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below |
 | `r2-upload.yml` | manual | uploads every manifest-listed PDF of the pinned commit to R2, verifying sha256 before and after |
-| `d1-import.yml` | manual, `day` = 1 or 2 | applies migrations, then imports one day (1: assembly, cabinets, by-elections; 2: Lok Sabha), printing D1's rows written; the free plan allows 100,000 a day |
-| `deploy.yml` | manual, and automatically after a passing push to main | builds the frontend, exports D1, diffs it against the committed JSON, derives the country list from that D1, runs the gate, deploys the Worker, and smoke-tests the preview (including the old address's redirect, the country list, and that every page is composed by site-shell) |
+| `d1-import.yml` | manual, `day` = 1 or 2 | the only workflow that writes to D1: prints the Time Travel bookmark to restore to, applies outstanding migrations, then imports one day (1: assembly, cabinets, by-elections; 2: Lok Sabha), printing D1's rows written (the free plan allows 100,000 a day), and has D1 check its own foreign keys. With every document already in D1 it applies the migrations and imports nothing |
+| `deploy.yml` | manual, and automatically after a passing push to main | reads D1 and never writes to it: refuses to run while D1 lacks a migration this repository holds, then builds the frontend, exports D1, diffs it against the committed JSON, derives the country list from that D1, runs the gate, deploys the Worker, smoke-tests the preview (including the old address's redirect, the country list, and that every page is composed by site-shell), and prints the rows it read in D1's own numbers (`backend/d1/rows_read.py`) |
+
+A migration therefore reaches D1 through `d1-import.yml`, before or after the merge that carries it; until it has, the deploy that follows the merge stops at its migration check with nothing uploaded. To undo one, restore D1 to the bookmark the import run printed (`npx wrangler d1 time-travel restore election-atlas --bookmark=<bookmark>`, or `--timestamp=<a moment before the run>`); Cloudflare keeps 7 days of history on the free plan and 30 on the paid one, and a restore overwrites the database in place.
 
 The Worker config (`backend/wrangler.jsonc`) carries **no routes**, and CI and the deploy refuse one that does (`backend/check_no_routes.py`). The owner's approved routes (`akshayprabhakant.com/elections*` and `/work/election-atlas*`) are attached outside this config, in a step of their own. They end in a bare `*` because a route matches the whole URL, query included, and cannot contain a query, so only that form matches `/elections?x`; the Worker passes every other path they catch (`/electionsfoo`, `/work/election-atlasfoo`) to the origin untouched.
 
