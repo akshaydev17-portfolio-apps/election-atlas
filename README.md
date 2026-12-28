@@ -95,7 +95,7 @@ Access app covers that whole hostname, so nothing there is public. The twin is `
 | Worker | `election-atlas` | `election-atlas-preprod` |
 | routes | `akshayprabhakant.com/elections*`, `/work/election-atlas*` (attached outside the config) | `preprod.akshayprabhakant.com/elections*`, `/work/election-atlas*` (in `env.preprod`) |
 | other addresses | `workers.dev` | none |
-| D1 database | `election-atlas` | `election-atlas-preprod`, a copy of the live one |
+| D1 database | `election-atlas` | `election-atlas-preprod`, replaced by a copy of the live one on every pre-prod deploy |
 | R2 bucket | `election-atlas-docs` | `election-atlas-docs-preprod` |
 | site-shell | `site-shell` | `site-shell-preprod`, which marks every page with a PRE-PROD ribbon |
 | GitHub environment | `production` | `preprod` |
@@ -113,6 +113,13 @@ each environment's names from the config (`backend/worker_config.py`) and never 
 step. `docs/adr/0001-pre-prod-twin-on-the-shared-pre-prod-host.md` records the decisions, what
 the tests show and what only the first real runs can.
 
+Every pre-prod deploy first replaces `election-atlas-preprod` with a copy of the live database
+(the tool's `seed` step), then applies the migrations the live one does not have yet. So pre-prod
+shows the live data as of its last deploy, and a merge that bumps `backend/atlas-source.json`
+needs one import: run `d1-import.yml` with `production` from the branch, then merge. The merge's
+pre-prod job copies the new documents into the twin. Each copy reads the whole live database once
+and rewrites the twin; the ADR gives the figures.
+
 To check a deployment by hand, from a checkout: `python3 backend/smoke.py <base URL>`. The
 pre-prod host needs the Access service token in `CF_ACCESS_CLIENT_ID` and
 `CF_ACCESS_CLIENT_SECRET`; the script sends it to that host only.
@@ -123,8 +130,8 @@ pre-prod host needs the Access service token in `CF_ACCESS_CLIENT_ID` and
 |---|---|---|
 | `ci.yml` | pull request, push | gate tests, Worker tests, `check-env` over the Worker config and the config as wrangler resolves it for each environment, the deploy helpers' tests (the smoke check against a stand-in deployment, and what the workflows may do to each database), the full JSON → D1 → JSON round trip in a local SQLite, migration 0003 and every later one over a copy of the import as D1 held it before (India's export, byte for byte, before and after), India's card from that import against its pinned figures, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site), the Worker with `akshaydev17-portfolio-apps/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, the pre-prod twin with the pre-prod site-shell, then the browser smoke again through it), and a dry-run bundle of both environments; the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below for `preprod` and, when that is green, for `production` |
 | `r2-upload.yml` | manual, `environment` = `preprod` or `production` | uploads every manifest-listed PDF of the pinned commit to that environment's bucket, verifying sha256 before and after |
-| `d1-import.yml` | manual, `environment` = `preprod` or `production`, `day` = 1 or 2 | writes that environment's database, and is the only workflow that writes the live one: prints the Time Travel bookmark to restore to, applies outstanding migrations (the tool's `migrate` step; for `preprod`, on a fresh copy of the live database when one is pending), then imports one day (1: assembly, cabinets, by-elections; 2: Lok Sabha), printing D1's rows written, and has D1 check its own foreign keys. With every document already in D1 it applies the migrations and imports nothing. `preprod` runs from main only |
-| `deploy.yml` | manual (`environment` = `preprod` or `production`), and automatically after a passing push to main, for `preprod` and then `production` | for `preprod` only, first applies pending migrations to `election-atlas-preprod`, on a fresh copy of the live database. Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py`: the pages, the old address's redirect, the country list, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read in D1's own numbers (`backend/d1/rows_read.py`). It reads the live database and never writes it. `preprod` runs from main only; its smoke check needs the Access service token and is skipped, and reported as skipped, without it |
+| `d1-import.yml` | manual, `environment` = `preprod` or `production`, `day` = 1 or 2 | writes that environment's database, and is the only workflow that writes the live one: prints the Time Travel bookmark to restore to, applies outstanding migrations (the tool's `migrate` step; for `preprod`, on a fresh copy of the live database when one is pending), then imports one day (1: assembly, cabinets, by-elections; 2: Lok Sabha), printing D1's rows written, and has D1 check its own foreign keys. With every document already in D1 it applies the migrations and imports nothing. `preprod` runs from main only, and what it imports is lost at the next pre-prod deploy |
+| `deploy.yml` | manual (`environment` = `preprod` or `production`), and automatically after a passing push to main, for `preprod` and then `production` | for `preprod` only, first replaces `election-atlas-preprod` with a copy of the live database (the tool's `seed` step), then applies the migrations that copy does not have (`migrate`). Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py`: the pages, the old address's redirect, the country list, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read from the environment's database in D1's own numbers (`backend/d1/rows_read.py`; the copy's read of the live database is not in them). It reads the live database and never writes it. `preprod` runs from main only, and refuses to start without the Access service token its smoke check needs |
 
 Both manual inputs default to `preprod`. The jobs of `d1-import.yml` and `r2-upload.yml` run in
 the GitHub environment `production` whichever target they write: it holds the same deploy token,
@@ -138,8 +145,8 @@ uploaded, when it reads the `country` table to build the country list. To undo a
 restore D1 to the bookmark the run printed (`npx wrangler d1 time-travel restore election-atlas
 --bookmark=<bookmark>`, or `--timestamp=<a moment before the run>`); Cloudflare keeps 7 days of
 history on the free plan and 30 on the paid one, and a restore overwrites the database in place.
-The pre-prod database is disposable: the next pending migration replaces it with a copy of the
-live one.
+The pre-prod database is disposable: the next pre-prod deploy replaces it with a copy of the
+live one, so an import made only into pre-prod is lost then.
 
 The Worker config (`backend/wrangler.jsonc`) carries **no routes at its top level**, and CI and
 every workflow refuse one that does (`portfolio-app check-env`, given the two live prefixes). The

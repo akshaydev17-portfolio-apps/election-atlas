@@ -84,13 +84,17 @@ Three facts shape the change:
    same block of the same file, which `check-env` has already checked.
 
 5. **`deploy.yml` takes an `environment`** (`preprod` or `production`) and its job runs in the
-   GitHub environment of that name. The steps are the same for both, with two more for
+   GitHub environment of that name. The steps are the same for both, with three more for
    pre-prod, before anything is built:
    - `check-access`: one Access app must guard the whole pre-prod hostname with a sign-in
      policy and no Bypass;
-   - `migrate`, with `env: preprod` written out: applies the migrations
-     `election-atlas-preprod` does not have, first replacing it with a copy of the live
-     database when one is pending.
+   - `seed`: replaces `election-atlas-preprod` with a copy of the live database, on every
+     run. The action has no environment input; it can write only the twin;
+   - `migrate`, with `env: preprod` written out: applies the migrations the copy does not have,
+     copying the live database once more first when one is pending.
+
+   The job's first step refuses to start pre-prod without the service token's two secrets, so a
+   pre-prod job cannot end green without having checked the pages it deployed.
 
    Both environments then deploy with the commit as the version's tag, have `verify-deploy`
    confirm with Cloudflare that the Worker runs that commit, and run the smoke check.
@@ -118,7 +122,7 @@ Local SQLite files in CI are left out; they are not D1.
 | workflow, trigger | job | `election-atlas` (live) | `election-atlas-preprod` |
 |---|---|---|---|
 | `ci.yml`, pull request or push | `test` | not touched | not touched |
-| `ci.yml`, push to main | `deploy-preprod` | read, only when a migration is pending (the copy's export) | written by `migrate` (the copy, then the migration); then read |
+| `ci.yml`, push to main | `deploy-preprod` | read on every run (`seed`'s export; a second one by `migrate` when a migration is pending) | replaced on every run by `seed`; written by `migrate` when a migration is pending; then read |
 | `ci.yml`, push to main | `deploy-production` | read | not touched |
 | `deploy.yml`, manual, `preprod` | `deploy` | as `deploy-preprod` | as `deploy-preprod` |
 | `deploy.yml`, manual, `production` | `deploy` | read | not touched |
@@ -136,11 +140,11 @@ The workflows read four secrets and no variable.
 
 | secret | GitHub environment | read by |
 |---|---|---|
-| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | `preprod` and `production` (the same narrow deploy token) | every Cloudflare step: wrangler, `check-access`, `migrate`, `verify-deploy` |
+| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | `preprod` and `production` (the same narrow deploy token) | every Cloudflare step: wrangler, `check-access`, `seed`, `migrate`, `verify-deploy` |
 | `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` | `preprod` only (the service token "preprod-checks") | `deploy.yml`'s pre-prod job only |
 
-The service token is used in three steps of the pre-prod deploy: the step that decides whether
-the pages can be checked; the smoke check; and the provenance gate over what the deployment
+The service token is used in three steps of the pre-prod deploy: the Guard step, which refuses
+to go on without both values; the smoke check; and the provenance gate over what the deployment
 serves. The last two send it as `CF-Access-Client-Id` and `CF-Access-Client-Secret`, to the
 pre-prod host only, and never to the sign-in host a refused request is redirected to. Each
 expression is empty unless the input is `preprod`, so the production job, whose smoke check
@@ -169,12 +173,30 @@ such a check, not this one.
   `r2-upload.yml` with `preprod`, which is allowed from this change's branch before it merges.
   Otherwise the merge's pre-prod job is red at the PDF check and the live deploy of that merge
   waits until the upload has run and the job is run again. The twin's database needs no such
-  step: on an empty twin every migration is pending, so `migrate` copies the live database.
-- Pre-prod's data is the live data as of the last pending migration, not as of today. An
-  import into the live database does not reach pre-prod by itself. To refresh the twin by hand:
-  `portfolio-app seed --env preprod`.
-- The pre-prod database is disposable. `migrate` replaces it whenever a migration is pending,
-  so an import made only into pre-prod is lost at that point.
+  step: every pre-prod deploy copies the live database into it.
+- Pre-prod's data is the live data as of the last pre-prod deploy. An import into the live
+  database reaches pre-prod at the next one.
+- The pre-prod database is disposable. Every pre-prod deploy replaces it, so an import made only
+  into pre-prod is lost at the next one.
+- A merge that bumps `backend/atlas-source.json` still needs one import, by hand, before the
+  merge: `d1-import.yml` with `production`, from the branch. The merge's pre-prod job then copies
+  the live database into the twin and passes, and the live deploy follows. The twin's database
+  needs no step of its own.
+- The copy has a cost on every pre-prod deploy, so on every merge:
+  - Live database: one more export, about 106,000 rows read (estimated from one measurement: the
+    last live deploy, CI run 52298920201 on 2026-12-28, reported 106,565 rows read in all for one
+    export plus its 13,821-row gate query; the import holds 106,431 rows in 15 tables). A merge
+    therefore reads the live database about twice what it did: once for the copy, once for the
+    live deploy.
+  - Twin: a full rewrite, about 121,000 rows written (estimated, not measured: CI's own estimate
+    for the two import days, 62,044 + 59,040, rows x (1 + secondary indexes)). It is then read
+    once for its own export.
+  - When a migration is pending, `migrate` copies the database a second time in the same run, so
+    both figures double. That lasts for every pre-prod deploy until the live database has the
+    migration.
+  - The estimate for one copy is above the 100,000 rows written a day of D1's free plan. If the
+    account is on that plan, the copy may be refused, and the merge would then stop at pre-prod.
+    This repository does not record which plan the account is on.
 - A migration still reaches the live database by hand, through `d1-import.yml`, before or
   after the merge. What is new is that the merge rehearses it on a copy of the live data first.
 - The live deploy is now tagged with its commit and confirmed by Cloudflare, and checked for a
@@ -192,7 +214,7 @@ such a check, not this one.
 | 5.4: `migrate` runs in the deploy for both environments | pre-prod only | `migrate --env production` writes the live database. In step 3 a merge still deploys to the live site, so it would let a merge write the live database unattended. The live deploy stays read-only. |
 | 5.4: `environment` on the job of each content workflow | an `environment` input; the job stays in `production` | The tool's rule: no job but the deploy's may run in `preprod`, because the release gate reads that environment's newest deployment record. The deploy token is the same in both. |
 | 5.4: a content workflow refuses `production` unless `preprod` succeeded at the same commit | not built | It belongs with the release gate (step 4); the tool has no action for it yet. Both inputs default to `preprod`. |
-| 5.4: a `refresh` input to re-copy the twin | not built | `portfolio-app seed --env preprod` does it from the owner's machine; a second writer in the workflow is not needed yet. |
+| 5.4: a `refresh` input to re-copy the twin | not built | Every pre-prod deploy re-copies the twin with the tool's `seed` action, so there is nothing to ask for. |
 | 14.1: a merge deploys to pre-prod and then to the live site | as written, and the live deploy now waits for a green pre-prod job | A pre-prod deploy that a live deploy ignores would not be a check. |
 | the atlas's path is `/elections` | two prefixes, `/elections` and `/work/election-atlas` | The repo's live Worker has both routes; `check-env` requires pre-prod to have exactly the live paths. |
 | `check-access` on the live paths before a live deploy | not built | Both live paths pass it today when run by hand (they are public, with no Access app). It becomes a step with the release workflow. |
@@ -224,7 +246,10 @@ deployed.
   workflow files into triggers, jobs, steps and each script's commands, and it runs the steps
   that decide (each Guard, the step that reads an environment's names, the step that picks the
   address to smoke-check) as bash with a runner's variables. 32 ways of breaking the rules were
-  tried on copies; each failed a test. It cannot evaluate a GitHub expression (`if:`,
+  tried on copies; each failed a test. 12 more were tried when `seed` and the token's guard were
+  added (the copy missing, in the production job, after `migrate` or after the export; a Guard
+  that lets a missing token through; a hosted check made conditional), with the same result. It
+  cannot evaluate a GitHub expression (`if:`,
   `${{ … }}`): those are compared as written.
 - `wrangler deploy --dry-run`, for both environments, bundles the Worker and lists the right
   bindings. Nothing is uploaded.
@@ -245,14 +270,15 @@ deployed.
   of `site-shell-preprod`'s Custom Domain as the documentation says;
 - that a GitHub runner, with the service token, gets through the gate to the twin (the design's
   probe P3). Every probe so far left from a network in India;
-- that the tool's `check-access`, `migrate` and `verify-deploy` actions work in this
+- that the tool's `check-access`, `seed`, `migrate` and `verify-deploy` actions work in this
   repository's jobs, and that the `preprod` environment's secrets reach a job of a called
   workflow;
-- that `migrate`'s copy of the live database carries the migration history, so the copy is not
+- what one copy really reads and writes, against the estimates above, and that D1 accepts it;
+- that `seed`'s copy of the live database carries the migration history, so the copy is not
   migrated twice (probe P6), and that the 56 exported data files match from the twin;
 - that `wrangler deploy --tag` and `verify-deploy` agree for this Worker, on both environments;
-- that the committed id is the database named `election-atlas-preprod`: `migrate` asks
-  Cloudflare and refuses before any write if it is not;
+- that the committed id is the database named `election-atlas-preprod`: `seed` and `migrate` ask
+  Cloudflare and refuse before any write if it is not;
 - the first pre-prod import and upload.
 
 ## Alternatives considered

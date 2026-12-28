@@ -16,7 +16,8 @@ name: Deploy
 #
 # Steps, in this order:
 #  1. Guard: the environment is one of the two; preprod runs from main only; both
-#     deploy secrets are set. Every database and bucket name the later steps use
+#     deploy secrets are set and, for preprod, both values of the service token
+#     that step 9 needs. Every database and bucket name the later steps use
 #     is read from the Worker config for this environment
 #     (backend/worker_config.py), never written in a step.
 #  2. check-env: refuses a config whose pre-prod environment could touch a live
@@ -25,30 +26,33 @@ name: Deploy
 #  3. preprod only, check-access: refuses to deploy unless one Access app guards
 #     the whole pre-prod hostname with the sign-in policy and has no Bypass.
 #     Asked of the Cloudflare API, before anything is deployed.
-#  4. preprod only, migrate: applies the migrations election-atlas-preprod does
-#     not have. When one is pending the database is first replaced by a copy of
-#     the live one (a read of election-atlas, a write of the twin), so the
-#     migration is rehearsed on today's data; then the restore point, the
-#     migration, D1's foreign-key check and each table's rows before and after.
-#     The production job has no such step: it reads election-atlas and never
-#     writes it, as before. A migration reaches the live database through the
+#  4. preprod only, seed: replaces election-atlas-preprod with a copy of the live
+#     database, on every run (one export of election-atlas, a rewrite of the
+#     twin). So whatever was imported into the live database reaches pre-prod
+#     here, and an import made only into pre-prod is lost here.
+#  5. preprod only, migrate: applies the migrations the live database, and so the
+#     copy, does not have yet: the restore point, the migration, D1's foreign-key
+#     check and each table's rows before and after. When one is pending the
+#     tool copies the live database a second time first.
+#     The production job has neither step 4 nor step 5: it reads election-atlas
+#     and never writes it. A migration reaches the live database through the
 #     "Import into D1" workflow.
-#  5. Exports this environment's database, refuses to go on unless the data
+#  6. Exports this environment's database, refuses to go on unless the data
 #     files written from it are what the pinned github.io commit committed,
 #     builds the frontend, assembles the site, and runs the provenance gate over
 #     the export and over the database itself.
-#  6. wrangler deploy, with the commit as the version's tag and message.
-#  7. verify-deploy: Cloudflare must say the Worker is running this commit.
-#  8. The smoke check at the deployment's own address (backend/smoke.py <base
+#  7. wrangler deploy, with the commit as the version's tag and message.
+#  8. verify-deploy: Cloudflare must say the Worker is running this commit.
+#  9. The smoke check at the deployment's own address (backend/smoke.py <base
 #     URL>), then the provenance gate over what that address serves.
 #     production: the live Worker's workers.dev address.
 #     preprod: https://preprod.akshayprabhakant.com, with the Access service
-#     token "preprod-checks". Without the token's two secrets the pages cannot
-#     be reached, so both steps are skipped, and the run says so: a warning and
-#     a line in its summary, never a pass.
-#  9. What the run read from D1, in D1's own numbers (backend/d1/rows_read.py).
+#     token "preprod-checks".
+# 10. What the run read from this environment's database, in D1's own numbers
+#     (backend/d1/rows_read.py). For preprod that is the twin: step 4's read of
+#     the live database is not in it.
 #
-# Steps 2, 3, 4 and 7 are the portfolio-app tool's actions
+# Steps 2, 3, 4, 5 and 8 are the portfolio-app tool's actions
 # (akshaydev17-portfolio-apps/my-skills-package), the same for every app.
 #
 # GitHub environments `preprod` and `production`, each with the secrets
@@ -107,6 +111,9 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - name: Guard
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_ID || '' }}
+          CF_ACCESS_CLIENT_SECRET: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_SECRET || '' }}
         run: |
           case "$ENVIRONMENT" in
             preprod | production) ;;
@@ -118,6 +125,10 @@ jobs:
           fi
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::error title=Not deployed::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must both be set in the $ENVIRONMENT environment. For preprod, 'portfolio-app bootstrap --env preprod --repo $GITHUB_REPOSITORY' creates the environment and sets both."
+            exit 1
+          fi
+          if [ "$ENVIRONMENT" = preprod ] && { [ -z "$CF_ACCESS_CLIENT_ID" ] || [ -z "$CF_ACCESS_CLIENT_SECRET" ]; }; then
+            echo "::error title=Not deployed::CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET must both be set in the preprod environment: without the service token this run could not check the pages it deploys. 'portfolio-app bootstrap --env preprod --repo $GITHUB_REPOSITORY' sets both."
             exit 1
           fi
 
@@ -176,10 +187,20 @@ jobs:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
+      # Pre-prod only, on every run. The action takes no environment: it reads the
+      # live database, writes only its twin, and prints table and row counts.
+      - name: Replace the pre-prod database with a copy of the live one (preprod)
+        if: env.ENVIRONMENT == 'preprod'
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/seed@v1
+        with:
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
       # Pre-prod only. `env: preprod` is written out, not taken from the input, so
       # this step can never be handed the live database: the production job
-      # applies no migration.
-      - name: Apply pending migrations to the pre-prod database, on a fresh copy of the live one (preprod)
+      # applies no migration. When one is pending, the tool copies the live
+      # database again before it applies it.
+      - name: Apply pending migrations to the pre-prod database (preprod)
         if: env.ENVIRONMENT == 'preprod'
         uses: akshaydev17-portfolio-apps/my-skills-package/actions/migrate@v1
         with:
@@ -188,9 +209,10 @@ jobs:
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       # D1's analytics for the database (the 24-hour figures `wrangler d1 info`
-      # shows), taken before this deploy reads a row; the last step takes them again.
+      # shows), taken before the export below; the last step takes them again. For
+      # preprod they are the twin's, after the copy and the migrations.
       # A failure here is reported there as a warning and does not stop the deploy.
-      - name: D1's analytics before this deploy reads anything
+      - name: D1's analytics before the export
         working-directory: backend
         run: |
           # shellcheck disable=SC2086
@@ -299,35 +321,24 @@ jobs:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-      # Where the deployment answers, and whether this run can ask it. The live
-      # Worker's workers.dev address is public. The pre-prod host is behind the
-      # sign-in gate, which a runner passes only with the service token: without
-      # its two secrets the two steps below are skipped, and this step says so.
-      - name: The address to check, and whether this run can reach it
+      # Where the deployment answers. The live Worker's workers.dev address is
+      # public. The pre-prod host is behind the sign-in gate, which a runner passes
+      # with the service token the Guard step required.
+      - name: The address to check
         id: target
-        env:
-          HAVE_TOKEN: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_ID != '' && secrets.CF_ACCESS_CLIENT_SECRET != '' }}
         run: |
           if [ "$ENVIRONMENT" = production ]; then
             base=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)
             test -n "$base" || { echo "::error::no workers.dev address in wrangler's output"; exit 1; }
-            { echo "base=$base"; echo "site=https://$DOMAIN"; echo "shell=live"; echo "check=true"; } >> "$GITHUB_OUTPUT"
-          elif [ "$HAVE_TOKEN" = true ]; then
-            { echo "base=https://preprod.$DOMAIN"; echo "site=https://preprod.$DOMAIN"; echo "shell=preprod"; echo "check=true"; } >> "$GITHUB_OUTPUT"
+            { echo "base=$base"; echo "site=https://$DOMAIN"; echo "shell=live"; } >> "$GITHUB_OUTPUT"
           else
-            echo "::warning title=Pre-prod pages NOT checked::CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET are not both set in the preprod environment, so this run could not pass the sign-in gate. The smoke check and the provenance gate over what pre-prod serves were SKIPPED, not passed."
-            {
-              echo "**Pre-prod pages were NOT checked by this run.** The smoke check and the provenance gate over what https://preprod.$DOMAIN serves were skipped: the service token's two secrets are not set in the \`preprod\` environment."
-              echo
-              echo "\`$WORKER\` is running \`$GITHUB_SHA\` (read back from Cloudflare). To check its pages: \`portfolio-app bootstrap --env preprod --repo $GITHUB_REPOSITORY\` sets the two secrets; or, from a machine that has the token, \`python3 backend/smoke.py https://preprod.$DOMAIN --shell preprod\`."
-            } >> "$GITHUB_STEP_SUMMARY"
+            { echo "base=https://preprod.$DOMAIN"; echo "site=https://preprod.$DOMAIN"; echo "shell=preprod"; } >> "$GITHUB_OUTPUT"
           fi
 
-      # The service token's two values are given to the two steps below only in
-      # the preprod job. Each sends them to the pre-prod host and to no other,
+      # The service token's two values are given to the two steps below, as to the
+      # Guard step, only in the preprod job. Each sends them to the pre-prod host and to no other,
       # and follows no redirect off it.
       - name: Smoke-check the deployment at its own address
-        if: steps.target.outputs.check == 'true'
         env:
           BASE: ${{ steps.target.outputs.base }}
           SITE: ${{ steps.target.outputs.site }}
@@ -340,7 +351,6 @@ jobs:
           python3 backend/smoke.py "$BASE" --site "$SITE" --shell "$SHELL_KIND" $PENDING_OK
 
       - name: Provenance gate over what the deployment serves
-        if: steps.target.outputs.check == 'true'
         env:
           BASE: ${{ steps.target.outputs.base }}
           CF_ACCESS_CLIENT_ID: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_ID || '' }}

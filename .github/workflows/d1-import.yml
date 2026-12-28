@@ -31,6 +31,11 @@ name: Import into D1
 # today's data. A pre-prod run is from main only, like a pre-prod deploy, so no
 # branch's migration reaches the shared pre-prod database.
 #
+# What a pre-prod run imports lasts until the next pre-prod deploy, which
+# replaces election-atlas-preprod with a copy of the live database. For the same
+# reason a merge that bumps backend/atlas-source.json needs only the
+# `production` import, run from the branch before the merge.
+#
 # The job's GitHub environment is `production` for both: it holds the same
 # narrow deploy token as `preprod`, and no job outside deploy.yml may declare
 # `environment: preprod` (the tool's release gate reads GitHub's newest preprod
@@ -63,7 +68,7 @@ permissions:
   contents: read
 
 # One writer per database at a time. A pre-prod run shares the pre-prod deploy's
-# group: that deploy can replace the twin with a copy of the live database.
+# group: that deploy replaces the twin with a copy of the live database.
 concurrency:
   group: ${{ inputs.environment == 'preprod' && 'deploy-preprod' || 'd1-write' }}
   cancel-in-progress: false

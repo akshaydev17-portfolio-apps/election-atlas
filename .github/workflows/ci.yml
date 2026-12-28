@@ -220,10 +220,15 @@ jobs:
   # (preprod.akshayprabhakant.com, behind sign-in), and when that is green, to
   # the live site. Each runs the D1 export and diff, the provenance gates, the
   # Worker deploy and the smoke check, against its own database and Worker; a
-  # pre-prod deploy that fails leaves the live site as it was. pending_ok is
-  # never set here, so a merge that bumps backend/atlas-source.json fails
-  # before anything is uploaded until the D1 import has run; a manual dispatch
-  # follows the import. Skipped on pull_request.
+  # pre-prod deploy that fails leaves the live site as it was. The pre-prod job
+  # first replaces its database with a copy of the live one.
+  # pending_ok is never set here, so a merge that bumps
+  # backend/atlas-source.json needs the new documents in the live database
+  # first: run "Import into D1" by hand, with `production`, from the branch,
+  # then merge. The merge's pre-prod job copies the live database into the twin
+  # and passes; the twin's database needs no import of its own. Without that
+  # import the pre-prod job fails before anything is uploaded; run the import,
+  # then re-run the failed jobs. Skipped on pull_request.
   deploy-preprod:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
