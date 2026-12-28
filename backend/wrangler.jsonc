@@ -1,18 +1,20 @@
 // election-atlas: the Worker that serves the Election Atlas, its D1 database and
 // its R2 bucket. Created by `portfolio-app bootstrap --public`; deployed by
-// .github/workflows/deploy.yml.
+// .github/workflows/deploy.yml, to pre-prod (env.preprod, at the end of this
+// file) and to the live site (the top level).
 {
   "name": "election-atlas",
   "main": "src/index.js",
   // the date the sibling frontends use
   "compatibility_date": "2026-10-10",
 
-  // No "routes" here. The owner's approved routes (akshayprabhakant.com/elections*
-  // and /work/election-atlas*, which replaced the exact-path-plus-/* pairs so a
-  // query on the bare path, /elections?x, reaches the Worker) are live but
-  // attached outside this config by portfolio-app; the deploy workflow refuses a
-  // config with routes. src/index.js passes every other path those patterns
-  // catch (/electionsfoo) to the origin.
+  // No "routes" at the top level. The owner's approved live routes
+  // (akshayprabhakant.com/elections* and /work/election-atlas*, which replaced
+  // the exact-path-plus-/* pairs so a query on the bare path, /elections?x,
+  // reaches the Worker) are attached outside this config by portfolio-app. The
+  // workflows give those two prefixes to `portfolio-app check-env`, which
+  // refuses this file if the top level states routes of its own. src/index.js
+  // passes every other path those patterns catch (/electionsfoo) to the origin.
   "workers_dev": true,
 
   "assets": {
@@ -71,5 +73,51 @@
     }
   ],
 
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+
+  "env": {
+    // The pre-prod twin: Worker election-atlas-preprod (wrangler appends the
+    // environment's name), deployed with `--env preprod`. It is reached only at
+    // preprod.akshayprabhakant.com, which site-shell-preprod holds as a Custom
+    // Domain behind one Cloudflare Access app for the whole hostname. A route on
+    // a hostname runs in front of the Custom Domain on it, so these two routes
+    // (the live two, same paths, other host) send the atlas's paths here and
+    // leave every other path to site-shell-preprod; a path the Worker passes on
+    // (/electionsfoo) is answered there, with a 404. No route is added on the
+    // live host and no other app's route is touched.
+    //
+    // Wrangler copies routes, workers_dev, preview_urls and triggers from the
+    // top level into an environment that does not state them, and copies no
+    // binding: so every one is stated here, each binding under the live name
+    // with the twin's resource. `portfolio-app check-env` (ci.yml, deploy.yml,
+    // d1-import.yml, r2-upload.yml) refuses this file if one goes missing, if a
+    // name is not the live one plus the environment's suffix, or if the database
+    // id is the live one. main, compatibility_date, assets and observability are
+    // inherited: the twin runs the same code over the same build.
+    "preprod": {
+      "routes": [
+        { "pattern": "preprod.akshayprabhakant.com/elections*", "zone_name": "akshayprabhakant.com" },
+        { "pattern": "preprod.akshayprabhakant.com/work/election-atlas*", "zone_name": "akshayprabhakant.com" }
+      ],
+      // No address outside the sign-in gate (the live Worker keeps workers.dev).
+      "workers_dev": false,
+      "preview_urls": false,
+      // The Worker has no cron; stated so none is ever inherited.
+      "triggers": { "crons": [] },
+
+      "services": [{ "binding": "SHELL", "service": "site-shell-preprod" }],
+
+      "r2_buckets": [{ "binding": "DOCS", "bucket_name": "election-atlas-docs-preprod" }],
+
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "election-atlas-preprod",
+          // written by `portfolio-app bootstrap --env preprod --apply`
+          "database_id": "REPLACE_AFTER_d1_create",
+          "migrations_dir": "migrations"
+        }
+      ]
+    }
+  }
 }
