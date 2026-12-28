@@ -1,4 +1,5 @@
-"""The D1 half of the provenance gate, and the JSON -> D1 -> JSON round trip.
+"""The D1 half of the provenance gate, the JSON -> D1 -> JSON round trip, and
+migration 0003 over a database that already holds data.
 
     python3 -m unittest discover -s backend/d1 -p 'test_*.py'
 
@@ -6,20 +7,25 @@ The fixture is a real excerpt: the first two constituencies of the Election
 Commission's published Chhattisgarh 2023 result, with that file's own source block.
 Each negative case plants one violation and asserts the gate refuses it.
 """
+import contextlib
+import io
 import json
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
-MIGRATIONS = sorted((REPO / 'backend' / 'migrations').glob('*.sql'))
 sys.path.insert(0, str(HERE))
 import export  # noqa: E402
 import ingest  # noqa: E402
+import migration_proof  # noqa: E402
+import migrations  # noqa: E402
 
 SOURCE = {
     'publisher': 'eci',
@@ -73,12 +79,9 @@ def run_ingest(data, out, registry=None):
 
 def load(db, *sql_files):
     con = sqlite3.connect(db)
-    con.execute('PRAGMA foreign_keys = ON')
-    for m in MIGRATIONS:
-        con.executescript(m.read_text())
+    migrations.apply_all(con)
     for f in sql_files:
-        con.executescript(Path(f).read_text())
-    con.commit()
+        migrations.load(con, f)
     return con
 
 
@@ -203,10 +206,11 @@ class SchemaRefuses(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.con = load(Path(self.tmp.name) / 'd1.sqlite')
-        self.con.execute("INSERT INTO source VALUES (1, 'eci', 'https://www.eci.gov.in/x.xlsx', ?, '2026-11-01')",
-                         ('0' * 64,))
-        self.con.execute("INSERT INTO region VALUES ('IN', 'India', 'nation')")
-        self.con.execute("INSERT INTO house VALUES ('ls', 'ls', 'IN')")
+        self.con.execute("INSERT INTO source (id, publisher, url, sha256, fetched_at) "
+                         "VALUES (1, 'eci', 'https://www.eci.gov.in/x.xlsx', ?, '2026-11-01')", ('0' * 64,))
+        self.con.execute("INSERT INTO region (code, country, name, kind) VALUES ('IN', 'IN', 'India', 'nation')")
+        self.con.execute("INSERT INTO house (id, kind, region_code, name, system, national) "
+                         "VALUES ('ls', 'ls', 'IN', 'Lok Sabha', 'fptp', 1)")
 
     def tearDown(self):
         self.con.close()
@@ -230,15 +234,128 @@ class SchemaRefuses(unittest.TestCase):
     def test_row_naming_a_missing_source(self):
         self.assertRejected("INSERT INTO term (id, house_id, election_year, source_id) VALUES (1, 'ls', 2024, 99)")
 
+    SOURCE = 'INSERT INTO source (id, publisher, url, sha256, fetched_at) VALUES '
+
     def test_publisher_off_the_allow_list(self):
-        self.assertRejected("INSERT INTO source VALUES (2, 'wikipedia', 'https://en.wikipedia.org/x', ?, 'd')",
-                            ('0' * 64,))
+        self.assertRejected(self.SOURCE + "(2, 'wikipedia', 'https://en.wikipedia.org/x', ?, 'd')", ('0' * 64,))
 
     def test_source_without_a_hash(self):
-        self.assertRejected("INSERT INTO source VALUES (2, 'eci', 'https://www.eci.gov.in/y', 'abc', 'd')")
+        self.assertRejected(self.SOURCE + "(2, 'eci', 'https://www.eci.gov.in/y', 'abc', 'd')")
 
     def test_plain_http_source(self):
-        self.assertRejected("INSERT INTO source VALUES (2, 'eci', 'http://www.eci.gov.in/y', ?, 'd')", ('0' * 64,))
+        self.assertRejected(self.SOURCE + "(2, 'eci', 'http://www.eci.gov.in/y', ?, 'd')", ('0' * 64,))
+
+    def test_a_region_of_no_country(self):
+        self.assertRejected("INSERT INTO region (code, country, name, kind) VALUES ('ZZ-A', 'ZZ', 'Nowhere', "
+                            "'state')")
+
+    def test_a_house_with_an_electoral_system_off_the_list(self):
+        self.assertRejected("INSERT INTO house (id, kind, region_code, name, system, national) "
+                            "VALUES ('IN:x', 'lower', 'IN', 'House', 'sortition', 0)")
+
+    def test_an_uncertified_status_off_the_list(self):
+        self.assertRejected("INSERT INTO term (id, house_id, election_year, source_id, status) "
+                            "VALUES (1, 'ls', 2024, 1, 'projected')")
+
+    def test_a_synthetic_allocation(self):
+        self.con.execute("INSERT INTO term (id, house_id, election_year, source_id) VALUES (1, 'ls', 2024, 1)")
+        self.con.execute("INSERT INTO seat (id, house_id, region_code, number, delimitation) VALUES (1, 'ls', 'IN', '1', 2008)")
+        self.con.execute("INSERT INTO contest (id, term_id, seat_id, position, source_id) VALUES (1, 1, 1, 0, 1)")
+        self.con.execute("INSERT INTO party (code, country) VALUES ('BJP', 'IN')")
+        self.assertRejected("INSERT INTO allocation (contest_id, party_code, seats, provenance, source_id) "
+                            "VALUES (1, 'BJP', 1, 'synthetic', 1)")
+
+
+class Migration0003(unittest.TestCase):
+    """0003 over a database that holds the import as D1 held it before the migration
+    (migration_proof.py, which CI runs over the whole pinned import)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.data = self.root / 'data'
+        fixture(self.data)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def prove(self, **kw):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            failures = migration_proof.prove(self.data, self.root / 'proof', **kw)
+        return failures, out.getvalue()
+
+    def test_the_export_is_byte_identical_and_no_row_or_id_changes(self):
+        failures, said = self.prove()
+        self.assertEqual(failures, [], said)
+        self.assertIn('export before and after: 2 of 2 files byte-identical', said)
+        self.assertIn('foreign_key_check empty; integrity_check ok', said)
+        self.assertIn('provenance gate: 0 violation(s)', said)
+        before = sqlite3.connect(self.root / 'proof' / 'before.sqlite')
+        after = sqlite3.connect(self.root / 'proof' / 'after.sqlite')
+        self.assertNotIn('country', migration_proof.tables(before))
+        for table in ('term', 'seat', 'contest', 'seat_holding', 'source'):
+            ids = f'SELECT id FROM {table} ORDER BY id'
+            self.assertEqual(before.execute(ids).fetchall(), after.execute(ids).fetchall(), table)
+        self.assertEqual(after.execute('SELECT code, country, kind FROM region ORDER BY code').fetchall(),
+                         [('IN-CT', 'IN', 'state')])
+        self.assertEqual(after.execute('SELECT id, name, system, national FROM house').fetchall(),
+                         [('vs:IN-CT', 'Vidhan Sabha', 'fptp', 0)])
+        self.assertEqual(after.execute('SELECT DISTINCT country FROM party').fetchall(), [('IN',)])
+        self.assertEqual(after.execute('SELECT DISTINCT status, held_from FROM term').fetchall(), [('certified', None)])
+        self.assertEqual(after.execute('SELECT DISTINCT magnitude, tier FROM seat').fetchall(), [(1, 'district')])
+        # the two indexes that serve the rebuild of `source` are gone again
+        self.assertEqual(after.execute("SELECT name FROM sqlite_master WHERE name LIKE '%_0003'").fetchall(), [])
+        before.close()
+        after.close()
+
+    def test_the_migrated_database_is_the_one_a_fresh_import_builds(self):
+        r = run_ingest(self.data, self.root / 'all.sql')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        load(self.root / 'fresh.sqlite', self.root / 'all.sql').close()
+        failures, said = self.prove(fresh=self.root / 'fresh.sqlite')
+        self.assertEqual(failures, [], said)
+        self.assertIn('same schema, rows and country list', said)
+
+    def test_a_later_migration_that_adds_a_country_is_part_of_the_proof(self):
+        later = self.root / 'migrations'
+        shutil.copytree(migrations.DIR, later)
+        (later / '9999_later.sql').write_text(
+            "INSERT INTO country (code, name, slug) VALUES ('ZZ', 'Later', 'later');\n"
+            'ALTER TABLE term ADD COLUMN later TEXT;\n', encoding='utf-8')
+        r = run_ingest(self.data, self.root / 'all.sql')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with mock.patch.object(migrations, 'DIR', later):
+            load(self.root / 'fresh.sqlite', self.root / 'all.sql').close()
+            failures, said = self.prove(fresh=self.root / 'fresh.sqlite')
+        self.assertEqual(failures, [], said)
+        self.assertIn('9999_later.sql applied, each in one transaction', said)
+
+    def test_a_rebuild_that_loses_a_row_others_name_is_rolled_back(self):
+        # the engine, not a later check, refuses it: one region left out of the
+        # copy back, while a house and its seats still name it
+        sql = (migrations.DIR / migration_proof.MIGRATION).read_text(encoding='utf-8')
+        kept = "SELECT code, 'IN', name, kind FROM region_before_0003"
+        self.assertEqual(sql.count(kept + ';'), 1)
+        bad = self.root / 'lossy.sql'
+        bad.write_text(sql.replace(kept + ';', kept + " WHERE code <> 'IN-CT';"), encoding='utf-8')
+        failures, _said = self.prove(migration=bad)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn('FOREIGN KEY constraint failed', failures[0])
+        con = sqlite3.connect(self.root / 'proof' / 'after.sqlite')
+        self.assertEqual(migration_proof.schema(con),
+                         migration_proof.schema(sqlite3.connect(self.root / 'proof' / 'before.sqlite')))
+        self.assertEqual(con.execute('SELECT count(*) FROM region').fetchone(), (1,))
+        con.close()
+
+    def test_statement_by_statement_the_migration_fails_on_a_database_with_data(self):
+        # why every local copy of D1 goes through migrations.apply: outside one
+        # transaction the deferral ends with each statement
+        self.prove()
+        con = sqlite3.connect(self.root / 'proof' / 'before.sqlite')
+        con.execute('PRAGMA foreign_keys = ON')
+        with self.assertRaises(sqlite3.IntegrityError):
+            con.executescript((migrations.DIR / migration_proof.MIGRATION).read_text(encoding='utf-8'))
+        con.close()
 
 
 class CheckerOverD1(unittest.TestCase):
@@ -274,6 +391,55 @@ class CheckerOverD1(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout)
             self.assertIn('not provenance = published', r.stdout)
             self.assertIn('have no source_id', r.stdout)
+
+    def planted(self, sql):
+        """The checker's result over a clean import plus `sql`, foreign keys off."""
+        with tempfile.TemporaryDirectory() as t:
+            data = Path(t) / 'data'
+            fixture(data)
+            self.assertEqual(run_ingest(data, Path(t) / 'all.sql').returncode, 0)
+            con = load(Path(t) / 'd1.sqlite', Path(t) / 'all.sql')
+            con.executescript('PRAGMA foreign_keys = OFF;' + sql)
+            con.close()
+            return self.run_checker(Path(t) / 'd1.sqlite', data)
+
+    def test_a_drifted_allocation_or_round_that_is_not_published_or_has_no_source_fails(self):
+        rows = {
+            'allocation': '(contest_id, party_code, seats, provenance, source_id) '
+                          "SELECT id, 'BJP', 1, 'synthetic', NULL FROM contest LIMIT 1",
+            'contest_round': '(contest_id, round, kind, provenance, source_id) '
+                             "SELECT id, 2, 'runoff', 'synthetic', NULL FROM contest LIMIT 1",
+        }
+        for table, row in rows.items():
+            with self.subTest(table):
+                r = self.planted(f'CREATE TABLE drifted AS SELECT * FROM {table}; DROP TABLE {table}; '
+                                 f'ALTER TABLE drifted RENAME TO {table}; INSERT INTO {table} {row};')
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn(f'1 row(s) of {table} are not provenance = published', r.stdout)
+                self.assertIn(f'1 row(s) of {table} have no source_id', r.stdout)
+
+    def test_a_row_naming_a_source_that_does_not_exist_fails(self):
+        planted = {
+            ('allocation', 'source_id'): 'INSERT INTO allocation (contest_id, party_code, seats, source_id) '
+                                         "SELECT id, 'BJP', 1, 99 FROM contest LIMIT 1",
+            ('contest_round', 'source_id'): 'INSERT INTO contest_round (contest_id, round, kind, source_id) '
+                                            "SELECT id, 2, 'runoff', 99 FROM contest LIMIT 1",
+            ('list_member', 'source_id'): 'INSERT INTO list_member (list_code, member_code, term_id, position, source_id) '
+                                          "SELECT 'BJP', 'INC', id, 0, 99 FROM term LIMIT 1",
+            ('party_link', 'source_id'): 'INSERT INTO party_link (party_code, line_id, relation, source_id) '
+                                         "VALUES ('BJP', 'IN:bjp', 'same', 99)",
+            ('cross_check', 'primary_id'): 'INSERT INTO cross_check (term_id, check_name, primary_id, second_id, outcome) '
+                                           "SELECT t.id, 'candidates', 99, s.id, 'match' FROM term t, source s LIMIT 1",
+            ('cross_check', 'second_id'): 'INSERT INTO cross_check (term_id, check_name, primary_id, second_id, outcome) '
+                                          "SELECT t.id, 'candidates', s.id, 99, 'match' FROM term t, source s LIMIT 1",
+            ('source', 'supersedes'): 'UPDATE source SET supersedes = 99',
+        }
+        for (table, column), sql in planted.items():
+            with self.subTest(f'{table}.{column}'):
+                r = self.planted(sql + ';')
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn(f'FAIL D1: 1 row(s) of {table} name a source that does not exist ({column})', r.stdout)
+                self.assertIn('provenance gate: 1 violation(s)', r.stdout)
 
 
 if __name__ == '__main__':

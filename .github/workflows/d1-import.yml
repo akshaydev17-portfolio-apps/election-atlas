@@ -11,6 +11,13 @@ name: Import into D1
 # D1 already holds (so a re-run, or a file added later, imports only what is
 # missing), validates every record (harvest/validate.py) before any SQL
 # exists, and prints D1's own rows-written count for the import.
+#
+# This is the only workflow that writes to D1, so it is also how a migration
+# reaches it: with every document already in D1 a run applies the outstanding
+# migrations and imports nothing. Before it writes anything it prints the Time
+# Travel bookmark of the database as it stands, which is the point to restore to:
+#
+#   npx wrangler d1 time-travel restore election-atlas --bookmark=<that bookmark>
 
 on:
   workflow_dispatch:
@@ -87,6 +94,15 @@ jobs:
       - name: Where the database lives
         run: $WRANGLER d1 info election-atlas
 
+      # The database as it stands before this run writes anything. Restoring to this
+      # bookmark undoes the run, migrations included (D1 keeps 7 days of history on
+      # the free plan, 30 on the paid one). Not being able to read it does not stop
+      # the run: a restore also takes --timestamp, and this log is timestamped.
+      - name: Time Travel bookmark before any write (the rollback point)
+        run: |
+          $WRANGLER d1 time-travel info election-atlas \
+            || echo "::warning::could not read the Time Travel bookmark; to roll back, restore with --timestamp set to a moment before this step"
+
       - name: Apply migrations
         run: $WRANGLER d1 migrations apply election-atlas --remote
 
@@ -125,6 +141,28 @@ jobs:
               (SELECT count(*) FROM candidacy) AS candidacies,
               (SELECT count(*) FROM region_party_tally) AS region_party_tallies,
               (SELECT count(*) FROM minister_tenure) AS minister_tenures,
+              (SELECT count(*) FROM country) AS countries,
+              (SELECT count(*) FROM publisher) AS publishers,
+              (SELECT count(*) FROM region) AS regions,
+              (SELECT count(*) FROM house) AS houses,
+              (SELECT count(*) FROM party WHERE country IS NULL) AS parties_without_a_country,
               (SELECT count(*) FROM term WHERE provenance <> 'published')
                 + (SELECT count(*) FROM contest WHERE provenance <> 'published')
+                + (SELECT count(*) FROM allocation WHERE provenance <> 'published')
+                + (SELECT count(*) FROM contest_round WHERE provenance <> 'published')
                 + (SELECT count(*) FROM document WHERE provenance <> 'published') AS not_published"
+
+      # D1's own check that no row names a row that is not there, after whatever
+      # this run migrated or imported. Any row it returns fails the run.
+      - name: Foreign keys, checked by D1
+        run: |
+          $WRANGLER d1 execute election-atlas --remote --json --command "PRAGMA foreign_key_check" > fk.json \
+            || { cat fk.json; exit 1; }
+          jq -c '.[0].meta | {rows_read, rows_written}' fk.json
+          n=$(jq '[.[].results[]] | length' fk.json)
+          echo "foreign_key_check: $n violation(s)"
+          test "$n" = 0 || { jq -c '.[].results[]' fk.json | head -20; exit 1; }
+
+      # The same 24-hour figures as the first step, after this run's writes.
+      - name: D1's usage after this run
+        run: $WRANGLER d1 info election-atlas

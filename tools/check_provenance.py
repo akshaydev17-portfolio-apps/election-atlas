@@ -28,12 +28,13 @@ Checks, each listed in full before the exit:
    state-cabinet path must name one of that state's real assembly cycles).
 5. With --db (a SQLite copy of the election-atlas D1 database, from
    `wrangler d1 export`): no row of a provenance-bearing table is anything but
-   published, none lacks a source_id or names a source that does not exist, and
-   every source is a registered publisher on one of its https hosts with a
+   published, none lacks a source_id, no row of any table names a source that
+   does not exist, and every source is a registered publisher on one of its https hosts with a
    sha256 and a fetched_at. The schema's CHECK constraints already refuse such
    rows; this catches a schema that drifted away from them. D1's own publisher
-   allow-list (the `publisher` table once there is one; until then the CHECK on
-   source.publisher) must name exactly the registry's publishers.
+   allow-list (the `publisher` table, which every source row must name) must be
+   the registry's publishers exactly: the same ids, each with the registry's
+   country, name, hosts, licence, licence_url and licence_checked.
 6. With --remote BASE: checks 1 to 4 run over what BASE actually serves. Every
    JSON file under DATA_DIR, the pages, the chunks the served pages load and
    manifest.json are fetched from BASE (the atlas root URL) and checked as
@@ -239,34 +240,48 @@ def check(data_dir):
     return errs
 
 
-PROVENANCE_TABLES = ('term', 'document', 'region_tally', 'region_party_tally', 'contest', 'ministry',
-                     'minister_tenure')
-PUBLISHER_CHECK = re.compile(r"publisher\s+TEXT[^,]*?\bIN\s*\(([^)]*)\)", re.S | re.I)
+PROVENANCE_TABLES = ('term', 'document', 'region_tally', 'region_party_tally', 'contest', 'contest_round',
+                     'allocation', 'ministry', 'minister_tenure')
+# the columns that name a source in tables without a provenance column
+SOURCE_REFERENCES = (('list_member', 'source_id'), ('party_link', 'source_id'), ('cross_check', 'primary_id'),
+                     ('cross_check', 'second_id'), ('source', 'supersedes'))
+MIRRORED = ('country', 'name', 'hosts', 'licence', 'licence_url', 'licence_checked')
 
 
 def d1_publishers(con, tables):
-    """The publisher allow-list D1 itself enforces, and where it was read from: the
-    `publisher` table where the schema has one, else the CHECK on source.publisher."""
-    if 'publisher' in tables:
-        return {r[0] for r in con.execute('SELECT id FROM publisher')}, 'publisher table'
-    if 'source' in tables:
-        sql = con.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'source'").fetchone()[0]
-        m = PUBLISHER_CHECK.search(sql or '')
-        if m:
-            return set(re.findall(r"'([^']*)'", m.group(1))), 'CHECK on source.publisher'
-    return None, None
+    """{publisher id: its mirrored fields} from D1's `publisher` table, or None when
+    the schema has no such table with those columns."""
+    if 'publisher' not in tables:
+        return None
+    have = {r[1] for r in con.execute('PRAGMA table_info(publisher)')}
+    if not have >= {'id', *MIRRORED}:
+        return None
+    out = {}
+    for pid, *fields in con.execute(f'SELECT id, {", ".join(MIRRORED)} FROM publisher'):
+        row = dict(zip(MIRRORED, fields))
+        try:
+            row['hosts'] = json.loads(row['hosts'])
+        except (TypeError, ValueError):
+            pass
+        out[pid] = row
+    return out
 
 
 def check_registry(con, tables):
-    """D1's publisher allow-list must be exactly the registry's publishers."""
-    d1, where = d1_publishers(con, tables)
+    """D1's publisher allow-list must be the registry's publishers, field for field."""
+    d1 = d1_publishers(con, tables)
     if d1 is None:
-        return ['D1: no publisher allow-list (neither a publisher table nor a CHECK on source.publisher)']
+        return ['D1: no publisher allow-list (no publisher table that mirrors countries/*/sources.json)']
     errs = []
-    for pid in sorted(set(PUBLISHERS) - d1):
-        errs.append(f'D1: {where} lacks registry publisher {pid!r}')
-    for pid in sorted(d1 - set(PUBLISHERS)):
-        errs.append(f'D1: {where} names {pid!r}, which no countries/*/sources.json registers')
+    for pid in sorted(set(PUBLISHERS) - set(d1)):
+        errs.append(f'D1: publisher table lacks registry publisher {pid!r}')
+    for pid in sorted(set(d1) - set(PUBLISHERS)):
+        errs.append(f'D1: publisher table names {pid!r}, which no countries/*/sources.json registers')
+    for pid in sorted(set(d1) & set(PUBLISHERS)):
+        for field in MIRRORED:
+            if d1[pid][field] != PUBLISHERS[pid][field]:
+                errs.append(f'D1: publisher {pid!r} {field} is {d1[pid][field]!r}, but '
+                            f'countries/{PUBLISHERS[pid]["country"]}/sources.json says {PUBLISHERS[pid][field]!r}')
     return errs
 
 
@@ -275,7 +290,7 @@ def check_db(db_path):
     errs = []
     con = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    for t in PROVENANCE_TABLES + ('source',):
+    for t in PROVENANCE_TABLES + tuple(dict.fromkeys(t for t, _column in SOURCE_REFERENCES)):
         if t not in tables:
             errs.append(f'D1: table {t} is missing')
     errs += check_registry(con, tables)
@@ -288,12 +303,17 @@ def check_db(db_path):
         n = con.execute(f'SELECT count(*) FROM {t} WHERE source_id IS NULL').fetchone()[0]
         if n:
             errs.append(f'D1: {n} row(s) of {t} have no source_id')
-        if 'source' in tables:
-            n = con.execute(f'SELECT count(*) FROM {t} WHERE source_id IS NOT NULL AND source_id NOT IN '
+    if 'source' in tables:
+        for t, column in tuple((t, 'source_id') for t in PROVENANCE_TABLES) + SOURCE_REFERENCES:
+            if t not in tables:
+                continue
+            if column not in {r[1] for r in con.execute(f'PRAGMA table_info({t})')}:
+                errs.append(f'D1: {t} has no {column} column')
+                continue
+            n = con.execute(f'SELECT count(*) FROM {t} WHERE {column} IS NOT NULL AND {column} NOT IN '
                             '(SELECT id FROM source)').fetchone()[0]
             if n:
-                errs.append(f'D1: {n} row(s) of {t} name a source that does not exist')
-    if 'source' in tables:
+                errs.append(f'D1: {n} row(s) of {t} name a source that does not exist ({column})')
         for sid, publisher, url, sha, fetched in con.execute(
                 'SELECT id, publisher, url, sha256, fetched_at FROM source'):
             if publisher not in PUBLISHERS:

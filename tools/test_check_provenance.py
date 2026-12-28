@@ -15,6 +15,8 @@ from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
 CHECKER = TOOLS / 'check_provenance.py'
+sys.path.insert(0, str(TOOLS.parent / 'backend' / 'd1'))
+import migrations  # noqa: E402
 REAL_DATA = TOOLS.parent / 'data'
 
 ECI_URL = 'https://www.eci.gov.in/statistical-reports'
@@ -209,7 +211,7 @@ class Remote(unittest.TestCase):
 
 
 class RegistryAgainstD1(unittest.TestCase):
-    """--db fails when D1's publisher allow-list and countries/*/sources.json differ."""
+    """--db fails when D1's publisher table and countries/*/sources.json differ."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -220,69 +222,71 @@ class RegistryAgainstD1(unittest.TestCase):
         write(self.root, 'index.html', '<p>Results: Election Commission of India.</p>')
         self.db = self.root / 'd1.sqlite'
         con = sqlite3.connect(self.db)
-        for m in sorted((TOOLS.parent / 'backend' / 'migrations').glob('*.sql')):
-            con.executescript(m.read_text(encoding='utf-8'))
-        con.commit()
+        migrations.apply_all(con)
         con.close()
 
     def tearDown(self):
         self.tmp.cleanup()
 
+    def change(self, sql, params=()):
+        con = sqlite3.connect(self.db)
+        con.execute('PRAGMA foreign_keys = ON')
+        con.execute(sql, params)
+        con.commit()
+        con.close()
+
     def run_db(self):
         return subprocess.run([sys.executable, str(CHECKER), str(self.data), '--db', str(self.db)],
                               capture_output=True, text=True)
 
-    def test_the_migrations_publisher_check_equals_the_registry(self):
+    def assertFails(self, needle):
+        r = self.run_db()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(needle, r.stdout)
+
+    def test_the_migrations_publisher_table_equals_the_registry(self):
         r = self.run_db()
         self.assertEqual(r.returncode, 0, r.stdout)
 
     def test_a_publisher_d1_allows_but_the_registry_does_not_fails(self):
+        self.change("INSERT INTO publisher (id, country, name, hosts, licence) "
+                    "VALUES ('wikipedia', 'IN', 'Wikipedia', '[\"en.wikipedia.org\"]', 'cc-by-sa')")
+        self.assertFails("publisher table names 'wikipedia', which no countries/*/sources.json registers")
+
+    def test_a_publisher_table_missing_a_registered_publisher_fails(self):
+        self.change("DELETE FROM publisher WHERE id = 'eci'")
+        self.assertFails("publisher table lacks registry publisher 'eci'")
+
+    def test_a_publisher_whose_hosts_differ_from_the_registry_fails(self):
+        self.change("UPDATE publisher SET hosts = '[\"eci.gov.in\",\"results.eci.gov.in\"]' WHERE id = 'eci'")
+        self.assertFails("publisher 'eci' hosts is ['eci.gov.in', 'results.eci.gov.in'], but "
+                         "countries/IN/sources.json says ['eci.gov.in', 'old.eci.gov.in']")
+
+    def test_a_publisher_whose_licence_differs_from_the_registry_fails(self):
+        self.change("UPDATE publisher SET licence = 'public-domain' WHERE id = 'pib'")
+        self.assertFails("publisher 'pib' licence is 'public-domain', but countries/IN/sources.json says 'unchecked'")
+
+    def test_a_d1_source_on_a_subdomain_of_a_registered_host_fails(self):
+        self.change("INSERT INTO source (publisher, url, sha256, fetched_at) VALUES (?, ?, ?, ?)",
+                    ('eci', 'https://results.eci.gov.in/r.xlsx', '0' * 64, '2026-11-01T00:00:00Z'))
+        self.assertFails("url 'https://results.eci.gov.in/r.xlsx' is not https on an allowed publisher host")
+
+    def test_a_schema_with_no_publisher_table_fails(self):
+        # the drift: the allow-list back in a CHECK on source.publisher, the table gone
         con = sqlite3.connect(self.db)
         con.executescript("""PRAGMA foreign_keys = OFF;
             DROP TABLE source;
+            DROP TABLE publisher;
             CREATE TABLE source (
               id INTEGER PRIMARY KEY,
               publisher TEXT NOT NULL CHECK (publisher IN
-                ('eci', 'president-secretariat', 'pmindia', 'pib', 'sansad', 'upcmo', 'mospi-mplads', 'wikipedia')),
+                ('eci', 'president-secretariat', 'pmindia', 'pib', 'sansad', 'upcmo', 'mospi-mplads')),
               url TEXT NOT NULL CHECK (url LIKE 'https://%'),
               sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
               fetched_at TEXT NOT NULL, UNIQUE (url, sha256));""")
         con.commit()
         con.close()
-        r = self.run_db()
-        self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("CHECK on source.publisher names 'wikipedia', which no countries/*/sources.json registers", r.stdout)
-
-    def test_a_publisher_table_missing_a_registered_publisher_fails(self):
-        con = sqlite3.connect(self.db)
-        con.executescript("""CREATE TABLE publisher (id TEXT PRIMARY KEY);
-            INSERT INTO publisher VALUES ('president-secretariat'), ('pmindia'), ('pib'), ('sansad'),
-                                         ('upcmo'), ('mospi-mplads');""")
-        con.commit()
-        con.close()
-        r = self.run_db()
-        self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("publisher table lacks registry publisher 'eci'", r.stdout)
-
-    def test_a_d1_source_on_a_subdomain_of_a_registered_host_fails(self):
-        con = sqlite3.connect(self.db)
-        con.execute("INSERT INTO source (publisher, url, sha256, fetched_at) VALUES (?, ?, ?, ?)",
-                    ('eci', 'https://results.eci.gov.in/r.xlsx', '0' * 64, '2026-11-01T00:00:00Z'))
-        con.commit()
-        con.close()
-        r = self.run_db()
-        self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("url 'https://results.eci.gov.in/r.xlsx' is not https on an allowed publisher host", r.stdout)
-
-    def test_a_schema_with_no_publisher_allow_list_fails(self):
-        con = sqlite3.connect(self.db)
-        con.executescript("""PRAGMA foreign_keys = OFF;
-            CREATE TABLE source2 AS SELECT * FROM source; DROP TABLE source; ALTER TABLE source2 RENAME TO source;""")
-        con.commit()
-        con.close()
-        r = self.run_db()
-        self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn('no publisher allow-list', r.stdout)
+        self.assertFails('no publisher allow-list')
 
 
 class RealData(unittest.TestCase):

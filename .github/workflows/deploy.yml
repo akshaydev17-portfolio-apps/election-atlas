@@ -7,6 +7,10 @@ name: Deploy
 # from D1, at /elections/; the old address /work/election-atlas/* answers 308 to
 # the atlas. The config carries no routes: the four live routes are attached
 # outside it by portfolio-app.
+#
+# The deploy only reads D1. It never applies a migration (the Import into D1
+# workflow does). Its last step prints what it read, in D1's own numbers
+# (backend/d1/rows_read.py).
 
 on:
   workflow_dispatch:
@@ -77,6 +81,15 @@ jobs:
             echo "::error::backend/wrangler.jsonc still has the D1 placeholder"; exit 1
           fi
 
+      # D1's analytics for the database (the 24-hour figures `wrangler d1 info`
+      # shows), taken before this deploy reads a row; the last step takes them again.
+      # A failure here is reported there as a warning and does not stop the deploy.
+      - name: D1's analytics before this deploy reads anything
+        working-directory: backend
+        run: |
+          $WRANGLER d1 info election-atlas --json > ../d1-info-before.json \
+            || echo "::warning::wrangler d1 info failed; the rows-read report will say the analytics are missing"
+
       - name: Export D1
         working-directory: backend
         run: |
@@ -122,13 +135,19 @@ jobs:
             + (SELECT count(*) FROM region_tally WHERE provenance <> 'published' OR source_id IS NULL)
             + (SELECT count(*) FROM region_party_tally WHERE provenance <> 'published' OR source_id IS NULL)
             + (SELECT count(*) FROM contest WHERE provenance <> 'published' OR source_id IS NULL)
+            + (SELECT count(*) FROM allocation WHERE provenance <> 'published' OR source_id IS NULL)
+            + (SELECT count(*) FROM contest_round WHERE provenance <> 'published' OR source_id IS NULL)
             + (SELECT count(*) FROM ministry WHERE provenance <> 'published' OR source_id IS NULL)
             + (SELECT count(*) FROM minister_tenure WHERE provenance <> 'published' OR source_id IS NULL)
               AS not_published" > ../d1-gate.json
           cat ../d1-gate.json
           test "$(jq '.[0].results[0].not_published' ../d1-gate.json)" = 0
 
-      - name: Negative tests (the gate must fail on planted synthetic and dummy data)
+      # With every import day in D1, IndiasCardFromTheImport also runs: India's card
+      # from the database just exported must be the pinned one.
+      - name: Negative tests (the gate must fail on planted synthetic and dummy data), and India's card from D1
+        env:
+          ATLAS_D1: ${{ !inputs.pending_ok && format('{0}/d1.sqlite', github.workspace) || '' }}
         run: |
           python3 -m unittest discover -s backend/d1 -p 'test_*.py' -v
           python3 -m unittest discover -s tools -p 'test_check_provenance.py' -v
@@ -204,3 +223,14 @@ jobs:
 
       - name: Provenance gate over what the preview serves
         run: python3 tools/check_provenance.py dist/elections/india/data --remote "$(cat preview-base.txt)/elections/india/"
+
+      # What this deploy read from D1, in D1's own numbers: each query's response
+      # metadata, and the database's analytics before and after (the only figure
+      # that covers `wrangler d1 export`). Also written to the job summary.
+      - name: D1 rows read by this deploy
+        working-directory: backend
+        run: |
+          $WRANGLER d1 info election-atlas --json > ../d1-info-after.json \
+            || echo "::warning::wrangler d1 info failed; the analytics at the end of the deploy are missing"
+          python3 d1/rows_read.py --before ../d1-info-before.json --after ../d1-info-after.json \
+            --query "provenance gate=../d1-gate.json"
