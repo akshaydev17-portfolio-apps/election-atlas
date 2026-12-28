@@ -41,7 +41,7 @@ Checks, each listed in full before the exit:
    served; a file BASE does not answer 200 for is a violation. DATA_DIR then only
    lists which files to fetch. A deployment can answer 404 for a file for a
    while after it goes out, so a file answered 404 is asked for again, every 10
-   seconds for up to --wait seconds (default 180) after the first pass; one
+   seconds for up to 180 seconds after the first pass; one
    still 404 then is a violation like any other, a file that answered late is
    checked like every other, and each is named in the output. Any other answer
    than 200 is a violation at once. A BASE behind Cloudflare Access (the pre-prod
@@ -377,12 +377,12 @@ RETRY_EVERY = 10
 NOT_YET = 404
 
 
-def fetch_mirror(base, data_dir, mirror, wait=WAIT, sleep=time.sleep, clock=time.monotonic):
+def fetch_mirror(base, data_dir, mirror, sleep=time.sleep, clock=time.monotonic):
     """Fetch from `base` every JSON file under data_dir and the pages, into `mirror`
     laid out like the atlas root. Returns the violations for files not served.
 
     A file answered 404 is asked for again every RETRY_EVERY seconds until it
-    answers or `wait` seconds have passed since the first pass over every file
+    answers or WAIT seconds have passed since the first pass over every file
     ended: a new deployment has been seen to answer 404 for a file in its first
     seconds and 200 for it afterwards. Nothing else is asked twice, and a late
     file is stored and read like any other (a late page's chunks are fetched too).
@@ -436,7 +436,7 @@ def fetch_mirror(base, data_dir, mirror, wait=WAIT, sleep=time.sleep, clock=time
             break
         if started is None:
             started = clock()
-        left = wait - (clock() - started)
+        left = WAIT - (clock() - started)
         if left <= 0:
             break
         sleep(min(RETRY_EVERY, left))
@@ -458,14 +458,10 @@ def main(argv):
     ap.add_argument('data_dir')
     ap.add_argument('--db', help='SQLite copy of the election-atlas D1 database')
     ap.add_argument('--remote', metavar='BASE', help='check what BASE (the atlas root URL) serves instead')
-    ap.add_argument('--wait', type=int, default=WAIT, metavar='SECONDS',
-                    help=f'with --remote: how long a file answered 404 is asked for again before it is a violation (default {WAIT}; 0 asks once)')
     args = ap.parse_args(argv[1:])
-    if args.wait < 0:
-        ap.error('--wait is a whole number of seconds, 0 or more')
     if args.remote:
         with tempfile.TemporaryDirectory() as mirror:
-            errs = fetch_mirror(args.remote, args.data_dir, mirror, wait=args.wait)
+            errs = fetch_mirror(args.remote, args.data_dir, mirror)
             errs += check(Path(mirror) / 'data')
     else:
         errs = check(args.data_dir)

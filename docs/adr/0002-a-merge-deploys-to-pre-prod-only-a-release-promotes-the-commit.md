@@ -79,7 +79,8 @@ Four facts shape the change:
 
 6. **The hosted provenance check waits for a file that is not served yet.**
    `tools/check_provenance.py --remote` asks again for a file answered `404`, every 10 seconds,
-   for up to 180 seconds after its first pass over every file. A file still `404` then is a
+   for up to 180 seconds after its first pass over every file. That bound is fixed in the script;
+   no option changes it. A file still `404` then is a
    violation, as before, and its line says how often and how long it was asked. A file that
    answers late is stored and checked like every other, a late page's code is fetched and
    checked too, and each late file is named in the output. Any other answer than `200` (a
@@ -183,10 +184,10 @@ A documented order, which nothing enforces:
 | 5.4, 7.4: the release migrates the live database, by the same step as pre-prod | the release never writes D1; the import does, behind the gate | ADR 0001: the live database has one writer, run by hand. This step keeps that and gates it. |
 | 5.4: a content workflow refuses `production` unless the same workflow succeeded at the same commit with `preprod` | the import asks the release gate, and only when a migration is pending; the upload is unchanged | The tool has no check for a content run, and here a pre-prod import proves little: the next pre-prod deploy replaces the twin. What must not reach the live database unrehearsed is a migration, and a green pre-prod deploy is its rehearsal. |
 | 5.4: `check-access` on the live paths before a live deploy | not built | The atlas is public: there is no sign-in layout to check (ADR 0001). |
-| 6.5, 14.1: the rollback command is rehearsed once on pre-prod | documented in the README, not run | It changes Cloudflare. It is for the first release to do. |
+| 6.5, 14.1: the rollback command is rehearsed once on pre-prod | documented in the README, not run yet | It changes Cloudflare, and it needs two tagged versions on pre-prod. The supervisor runs it once on pre-prod straight after this change merges, when pre-prod holds two (`a379796` and this change's merge commit), then rolls pre-prod forward again and records the result. It does not wait for the first release. |
 | 6.4: a release is "migrate → Worker → frontend" | import (if a migration is pending), then release | As the third row. |
 
-## What the tests show, and what only the first real release can show
+## What the tests show, and what only real runs can show
 
 Writing this change deployed nothing, dispatched no workflow and wrote no database.
 
@@ -226,7 +227,8 @@ Writing this change deployed nothing, dispatched no workflow and wrote no databa
   answers is a violation after exactly 180 seconds of waits; the wait is shared by all missing
   files; a late file that says "synthetic" still fails, and so does a late page's code; `403`,
   `500` and `503` are violations at once. The waits use the test's own clock and are not slept.
-  11 ways of breaking the wait were tried on a copy (asking again after any error, never asking
+  11 ways of breaking the wait were tried on a copy, before the wait was made a fixed bound and
+  these tests were changed to match, and not again since (asking again after any error, never asking
   again, letting a file still `404` through, not storing a late file, a wait that never ends);
   each failed a test, three of them only by the tests waiting in real time until stopped.
 - The pull request's own CI run loads `ci.yml`, so it shows GitHub accepts the file, the call
@@ -242,8 +244,9 @@ Writing this change deployed nothing, dispatched no workflow and wrote no databa
 - The log of run 52370744122 shows `wrangler d1 execute --remote --json` at the workflows'
   wrangler version answering one statement as a list of one object with `results` and
   `"success": true`, which is what `pending_migrations.py` requires.
-- The old tests, before they were given `--wait 0`, ran against the local server with the
-  default wait and took 364 seconds: two files that are never served, 180 seconds each.
+- The old tests, which ran the script as a subprocess, took 364 seconds against the local
+  server: two files that are never served, 180 seconds each. Those two now run the command in
+  the test's own process, on the test's own clock.
 
 **Only real runs can show:**
 
@@ -251,7 +254,8 @@ Writing this change deployed nothing, dispatched no workflow and wrote no databa
   Worker's version stays what it was, which the merge of this change is the first chance to
   see; (b) a release of a commit pre-prod is not running is refused; (c) a release ends with
   the same commit tag on `election-atlas` and `election-atlas-preprod`; (d) the rollback
-  command, run once on pre-prod;
+  command, run once on pre-prod, which is done straight after this change merges and does not
+  wait for the first release;
 - that `release-gate@v1` works in this repository's jobs: that the job's token reads the
   deployment records, and that the deploy token reads the version of the pre-prod Worker (the
   second is likely: `verify-deploy` reads the same thing with the same token on every deploy);
@@ -260,7 +264,8 @@ Writing this change deployed nothing, dispatched no workflow and wrote no databa
   migrations table is `d1_migrations` and lists file names (taken from wrangler's default and
   from the tool, which reads the same table and reported "all 3 migration(s) are applied" on
   the twin), and that the gate then passes from `main` and refuses from a branch;
-- whether 180 seconds is long enough, since the cause of the early `404` is not known. The one
+- whether 180 seconds is long enough: the cause of the early `404` is not established, so
+  nothing here shows that it is. The one
   observation is that no request after the gate's first 57 got one.
 
 ## Alternatives considered

@@ -6,6 +6,7 @@ Each negative case plants one violation in an otherwise clean copy of a minimal
 atlas tree and asserts the checker exits non-zero: proof the gate can fail.
 """
 import contextlib
+import functools
 import io
 import json
 import os
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TOOLS = Path(__file__).resolve().parent
 CHECKER = TOOLS / 'check_provenance.py'
@@ -42,6 +44,20 @@ def write(root, rel, doc):
     p = root / rel
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(doc if isinstance(doc, str) else json.dumps(doc), encoding='utf-8')
+
+
+class UnsleptClock:
+    """A clock that only its own `sleep` moves, by the seconds asked for plus `lag`."""
+
+    def __init__(self, lag=0):
+        self.now, self.lag, self.sleeps = 0.0, lag, []
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds + self.lag
+
+    def read(self):
+        return self.now
 
 
 def run_checker(data_dir):
@@ -156,7 +172,6 @@ class Remote(unittest.TestCase):
     """--remote checks what a host serves: here a local server over a fixture tree."""
 
     def setUp(self):
-        import functools
         import http.server
         import threading
         self.tmp = tempfile.TemporaryDirectory()
@@ -177,10 +192,18 @@ class Remote(unittest.TestCase):
         self.server.server_close()
         self.tmp.cleanup()
 
-    def run_remote(self, *args):
-        # --wait 0: a file this host does not serve is not asked for twice (NotYetServed covers the wait).
-        return subprocess.run([sys.executable, str(CHECKER), str(self.listed / 'data'), '--remote', self.base, '--wait', '0', *args],
+    def run_remote(self):
+        return subprocess.run([sys.executable, str(CHECKER), str(self.listed / 'data'), '--remote', self.base],
                               capture_output=True, text=True)
+
+    def run_remote_unslept(self):
+        """The same command in this process, for a host that never serves a file: returns
+        (exit code, what it printed, the sleeps it asked for), with none of them slept."""
+        clock, printed = UnsleptClock(), io.StringIO()
+        fetch = functools.partial(check_provenance.fetch_mirror, sleep=clock.sleep, clock=clock.read)
+        with mock.patch.object(check_provenance, 'fetch_mirror', fetch), contextlib.redirect_stdout(printed):
+            code = check_provenance.main(['check_provenance.py', str(self.listed / 'data'), '--remote', self.base])
+        return code, printed.getvalue(), clock.sleeps
 
     def test_clean_host_passes(self):
         r = self.run_remote()
@@ -205,19 +228,17 @@ class Remote(unittest.TestCase):
         page = '<script src="/_next/static/chunks/gone-9z.js"></script>'
         write(self.served, 'index.html', page)
         write(self.listed, 'index.html', page)
-        r = self.run_remote()
-        self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn('gone-9z.js not served', r.stdout)
+        code, printed, sleeps = self.run_remote_unslept()
+        self.assertEqual(code, 1, printed)
+        self.assertIn('gone-9z.js not served', printed)
+        self.assertEqual(sum(sleeps), 180)
 
     def test_file_the_host_does_not_serve_fails(self):
         (self.served / 'data' / 'results/ls/pc/2024.json').unlink()
-        r = self.run_remote()
-        self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn('not served', r.stdout)
-
-    def test_a_wait_below_zero_is_refused(self):
-        r = self.run_remote('--wait', '-1')
-        self.assertEqual(r.returncode, 2, r.stdout)
+        code, printed, sleeps = self.run_remote_unslept()
+        self.assertEqual(code, 1, printed)
+        self.assertIn('not served', printed)
+        self.assertEqual(sum(sleeps), 180)
 
 
 class NotYetServed(unittest.TestCase):
@@ -275,20 +296,15 @@ class NotYetServed(unittest.TestCase):
         self.server.server_close()
         self.tmp.cleanup()
 
-    def fetch(self, wait=check_provenance.WAIT):
-        """Runs the fetch with a clock that only `sleep` moves; returns (violations, the sleeps, what it printed)."""
-        now, sleeps, printed = [0.0], [], io.StringIO()
-
-        def sleep(seconds):
-            sleeps.append(seconds)
-            now[0] += seconds
-
+    def fetch(self, lag=0):
+        """Runs the fetch on an UnsleptClock; returns (violations, the sleeps, what it printed)."""
+        clock, printed = UnsleptClock(lag), io.StringIO()
         with contextlib.redirect_stdout(printed):
-            errs = check_provenance.fetch_mirror(self.base, self.listed / 'data', self.mirror, wait=wait,
-                                                 sleep=sleep, clock=lambda: now[0])
-        return errs, sleeps, printed.getvalue()
+            errs = check_provenance.fetch_mirror(self.base, self.listed / 'data', self.mirror,
+                                                 sleep=clock.sleep, clock=clock.read)
+        return errs, clock.sleeps, printed.getvalue()
 
-    def test_the_default_wait_is_three_minutes_in_ten_second_steps(self):
+    def test_the_wait_is_three_minutes_in_ten_second_steps(self):
         self.assertEqual((check_provenance.WAIT, check_provenance.RETRY_EVERY, check_provenance.NOT_YET), (180, 10, 404))
 
     def test_a_host_that_serves_everything_is_asked_once_and_never_waited_for(self):
@@ -324,16 +340,15 @@ class NotYetServed(unittest.TestCase):
     def test_the_wait_is_shared_by_every_missing_file_not_spent_once_for_each(self):
         for gone in ('data/results/ls/pc/2024.json', 'data/manifest.json'):
             del self.files[gone]
-        errs, sleeps, _ = self.fetch(wait=25)
+        errs, sleeps, _ = self.fetch()
         self.assertEqual(len(errs), 2)
-        self.assertEqual(sleeps, [10, 10, 5])
+        self.assertEqual(sleeps, [10] * 18)
 
-    def test_with_no_wait_a_file_is_asked_for_once(self):
-        gone = 'data/results/ls/pc/2024.json'
-        self.not_yet[gone] = 1
-        errs, sleeps, _ = self.fetch(wait=0)
-        self.assertEqual((len(errs), sleeps, self.hits[gone]), (1, [], 1))
-        self.assertIn('asked 1 time(s) over 0 s', errs[0])
+    def test_the_last_sleep_is_cut_to_what_is_left_of_the_wait(self):
+        del self.files['data/results/ls/pc/2024.json']
+        errs, sleeps, _ = self.fetch(lag=1)
+        self.assertEqual(len(errs), 1)
+        self.assertEqual(sleeps, [10] * 16 + [4])
 
     def test_a_file_that_answers_late_is_still_checked_as_served(self):
         late = 'data/results/ls/pc/2024.json'
@@ -367,10 +382,10 @@ class NotYetServed(unittest.TestCase):
     def test_page_code_two_tags_name_is_asked_for_once_in_each_pass(self):
         self.files['index.html'] = self.PAGE * 2
         write(self.listed, 'index.html', self.PAGE * 2)
-        errs, sleeps, _ = self.fetch(wait=10)
+        errs, sleeps, _ = self.fetch()
         self.assertEqual(len(errs), 1, errs)
-        self.assertEqual((sleeps, self.hits[self.CHUNK]), ([10], 2))
-        self.assertIn('asked 2 time(s) over 10 s', errs[0])
+        self.assertEqual((sleeps, self.hits[self.CHUNK]), ([10] * 18, 19))
+        self.assertIn('asked 19 time(s) over 180 s', errs[0])
 
     def test_any_other_answer_is_a_violation_at_once(self):
         refused = 'data/results/ls/pc/2024.json'
@@ -382,18 +397,6 @@ class NotYetServed(unittest.TestCase):
                 self.assertEqual((len(errs), sleeps, self.hits[refused]), (1, [], 1))
                 self.assertIn(f'not served (HTTP Error {status}', errs[0])
                 self.assertNotIn('asked', errs[0])
-
-    def test_the_command_waits_the_default_unless_told(self):
-        seen = []
-        real = check_provenance.fetch_mirror
-        check_provenance.fetch_mirror = lambda base, data_dir, mirror, **kw: seen.append(kw) or []
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                check_provenance.main(['check_provenance.py', str(self.listed / 'data'), '--remote', self.base])
-                check_provenance.main(['check_provenance.py', str(self.listed / 'data'), '--remote', self.base, '--wait', '45'])
-        finally:
-            check_provenance.fetch_mirror = real
-        self.assertEqual(seen, [{'wait': 180}, {'wait': 45}])
 
 
 class RemoteBehindTheSignInGate(unittest.TestCase):
@@ -463,7 +466,7 @@ class RemoteBehindTheSignInGate(unittest.TestCase):
         self.assertEqual(self.login_seen, [])
 
     def test_without_it_nothing_is_served_and_the_login_host_is_never_asked(self):
-        # The command's own wait: a redirect to the sign-in page is not a 404, so nothing is asked twice.
+        # A redirect to the sign-in page is not a 404, so nothing is asked twice.
         r = self.run_remote()
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn('not served', r.stdout)

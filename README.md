@@ -258,6 +258,16 @@ with their commit, so that is the oldest commit the command can reach. After a r
 the bad commit on `main`, so that pre-prod and the next release agree. `--env preprod` rolls the
 twin back the same way.
 
+**Rehearsal on pre-prod.** The rollback is run once on pre-prod straight after the change that
+added `release.yml` merges, when pre-prod holds two tagged versions, `a379796` and that merge
+commit. It does not wait for the first release. Two commands, in this order: back to `a379796`,
+then forward again to the merge commit, which is the commit `main`'s head is at after the merge:
+
+```sh
+portfolio-app rollback --env preprod --to a379796bf8a5fb7bcc877c2ee05ee8fc8bfa5a5e --apply
+portfolio-app rollback --env preprod --to <full sha of the merge commit, main's head after the merge> --apply
+```
+
 ## Local checks
 
 ```sh

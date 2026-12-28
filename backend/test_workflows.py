@@ -671,7 +671,7 @@ class TheServiceToken(unittest.TestCase):
         self.assertEqual(smoke[:6], ['python3', 'backend/smoke.py', '$BASE', '--site', '$SITE', '--shell'])
         served = [words for step in hosted for words in commands(step['run']) if '--remote' in words]
         self.assertEqual(served, [['python3', 'tools/check_provenance.py', 'dist/elections/india/data', '--remote', '$BASE/elections/india/']],
-                         'one command for both environments, with the script\'s own wait for a file not served yet (no --wait)')
+                         'one command for both environments, which itself waits for a file not served yet')
 
 
 if __name__ == '__main__':

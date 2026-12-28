@@ -408,7 +408,7 @@ jobs:
       # Every data file, page and page chunk, fetched from the deployment and
       # checked as served. A deployment has answered 404 for a file in its first
       # seconds and 200 afterwards (CI run 52370744122), so a file answered 404
-      # is asked for again for up to three minutes, the script's default wait;
+      # is asked for again for up to three minutes, the script's fixed bound;
       # one still 404 then fails the run, and no other answer is asked twice.
       - name: Provenance gate over what the deployment serves
         env:
