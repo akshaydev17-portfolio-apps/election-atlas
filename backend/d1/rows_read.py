@@ -10,7 +10,7 @@ Two kinds of figure, both from D1:
     printed for one query: `meta.rows_read` and `meta.rows_written` are the
     response metadata D1 returned with that query's result;
   * --before and --after are `wrangler d1 info <database> --json`, taken before the
-    deploy reads anything and at its end: `rows_read_24h` is D1's analytics for the
+    deploy's export and at its end: `rows_read_24h` is D1's analytics for the
     database over the last 24 hours, the only figure that covers
     `wrangler d1 export`, whose response carries no metadata.
 
@@ -73,7 +73,7 @@ def report(queries, before=None, after=None):
             continue
         lines.append(f'  query "{label}": {read:,} rows read, {written:,} written (response metadata)')
     a, b = (analytics(p) if p else None for p in (before, after))
-    for when, path, figures in (('before this deploy read anything', before, a), ('at the end of this deploy', after, b)):
+    for when, path, figures in (('before the export', before, a), ('at the end of this deploy', after, b)):
         if not path:
             continue
         if figures is None:
@@ -96,7 +96,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--query', action='append', default=[], metavar='LABEL=FILE',
                     help='the JSON `wrangler d1 execute --remote --json` printed for one query')
-    ap.add_argument('--before', help='`wrangler d1 info --json` taken before the deploy read anything')
+    ap.add_argument('--before', help='`wrangler d1 info --json` taken before the export')
     ap.add_argument('--after', help='`wrangler d1 info --json` taken at the end of the deploy')
     args = ap.parse_args(argv)
     queries = []

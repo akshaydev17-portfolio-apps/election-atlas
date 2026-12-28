@@ -99,7 +99,12 @@ jobs:
     runs-on: ubuntu-latest
     # One deploy per environment at a time, never cancelled halfway, whether this
     # workflow was dispatched by hand or called from ci.yml. A pre-prod run of
-    # "Import into D1" waits in the pre-prod group too: both write the twin.
+    # "Import into D1" is in the pre-prod group too: both write the twin. GitHub
+    # keeps only one more run of a group pending, and a newer pending run replaces
+    # an older one. So a newer deploy or import can cancel a merge's pending
+    # pre-prod deploy, and with it that merge's live deploy, and a deploy can
+    # cancel a pending import. A cancelled run shows as cancelled and is run again
+    # by hand.
     concurrency:
       group: deploy-${{ inputs.environment }}
       cancel-in-progress: false

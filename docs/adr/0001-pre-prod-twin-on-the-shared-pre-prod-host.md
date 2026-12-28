@@ -165,6 +165,10 @@ such a check, not this one.
   means a pre-prod-only fault does: the service token refused, the twin's bucket empty, GitHub's
   runner unable to reach the gated host. A manual run of `deploy.yml` with `production` remains,
   and it does not wait for pre-prod.
+- Pre-prod deploys and pre-prod imports share one concurrency group, in which GitHub runs one run
+  at a time and keeps only one more pending, so a newer pending run can cancel a merge's pending
+  pre-prod deploy (and with it that merge's live deploy) or a pending import; the cancelled run
+  shows as cancelled and is run again by hand.
 - The twin's database, its bucket and the GitHub environment `preprod` were created by
   `portfolio-app bootstrap --env preprod --apply`, run on the owner's side from the first commit
   of this change, and the database's id is committed in `env.preprod`. With the tool's

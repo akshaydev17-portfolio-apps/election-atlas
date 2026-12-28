@@ -69,6 +69,11 @@ permissions:
 
 # One writer per database at a time. A pre-prod run shares the pre-prod deploy's
 # group: that deploy replaces the twin with a copy of the live database.
+# GitHub runs one run of a group at a time and keeps only one more pending: a
+# newer pending run replaces an older one. So this run can cancel a merge's
+# pending pre-prod deploy, and with it that merge's live deploy, and a newer
+# deploy or import can cancel this one while it is pending. A cancelled run shows
+# as cancelled and is run again by hand.
 concurrency:
   group: ${{ inputs.environment == 'preprod' && 'deploy-preprod' || 'd1-write' }}
   cancel-in-progress: false
