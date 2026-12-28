@@ -224,12 +224,19 @@ jobs:
   # pre-prod deploy that fails leaves the live site as it was. The pre-prod job
   # first replaces its database with a copy of the live one.
   # pending_ok is never set here, so a merge that bumps
-  # backend/atlas-source.json needs the new documents in the live database
+  # backend/atlas-source.json, and carries no migration, needs the new documents in the live database
   # first: run "Import into D1" by hand, with `production`, from the branch,
   # then merge. The merge's pre-prod job copies the live database into the twin
   # and passes; the twin's database needs no import of its own. Without that
   # import the pre-prod job fails before anything is uploaded; run the import,
-  # then re-run the failed jobs. Skipped on pull_request.
+  # then re-run the failed jobs.
+  # A merge that carries a migration is merged first: the pre-prod job rehearses
+  # it on a copy of the live database; then run "Import into D1" from main with
+  # `production`, which applies it to the live database; then re-run the live job
+  # if it failed. A data bump that also needs a migration goes in as two merges,
+  # the migration first.
+  # Re-run a merge's jobs only if no newer merge has deployed since: a re-run
+  # deploys its own, older commit over the newer one. Skipped on pull_request.
   deploy-preprod:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

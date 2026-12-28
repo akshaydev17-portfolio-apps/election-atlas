@@ -117,8 +117,9 @@ the tests show and what only the first real runs can.
 Every pre-prod deploy first replaces `election-atlas-preprod` with a copy of the live database
 (the tool's `seed` step), then applies the migrations the live one does not have yet. So pre-prod
 shows the live data as of its last deploy, and a merge that bumps `backend/atlas-source.json`
-needs one import: run `d1-import.yml` with `production` from the branch, then merge. The merge's
-pre-prod job copies the new documents into the twin. Each copy reads the whole live database once
+and carries no migration needs one import: run `d1-import.yml` with `production` from the branch, then merge. The merge's
+pre-prod job copies the new documents into the twin. A merge that carries a migration is merged
+before the import instead (see the workflows section below). Each copy reads the whole live database once
 and rewrites the twin; the ADR gives the figures.
 
 To check a deployment by hand, from a checkout: `python3 backend/smoke.py <base URL>`. The
@@ -139,8 +140,21 @@ the GitHub environment `production` whichever target they write: it holds the sa
 and only `deploy.yml`'s job may run in `preprod` (the tool's release gate reads that
 environment's deployment records).
 
-A migration reaches the live D1 through `d1-import.yml` with `production`, before or after the
-merge that carries it; pre-prod gets it from the merge itself, in `deploy.yml`. The live deploy does
+A migration reaches the live D1 through `d1-import.yml` with `production`, after the merge that
+carries it. The order is:
+
+1. Merge. The pre-prod job rehearses the migration on a copy of the live database.
+2. When that job is green, run `d1-import.yml` from main with `production`.
+3. Re-run the live deploy job if it failed for want of the migration.
+
+A data bump that also needs a migration goes in as two merges, the migration first. Nothing
+enforces this order: a `production` import run from the branch applies its migration to the live
+database unrehearsed.
+
+Re-run a failed or cancelled deploy only if no newer merge has deployed since. The newer deploy
+already contains its commit, and a re-run would put the older commit back over it.
+
+The live deploy does
 not check which migrations D1 has applied; against a D1 without 0003 it fails with nothing
 uploaded, when it reads the `country` table to build the country list. To undo a migration,
 restore D1 to the bookmark the run printed (`npx wrangler d1 time-travel restore election-atlas

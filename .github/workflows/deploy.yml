@@ -103,8 +103,10 @@ jobs:
     # keeps only one more run of a group pending, and a newer pending run replaces
     # an older one. So a newer deploy or import can cancel a merge's pending
     # pre-prod deploy, and with it that merge's live deploy, and a deploy can
-    # cancel a pending import. A cancelled run shows as cancelled and is run again
-    # by hand.
+    # cancel a pending import. A cancelled run shows as cancelled. Re-run a
+    # cancelled deploy only if no newer merge has deployed since: the newer deploy
+    # already contains its commit, and a re-run would put the older commit back
+    # over it. A cancelled import is simply run again.
     concurrency:
       group: deploy-${{ inputs.environment }}
       cancel-in-progress: false

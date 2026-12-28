@@ -33,8 +33,17 @@ name: Import into D1
 #
 # What a pre-prod run imports lasts until the next pre-prod deploy, which
 # replaces election-atlas-preprod with a copy of the live database. For the same
-# reason a merge that bumps backend/atlas-source.json needs only the
-# `production` import, run from the branch before the merge.
+# reason a merge that bumps backend/atlas-source.json and carries no migration
+# needs only the `production` import, run from the branch before the merge.
+#
+# A merge that carries a migration goes the other way round, because a
+# `production` run from its branch would apply the migration to the live database
+# before pre-prod has rehearsed it: merge first; the merge's pre-prod job
+# rehearses the migration on a copy of the live database; then run this workflow
+# from main with `production`; then re-run the live deploy job if it failed, and
+# only if no newer merge has deployed since. A data bump that also needs a
+# migration goes in as two merges, the migration first. Nothing enforces this
+# order.
 #
 # The job's GitHub environment is `production` for both: it holds the same
 # narrow deploy token as `preprod`, and no job outside deploy.yml may declare
@@ -73,7 +82,9 @@ permissions:
 # newer pending run replaces an older one. So this run can cancel a merge's
 # pending pre-prod deploy, and with it that merge's live deploy, and a newer
 # deploy or import can cancel this one while it is pending. A cancelled run shows
-# as cancelled and is run again by hand.
+# as cancelled. A cancelled import is simply run again. Re-run a cancelled deploy
+# only if no newer merge has deployed since: the newer deploy already contains
+# its commit, and a re-run would put the older commit back over it.
 concurrency:
   group: ${{ inputs.environment == 'preprod' && 'deploy-preprod' || 'd1-write' }}
   cancel-in-progress: false

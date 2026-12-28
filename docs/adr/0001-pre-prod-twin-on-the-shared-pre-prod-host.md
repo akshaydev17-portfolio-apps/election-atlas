@@ -168,7 +168,10 @@ such a check, not this one.
 - Pre-prod deploys and pre-prod imports share one concurrency group, in which GitHub runs one run
   at a time and keeps only one more pending, so a newer pending run can cancel a merge's pending
   pre-prod deploy (and with it that merge's live deploy) or a pending import; the cancelled run
-  shows as cancelled and is run again by hand.
+  shows as cancelled. A cancelled import is simply run again.
+- Re-run a cancelled or failed deploy only if no newer merge has deployed since. The newer deploy
+  already contains its commit, and a re-run would put the older commit back over it, on pre-prod
+  and then on the live site. No step refuses that.
 - The twin's database, its bucket and the GitHub environment `preprod` were created by
   `portfolio-app bootstrap --env preprod --apply`, run on the owner's side from the first commit
   of this change, and the database's id is committed in `env.preprod`. With the tool's
@@ -182,8 +185,8 @@ such a check, not this one.
   database reaches pre-prod at the next one.
 - The pre-prod database is disposable. Every pre-prod deploy replaces it, so an import made only
   into pre-prod is lost at the next one.
-- A merge that bumps `backend/atlas-source.json` still needs one import, by hand, before the
-  merge: `d1-import.yml` with `production`, from the branch. The merge's pre-prod job then copies
+- A merge that bumps `backend/atlas-source.json` and carries no migration still needs one import,
+  by hand, before the merge: `d1-import.yml` with `production`, from the branch. The merge's pre-prod job then copies
   the live database into the twin and passes, and the live deploy follows. The twin's database
   needs no step of its own.
 - The copy has a cost on every pre-prod deploy, so on every merge:
@@ -234,8 +237,13 @@ such a check, not this one.
   every page, page chunk and data file. The comparison also found this record among the served
   files, because `backend/build_site.py` publishes every tracked file it is not told to leave
   out. `docs/` is now on that list, so it is kept off the site.
-- A migration still reaches the live database by hand, through `d1-import.yml`, before or
-  after the merge. What is new is that the merge rehearses it on a copy of the live data first.
+- A migration still reaches the live database by hand, through `d1-import.yml`. What is new is
+  that a merge can rehearse it on a copy of the live data first, and that holds only in this
+  order: merge; the pre-prod job rehearses the migration; run `d1-import.yml` from main with
+  `production`; re-run the live job if it failed. A data bump that also needs a migration goes in
+  as two merges, the migration first. Nothing enforces the order: a `production` import run from
+  the branch applies its migration to the live database unrehearsed, and the merge then finds
+  nothing pending. A gate for that belongs to step 4.
 - The live deploy is now tagged with its commit and confirmed by Cloudflare, and checked for a
   bill PDF and the right site-shell. These are new ways for a live deploy to fail.
 - The jobs of `d1-import.yml` and `r2-upload.yml` run in the GitHub environment `production`
