@@ -36,14 +36,25 @@ name: Import into D1
 # reason a merge that bumps backend/atlas-source.json and carries no migration
 # needs only the `production` import, run from the branch before the merge.
 #
-# A merge that carries a migration goes the other way round, because a
-# `production` run from its branch would apply the migration to the live database
-# before pre-prod has rehearsed it: merge first; the merge's pre-prod job
-# rehearses the migration on a copy of the live database; then run this workflow
-# from main with `production`; then re-run the live deploy job if it failed, and
-# only if no newer merge has deployed since. A data bump that also needs a
-# migration goes in as two merges, the migration first. Nothing enforces this
-# order.
+# A merge that carries a migration goes the other way round: merge first; the
+# merge's pre-prod job rehearses the migration on a copy of the live database;
+# then run this workflow from main with `production`; then release
+# (release.yml). A data bump that also needs a migration goes in as two merges,
+# the migration first.
+#
+# The first half of that order is enforced here. A `production` run first asks
+# the live database which migrations it has (one SELECT). If this commit holds a
+# migration file the live database does not have, the run must pass the tool's
+# release gate before it writes anything: the commit is on main, GitHub's newest
+# preprod deployment of it succeeded, and Cloudflare says election-atlas-preprod
+# is running it now. A pre-prod deploy copies the live database and applies the
+# pending migrations to the copy before it builds, so a green one at this commit
+# is the rehearsal. A run from a branch, or from main before its pre-prod deploy
+# is green, is therefore refused while a migration is pending. With none pending
+# the gate is not asked, which is what lets a data bump's import run from its
+# branch before the merge. The rest stays a documented order: importing before a
+# data bump merges, splitting a bump from its migration, and releasing after the
+# import.
 #
 # The job's GitHub environment is `production` for both: it holds the same
 # narrow deploy token as `preprod`, and no job outside deploy.yml may declare
@@ -80,11 +91,11 @@ permissions:
 # group: that deploy replaces the twin with a copy of the live database.
 # GitHub runs one run of a group at a time and keeps only one more pending: a
 # newer pending run replaces an older one. So this run can cancel a merge's
-# pending pre-prod deploy, and with it that merge's live deploy, and a newer
+# pending pre-prod deploy, and a newer
 # deploy or import can cancel this one while it is pending. A cancelled run shows
 # as cancelled. A cancelled import is simply run again. Re-run a cancelled deploy
 # only if no newer merge has deployed since: the newer deploy already contains
-# its commit, and a re-run would put the older commit back over it.
+# its commit, and a re-run would put the older commit back on pre-prod.
 concurrency:
   group: ${{ inputs.environment == 'preprod' && 'deploy-preprod' || 'd1-write' }}
   cancel-in-progress: false
@@ -97,6 +108,9 @@ jobs:
     runs-on: ubuntu-latest
     # Always `production`, whichever database is written: see the header.
     environment: production
+    permissions:
+      contents: read
+      deployments: read # the release gate reads the preprod deployment records
     defaults:
       run:
         working-directory: backend
@@ -162,6 +176,51 @@ jobs:
             echo "::error::wrangler.jsonc still has the D1 placeholder; run portfolio-app bootstrap first."
             exit 1
           fi
+
+      # production only. Reads the live database's migrations table (wrangler's
+      # d1_migrations; the Worker config names no other) and writes nothing.
+      - name: List the migrations the live database has (production)
+        if: env.ENVIRONMENT == 'production'
+        env:
+          APPLIED: ${{ runner.temp }}/applied-migrations.json
+        run: |
+          # shellcheck disable=SC2086
+          $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --json \
+            --command "SELECT name FROM d1_migrations" > "$APPLIED"
+
+      # Says `pending=false` only when every migration file of this commit is in
+      # that list. If the list cannot be read the step fails and nothing is
+      # written (backend/d1/pending_migrations.py).
+      - name: Is a migration pending on the live database? (production)
+        id: pending
+        if: env.ENVIRONMENT == 'production'
+        env:
+          APPLIED: ${{ runner.temp }}/applied-migrations.json
+        run: |
+          pending=$(python3 d1/pending_migrations.py --applied "$APPLIED" --dir migrations)
+          if [ -n "$pending" ]; then
+            echo "The live database does not have these migrations yet, so this run must pass the release gate before it writes:"
+            echo "$pending"
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The live database has every migration of this commit: this run applies none, and the release gate is not asked."
+            echo "pending=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A migration reaches the live database only from a commit pre-prod has
+      # rehearsed it at: on main, GitHub's newest preprod deployment of it
+      # succeeded (that deploy applied the migration to a copy of the live
+      # database before it built), and the pre-prod Worker is running it now.
+      # The condition is "not known to have none pending", so the gate is asked
+      # whenever the step above did not say `pending=false`.
+      - name: Release gate, before a pending migration reaches the live database (production)
+        if: env.ENVIRONMENT == 'production' && steps.pending.outputs.pending != 'false'
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v1
+        with:
+          sha: ${{ github.sha }}
+          clone: ${{ github.workspace }}
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       - name: Where the database lives
         run: |

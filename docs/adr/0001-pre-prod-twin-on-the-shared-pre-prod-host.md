@@ -1,6 +1,8 @@
 # 1. The atlas gets a pre-prod twin on the shared pre-prod host; a merge deploys there first, then to the live site
 
-Status: Accepted
+Status: Accepted. Decision 6, the manual `production` run of `deploy.yml`, and the table "Which
+job touches which database" are superseded by [ADR 0002](0002-a-merge-deploys-to-pre-prod-only-a-release-promotes-the-commit.md)
+(2026-12-29): a merge now deploys to pre-prod only, and a release promotes the commit.
 Date: 2026-12-28
 
 ## Context
