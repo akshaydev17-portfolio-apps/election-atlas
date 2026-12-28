@@ -182,8 +182,8 @@ gets a 200 and the same empty frame for a real seat, a seat with nothing collect
 that does not exist, and no seat link at all from a state page, whose map is drawn in script.
 
 What a run costs our own host: 617 pages, at most 4 open at a time, in one browser profile,
-reading only (no form, no POST). Run through the Worker and site-shell in local workerd it took
-20 s and made 11,933 requests, about 19 a page. Only the 617 page requests run the Worker; the
+reading only (no form, no POST). Run through the Worker and site-shell in local workerd it took about
+25 s and made about 12,000 requests, about 19 a page. Only the 617 page requests run the Worker; the
 chunks and data files are answered as static assets (`backend/wrangler.jsonc`,
 `run_worker_first`). Over the network the time is the network's: 40 MP pages of the live site,
 4 at a time from a laptop in India, took 22 s, with 666 of their 876 answers a `304` for a file
