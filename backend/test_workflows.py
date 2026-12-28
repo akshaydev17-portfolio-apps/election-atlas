@@ -15,11 +15,15 @@ step's script into the commands it runs. The tests then do two things:
     inputs of every action of the portfolio-app tool, and the order of a
     deploy's steps.
 
-They hold the rules that keep a pre-prod step off the live database and a merge
-from writing it. They show what the files say and what those few steps do; what
-a real run does on GitHub and Cloudflare, only a real run shows: see
-docs/adr/0001-pre-prod-twin-on-the-shared-pre-prod-host.md.
+They hold the rules that keep a pre-prod step off the live database, a merge
+from writing it or deploying the live site, and a release or a migration from
+reaching the live site or database around the release gate. They show what the
+files say and what those few steps do; what a real run does on GitHub and
+Cloudflare, only a real run shows: see
+docs/adr/0001-pre-prod-twin-on-the-shared-pre-prod-host.md and
+docs/adr/0002-a-merge-deploys-to-pre-prod-only-a-release-promotes-the-commit.md.
 """
+import json
 import os
 import re
 import shlex
@@ -35,7 +39,13 @@ except ImportError as error:  # pragma: no cover
 
 REPO = Path(__file__).resolve().parents[1]
 WORKFLOWS = REPO / '.github' / 'workflows'
-ALL = ('ci.yml', 'd1-import.yml', 'deploy.yml', 'r2-upload.yml')
+ALL = ('ci.yml', 'd1-import.yml', 'deploy.yml', 'r2-upload.yml', 'release.yml')
+# Every job of release.yml and the deploy job of ci.yml call deploy.yml: its steps are theirs.
+WITH_STEPS = ('ci.yml', 'd1-import.yml', 'deploy.yml', 'r2-upload.yml')
+DEPLOY = './.github/workflows/deploy.yml'
+GATE_READS = {'contents': 'read', 'deployments': 'read'}
+A_SHA = 'a379796bf8a5fb7bcc877c2ee05ee8fc8bfa5a5e'
+ANOTHER_SHA = '036f760c2f1d4e5b6a7988776655443322110fed'
 TOOL = 'akshaydev17-portfolio-apps/my-skills-package/actions/'
 ON_MERGE = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
 RESOURCE = re.compile(r'(?<![\w/-])election-atlas(-docs)?(-preprod)?(?![\w/-])')
@@ -231,7 +241,7 @@ class TheDeployNeverWritesTheLiveDatabase(unittest.TestCase):
 
     def test_the_steps_that_write_are_the_tools_seed_and_migrate_and_they_are_pre_prod_only(self):
         actions = [(tool_action(step), step) for _, _, step in steps('deploy.yml') if tool_action(step)]
-        self.assertEqual([action for action, _ in actions], ['check-env', 'check-access', 'seed', 'migrate', 'verify-deploy'])
+        self.assertEqual([action for action, _ in actions], ['release-gate', 'check-env', 'check-access', 'seed', 'migrate', 'verify-deploy'])
         seed, migrate = dict(actions)['seed'], dict(actions)['migrate']
         self.assertEqual(seed['if'], "env.ENVIRONMENT == 'preprod'")
         self.assertEqual(sorted(seed['with']), ['cloudflare-account-id', 'cloudflare-api-token'], 'the action takes no environment')
@@ -239,7 +249,7 @@ class TheDeployNeverWritesTheLiveDatabase(unittest.TestCase):
         self.assertEqual(migrate['with']['env'], 'preprod', 'the environment is written out, not taken from the input')
         self.assertEqual(jobs('deploy.yml')['deploy']['env']['ENVIRONMENT'], '${{ inputs.environment }}')
 
-    def test_ci_reaches_cloudflare_only_through_the_two_deploys(self):
+    def test_ci_reaches_cloudflare_only_through_the_pre_prod_deploy(self):
         for value in given('ci.yml'):
             self.assertNotIn('secrets.', value)
         for step, words in wrangler('ci.yml'):
@@ -247,7 +257,7 @@ class TheDeployNeverWritesTheLiveDatabase(unittest.TestCase):
         self.assertEqual([tool_action(step) for _, _, step in steps('ci.yml') if tool_action(step)], ['check-env'])
         self.assertEqual(d1('ci.yml'), [])
         calls = {job_name: job for job_name, job in jobs('ci.yml').items() if 'uses' in job}
-        self.assertEqual(sorted(calls), ['deploy-preprod', 'deploy-production'])
+        self.assertEqual(sorted(calls), ['deploy-preprod'])
         for job in calls.values():
             self.assertEqual(job['secrets'], 'inherit')
 
@@ -272,41 +282,73 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
             'd1-import.yml': {'import': 'production'},
             'deploy.yml': {'deploy': '${{ inputs.environment }}'},
             'r2-upload.yml': {'upload': 'production'},
+            'release.yml': {},
         })
         self.assertEqual(sorted(triggers('deploy.yml')), ['workflow_call', 'workflow_dispatch'])
-        manual = triggers('deploy.yml')['workflow_dispatch']['inputs']['environment']
-        self.assertEqual((manual['options'], manual['default']), (['preprod', 'production'], 'preprod'))
         self.assertTrue(triggers('deploy.yml')['workflow_call']['inputs']['environment']['required'])
 
     def test_the_guards_let_pre_prod_run_from_main_only_and_refuse_any_other_environment(self):
         secrets = {'CLOUDFLARE_API_TOKEN': 'token', 'CLOUDFLARE_ACCOUNT_ID': 'account',
                    'CF_ACCESS_CLIENT_ID': 'id', 'CF_ACCESS_CLIENT_SECRET': 'secret'}
+        # (environment, ref, does the deploy's Guard pass, does the import's).
+        # A release runs from main like every deploy. A `production` import may
+        # still start on a branch (a data bump's, before its merge): what it may
+        # do there is the release gate's to decide, further down the job.
         cases = [
-            ('preprod', 'refs/heads/main', secrets, True),
-            ('preprod', 'refs/heads/a-branch', secrets, False),
-            ('preprod', 'refs/tags/v1', secrets, False),
-            ('production', 'refs/heads/main', secrets, True),
-            ('production', 'refs/heads/a-branch', secrets, True),
-            ('staging', 'refs/heads/main', secrets, False),
-            ('', 'refs/heads/main', secrets, False),
+            ('preprod', 'refs/heads/main', True, True),
+            ('preprod', 'refs/heads/a-branch', False, False),
+            ('preprod', 'refs/tags/v1', False, False),
+            ('production', 'refs/heads/main', True, True),
+            ('production', 'refs/heads/a-branch', False, True),
+            ('production', 'refs/tags/v1', False, True),
+            ('staging', 'refs/heads/main', False, False),
+            ('', 'refs/heads/main', False, False),
         ]
-        for name, job_name in (('deploy.yml', 'deploy'), ('d1-import.yml', 'import')):
+        for column, (name, job_name) in enumerate((('deploy.yml', 'deploy'), ('d1-import.yml', 'import'))):
             job = jobs(name)[job_name]
             guard = job['steps'][0]
             self.assertEqual(guard['name'], 'Guard', f'{name}: the guard is the first step')
-            for environment, ref, env, passes in cases:
+            for environment, ref, *passing in cases:
+                passes = passing[column]
                 with self.subTest(workflow=name, environment=environment, ref=ref), tempfile.TemporaryDirectory() as tmp:
-                    done = run_step(job, guard, {**env, 'ENVIRONMENT': environment, 'GITHUB_REF': ref, 'GITHUB_REPOSITORY': 'owner/repo'}, tmp)
+                    done = run_step(job, guard, {**secrets, 'ENVIRONMENT': environment, 'GITHUB_REF': ref, 'GITHUB_REPOSITORY': 'owner/repo',
+                                                 'SHA': A_SHA, 'GITHUB_SHA': A_SHA}, tmp)
                     self.assertEqual(done.returncode == 0, passes, done.stdout + done.stderr)
                     if not passes:
                         self.assertIn('::error title=', done.stdout)
+
+    def test_the_deploys_guard_takes_a_full_sha_and_for_pre_prod_only_the_runs_own_commit(self):
+        job = jobs('deploy.yml')['deploy']
+        self.assertEqual(job['env']['SHA'], '${{ inputs.sha || github.sha }}', 'a manual run has no sha input: it deploys its own commit')
+        cases = [
+            ('preprod', A_SHA, True),
+            ('preprod', ANOTHER_SHA, False),      # pre-prod always equals the commit of main the run is on
+            ('production', A_SHA, True),
+            ('production', ANOTHER_SHA, True),    # a release names its commit; the release gate decides
+            ('production', A_SHA[:7], False),
+            ('production', A_SHA.upper(), False),
+            ('production', 'main', False),
+            ('production', '', False),
+            ('production', A_SHA + ' ' + ANOTHER_SHA, False),
+            ('preprod', '', False),
+        ]
+        for environment, sha, passes in cases:
+            with self.subTest(environment=environment, sha=sha), tempfile.TemporaryDirectory() as tmp:
+                done = run_step(job, job['steps'][0], {
+                    'CLOUDFLARE_API_TOKEN': 'token', 'CLOUDFLARE_ACCOUNT_ID': 'account', 'CF_ACCESS_CLIENT_ID': 'id',
+                    'CF_ACCESS_CLIENT_SECRET': 'secret', 'ENVIRONMENT': environment, 'GITHUB_REF': 'refs/heads/main',
+                    'GITHUB_REPOSITORY': 'owner/repo', 'SHA': sha, 'GITHUB_SHA': A_SHA}, tmp)
+                self.assertEqual(done.returncode == 0, passes, done.stdout + done.stderr)
+                if not passes:
+                    self.assertIn('::error title=Not deployed::', done.stdout)
 
     def guard_without(self, environment, *missing):
         """Runs the deploy's Guard on main with every secret set but the `missing` ones, which GitHub gives as ''."""
         job = jobs('deploy.yml')['deploy']
         env = {'CLOUDFLARE_API_TOKEN': 'token', 'CLOUDFLARE_ACCOUNT_ID': 'account',
                'CF_ACCESS_CLIENT_ID': 'id', 'CF_ACCESS_CLIENT_SECRET': 'secret', 'ENVIRONMENT': environment,
-               'GITHUB_REF': 'refs/heads/main', 'GITHUB_REPOSITORY': 'owner/repo', **dict.fromkeys(missing, '')}
+               'GITHUB_REF': 'refs/heads/main', 'GITHUB_REPOSITORY': 'owner/repo', 'SHA': A_SHA, 'GITHUB_SHA': A_SHA,
+               **dict.fromkeys(missing, '')}
         with tempfile.TemporaryDirectory() as tmp:
             return run_step(job, job['steps'][0], env, tmp)
 
@@ -334,19 +376,17 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
                          {'group': "${{ inputs.environment == 'preprod' && 'deploy-preprod' || 'd1-write' }}", 'cancel-in-progress': False})
         self.assertEqual(workflow('r2-upload.yml')['concurrency'], {'group': 'r2-upload-${{ inputs.environment }}', 'cancel-in-progress': False})
 
-    def test_a_merge_deploys_to_pre_prod_first_and_to_the_live_site_only_after_it(self):
+    def test_a_merge_deploys_its_own_commit_to_pre_prod_after_the_tests(self):
         ci = jobs('ci.yml')
-        for job_name, needs, environment in (('deploy-preprod', 'test', 'preprod'), ('deploy-production', 'deploy-preprod', 'production')):
-            job = ci[job_name]
-            with self.subTest(job=job_name):
-                self.assertEqual(job['needs'], needs)
-                self.assertEqual(job['if'], ON_MERGE)
-                self.assertEqual(job['uses'], './.github/workflows/deploy.yml')
-                self.assertEqual(job['with'], {'environment': environment, 'pending_ok': False})
-        self.assertEqual(sorted(ci), ['deploy-preprod', 'deploy-production', 'test'])
+        self.assertEqual(sorted(ci), ['deploy-preprod', 'test'])
+        job = ci['deploy-preprod']
+        self.assertEqual(job['needs'], 'test')
+        self.assertEqual(job['if'], ON_MERGE)
+        self.assertEqual(job['uses'], DEPLOY)
+        self.assertEqual(job['with'], {'environment': 'preprod', 'sha': '${{ github.sha }}', 'pending_ok': False})
 
     def test_every_workflow_that_reaches_cloudflare_checks_the_config_first(self):
-        for name in ALL:
+        for name in WITH_STEPS:
             checking = [step for _, _, step in steps(name) if tool_action(step) == 'check-env']
             with self.subTest(workflow=name):
                 self.assertEqual(len(checking), 1)
@@ -359,7 +399,7 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
             return index('deploy.yml', 'deploy', lambda step: tool_action(step) == action)
         deploys = index('deploy.yml', 'deploy', lambda step: any(w[:1] == ['$WRANGLER'] and w[1:2] == ['deploy'] for w in commands(step.get('run', ''))))
         smokes = index('deploy.yml', 'deploy', lambda step: any('backend/smoke.py' in w for w in commands(step.get('run', ''))))
-        order = [at('check-env'), at('check-access'), at('seed'), at('migrate'), deploys, at('verify-deploy'), smokes]
+        order = [at('release-gate'), at('check-env'), at('check-access'), at('seed'), at('migrate'), deploys, at('verify-deploy'), smokes]
         self.assertEqual(order, sorted(order))
         first_d1 = min(i for i, step in enumerate(jobs('deploy.yml')['deploy']['steps'])
                        if any(word == 'd1' for words in commands(step.get('run', '')) for word in words[1:2] if words[0] == '$WRANGLER'))
@@ -373,13 +413,216 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
                 uses = step.get('uses', '')
                 if uses.startswith('akshaydev17-portfolio-apps/'):
                     with self.subTest(workflow=name, uses=uses):
-                        self.assertRegex(uses, '^' + re.escape(TOOL) + r'(check-env|check-access|seed|migrate|verify-deploy)@v1$')
+                        self.assertRegex(uses, '^' + re.escape(TOOL) + r'(release-gate|check-env|check-access|seed|migrate|verify-deploy)@v1$')
 
-    def test_the_deploy_carries_the_commit_and_the_environment(self):
+    def test_the_deploy_builds_tags_and_confirms_the_one_commit_it_was_given(self):
+        job = jobs('deploy.yml')['deploy']
+        checkouts = [step for step in job['steps'] if step.get('uses', '').startswith('actions/checkout@') and 'repository' not in step.get('with', {})]
+        self.assertEqual([step['with'] for step in checkouts], [{'ref': '${{ env.SHA }}'}], 'the one checkout of this repository is of the commit')
         deploys = [words for _, words in wrangler('deploy.yml') if words[:1] == ['deploy']]
-        self.assertEqual(deploys, [['deploy', '$WRANGLER_ENV', '--tag', '$GITHUB_SHA', '--message', '$GITHUB_SHA']])
+        self.assertEqual(deploys, [['deploy', '$WRANGLER_ENV', '--tag', '$SHA', '--message', '$SHA']])
         verify = [step for _, _, step in steps('deploy.yml') if tool_action(step) == 'verify-deploy'][0]
-        self.assertEqual((verify['with']['env'], verify['with']['sha']), ('${{ env.ENVIRONMENT }}', '${{ github.sha }}'))
+        self.assertEqual((verify['with']['env'], verify['with']['sha']), ('${{ env.ENVIRONMENT }}', '${{ env.SHA }}'))
+        self.assertNotIn('GITHUB_SHA', ' '.join(word for step in job['steps'][1:] for words in commands(step.get('run', '')) for word in words),
+                         'after the Guard no step may reach for the run\'s commit in place of the one it was given')
+
+
+class TheLiveSiteMovesOnlyByARelease(unittest.TestCase):
+    """A merge reaches pre-prod only. The live Worker is deployed by release.yml, for a
+    commit the release gate accepts, and the gate sits in the job that deploys."""
+
+    def production_callers(self):
+        """(workflow, job name, job) of every job that calls deploy.yml for anything but `preprod`."""
+        return [(name, job_name, job) for name in ALL for job_name, job in jobs(name).items()
+                if job.get('uses') == DEPLOY and job.get('with', {}).get('environment') != 'preprod']
+
+    def test_every_call_of_the_deploy_is_by_ci_for_pre_prod_or_by_the_release(self):
+        calls = sorted((name, job_name, job['with']['environment']) for name in ALL for job_name, job in jobs(name).items() if 'uses' in job)
+        self.assertEqual(calls, [('ci.yml', 'deploy-preprod', 'preprod'), ('release.yml', 'production', 'production')])
+        for name in ALL:
+            for job_name, job in jobs(name).items():
+                with self.subTest(workflow=name, job=job_name):
+                    self.assertIn(job.get('uses', DEPLOY), (DEPLOY,), 'a job that calls some other workflow')
+
+    def test_nothing_a_push_or_a_pull_request_starts_deploys_the_live_site(self):
+        self.assertEqual([(name, job_name) for name, job_name, _ in self.production_callers()], [('release.yml', 'production')])
+        for name in ALL:
+            started_by = sorted(triggers(name))
+            with self.subTest(workflow=name):
+                if name == 'ci.yml':
+                    self.assertEqual(started_by, ['pull_request', 'push'])
+                    self.assertNotIn('production', given(name), 'ci.yml hands a job the live environment')
+                elif name == 'deploy.yml':
+                    self.assertEqual(started_by, ['workflow_call', 'workflow_dispatch'])
+                else:
+                    self.assertEqual(started_by, ['workflow_dispatch'], 'started by hand only')
+
+    def test_a_manual_run_of_the_deploy_offers_pre_prod_only(self):
+        manual = triggers('deploy.yml')['workflow_dispatch']['inputs']
+        self.assertEqual(sorted(manual), ['environment', 'pending_ok'])
+        self.assertEqual((manual['environment']['type'], manual['environment']['options'], manual['environment']['default']),
+                         ('choice', ['preprod'], 'preprod'))
+        called = triggers('deploy.yml')['workflow_call']['inputs']
+        self.assertEqual(sorted(called), ['environment', 'pending_ok', 'sha'])
+        self.assertEqual((called['sha']['type'], called['sha']['required']), ('string', True))
+
+    def test_the_release_is_started_by_hand_with_a_commit_and_deploys_exactly_that_commit(self):
+        self.assertEqual(sorted(triggers('release.yml')), ['workflow_dispatch'])
+        inputs = triggers('release.yml')['workflow_dispatch']['inputs']
+        self.assertEqual(sorted(inputs), ['sha'])
+        self.assertEqual((inputs['sha']['type'], inputs['sha']['required']), ('string', True))
+        self.assertNotIn('default', inputs['sha'])
+        self.assertEqual(sorted(jobs('release.yml')), ['production'])
+        job = jobs('release.yml')['production']
+        self.assertEqual(job['uses'], DEPLOY)
+        self.assertEqual(job['with'], {'environment': 'production', 'sha': '${{ inputs.sha }}', 'pending_ok': False})
+        self.assertEqual(job['secrets'], 'inherit')
+        self.assertNotIn('if', job)
+        self.assertNotIn('steps', job, 'the release has no step of its own: everything it does is the deploy job')
+
+    def test_the_gate_sits_in_the_job_that_deploys_before_anything_else_reaches_cloudflare(self):
+        job_steps = jobs('deploy.yml')['deploy']['steps']
+        gates = [i for i, step in enumerate(job_steps) if tool_action(step) == 'release-gate']
+        self.assertEqual(len(gates), 1)
+        gate = job_steps[gates[0]]
+        self.assertEqual(gate['if'], "env.ENVIRONMENT == 'production'")
+        self.assertNotIn('continue-on-error', gate)
+        self.assertEqual(gate['with'], {'sha': '${{ env.SHA }}', 'cloudflare-api-token': '${{ secrets.CLOUDFLARE_API_TOKEN }}',
+                                        'cloudflare-account-id': '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}'},
+                         'the commit it is asked about is the commit deployed; the repository, the checkout and the Worker config are the action\'s defaults')
+        before = job_steps[:gates[0]]
+        self.assertEqual([tool_action(step) for step in before if tool_action(step)], [])
+        for step in before:
+            words = [word for cmd in commands(step.get('run', '')) for word in cmd]
+            with self.subTest(step=step.get('name') or step.get('uses')):
+                self.assertFalse({'$WRANGLER', 'npm', 'npx', 'curl'} & set(words), 'a step before the gate builds or reaches out')
+                self.assertNotIn('continue-on-error', step)
+        self.assertEqual([step['uses'].split('@')[0] for step in before if 'uses' in step],
+                         ['actions/checkout', 'actions/checkout', 'actions/setup-node', 'actions/setup-python'],
+                         'before the gate: the Guard, the commit, the pinned data and the two runtimes')
+        self.assertEqual(before[0]['name'], 'Guard')
+        for step in job_steps:
+            if step is not gate and step.get('if'):
+                self.assertNotIn('production', step['if'], f"{step.get('name')}: a step conditional on production, other than the gate")
+
+    def test_every_job_that_asks_the_gate_may_read_the_deployment_records(self):
+        self.assertEqual(jobs('deploy.yml')['deploy']['permissions'], GATE_READS)
+        self.assertEqual(jobs('d1-import.yml')['import']['permissions'], GATE_READS)
+        # A called workflow gets no more than its caller grants, so each caller grants the same.
+        for name, job_name in (('ci.yml', 'deploy-preprod'), ('release.yml', 'production')):
+            with self.subTest(workflow=name):
+                self.assertEqual(jobs(name)[job_name]['permissions'], GATE_READS)
+        for name in ALL:
+            self.assertEqual(workflow(name)['permissions'], {'contents': 'read'}, f'{name}: no job gets more by default')
+            for job_name, job in jobs(name).items():
+                for scope, level in job.get('permissions', {}).items():
+                    self.assertEqual(level, 'read', f'{name} {job_name}: {scope} is not read-only')
+
+
+class AMigrationReachesTheLiveDatabaseOnlyThroughTheGate(unittest.TestCase):
+    """A `production` import that would apply a migration must pass the release gate first:
+    the commit is on main and pre-prod, which applied the migration to a copy of the
+    live database when it deployed, is running it now."""
+
+    LISTS = 'List the migrations the live database has (production)'
+    DECIDES = 'pending'
+    PRODUCTION = "env.ENVIRONMENT == 'production'"
+
+    def at(self, wanted):
+        return index('d1-import.yml', 'import', wanted)
+
+    def decide(self, applied):
+        """Runs the step that decides, over what the live database is said to list; returns (the run, its outputs)."""
+        job, step = named('d1-import.yml', self.DECIDES)
+        with tempfile.TemporaryDirectory() as tmp:
+            listed, output = Path(tmp) / 'applied.json', Path(tmp) / 'output'
+            if applied is not None:
+                listed.write_text(applied if isinstance(applied, str) else
+                                  json.dumps([{'results': [{'name': name} for name in applied], 'success': True, 'meta': {}}]))
+            output.touch()
+            done = run_step(job, step, {'APPLIED': str(listed), 'GITHUB_OUTPUT': str(output)}, workdir(job, step))
+            return done, output.read_text().splitlines()
+
+    def test_the_question_is_asked_of_the_live_database_and_only_read(self):
+        job, step = named('d1-import.yml', self.LISTS)
+        self.assertEqual(step['if'], self.PRODUCTION)
+        asked = [(subcommand, args) for found, subcommand, args in d1('d1-import.yml') if found.get('name') == self.LISTS]
+        self.assertEqual(len(asked), 1)
+        subcommand, args = asked[0]
+        self.assertEqual((subcommand, args[:2]), ('execute', ['$D1_DATABASE', '$WRANGLER_ENV']))
+        self.assertIn('--remote', args)
+        self.assertNotIn('--file', args)
+        self.assertEqual(args[args.index('--command') + 1], 'SELECT name FROM d1_migrations')
+        _, decides = named('d1-import.yml', self.DECIDES)
+        self.assertEqual(step['env']['APPLIED'], decides['env']['APPLIED'], 'the step that decides reads what this one wrote')
+        self.assertNotIn('continue-on-error', step)
+
+    def test_the_table_and_the_directory_it_names_are_the_worker_configs(self):
+        sys_path = str(REPO / 'backend')
+        code = ('import json, sys; sys.path.insert(0, sys.argv[1]); import worker_config as w; '
+                'c = json.loads(w.strip_jsonc(w.CONFIG.read_text(encoding="utf-8"))); '
+                'print(json.dumps([c["d1_databases"], c["env"]["preprod"]["d1_databases"]]))')
+        live, twin = json.loads(subprocess.run(['python3', '-c', code, sys_path], capture_output=True, text=True, check=True).stdout)
+        for databases in (live, twin):
+            self.assertEqual([(db['binding'], db.get('migrations_dir'), db.get('migrations_table', 'd1_migrations')) for db in databases],
+                             [('DB', 'migrations', 'd1_migrations')], 'wrangler records applied migrations in d1_migrations unless the config says otherwise')
+        _, decides = named('d1-import.yml', self.DECIDES)
+        helper = [words for words in commands(decides['run']) if 'd1/pending_migrations.py' in ' '.join(words)]
+        self.assertEqual(len(helper), 1)
+        self.assertEqual(helper[0][helper[0].index('--dir') + 1], 'migrations')
+        self.assertEqual(sorted(p.name for p in (workdir(*named('d1-import.yml', self.DECIDES)) / 'migrations').glob('*.sql'))[:1], ['0001_init.sql'])
+
+    def test_it_says_none_is_pending_only_when_the_live_database_lists_every_migration_file(self):
+        files = sorted(p.name for p in (REPO / 'backend' / 'migrations').glob('*.sql'))
+        self.assertGreaterEqual(len(files), 3)
+        done, outputs = self.decide(files)
+        self.assertEqual((done.returncode, outputs), (0, ['pending=false']), done.stdout + done.stderr)
+        for applied in (files[:-1], files[1:], []):
+            with self.subTest(applied=applied):
+                done, outputs = self.decide(applied)
+                self.assertEqual((done.returncode, outputs), (0, ['pending=true']), done.stdout + done.stderr)
+                for name in sorted(set(files) - set(applied)):
+                    self.assertIn(name, done.stdout)
+
+    def test_when_the_list_cannot_be_read_the_run_stops_and_nothing_is_decided(self):
+        for what, applied in (('no file', None), ('empty', ''), ('an error', '{"error": {"text": "no such table: d1_migrations"}}'),
+                              ('a failed statement', '[{"results": [], "success": false}]'), ('no statement', '[]')):
+            with self.subTest(what):
+                done, outputs = self.decide(applied)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertEqual(outputs, [], 'an output was written although the question went unanswered')
+
+    def test_the_gate_is_asked_unless_none_is_known_to_be_pending(self):
+        gates = [step for _, _, step in steps('d1-import.yml') if tool_action(step) == 'release-gate']
+        self.assertEqual(len(gates), 1)
+        gate = gates[0]
+        self.assertEqual(gate['if'], f"{self.PRODUCTION} && steps.pending.outputs.pending != 'false'",
+                         'asked for production whenever the step above did not say pending=false: a skipped or changed step asks it too')
+        self.assertNotIn('continue-on-error', gate)
+        self.assertEqual(gate['with'], {'sha': '${{ github.sha }}', 'clone': '${{ github.workspace }}',
+                                        'cloudflare-api-token': '${{ secrets.CLOUDFLARE_API_TOKEN }}',
+                                        'cloudflare-account-id': '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}'})
+        _, decides = named('d1-import.yml', self.DECIDES)
+        self.assertEqual((decides['id'], decides['if']), ('pending', self.PRODUCTION))
+        self.assertNotIn('continue-on-error', decides)
+        checkouts = [step for _, _, step in steps('d1-import.yml') if step.get('uses', '').startswith('actions/checkout@') and 'repository' not in step.get('with', {})]
+        self.assertEqual([step.get('with') for step in checkouts], [None], 'the run\'s own commit is checked out, the one the gate is asked about')
+
+    def test_the_gate_comes_before_every_step_that_writes_the_database(self):
+        gate = self.at(lambda step: tool_action(step) == 'release-gate')
+        lists = self.at(lambda step: step.get('name') == self.LISTS)
+        decides = self.at(lambda step: step.get('id') == self.DECIDES)
+        migrates = self.at(lambda step: tool_action(step) == 'migrate')
+        self.assertEqual([lists, decides, gate], [gate - 2, gate - 1, gate], 'listed, decided, gated, with nothing between')
+        self.assertLess(gate, migrates)
+        writing = {found['name'] for found, subcommand, args in d1('d1-import.yml')
+                   if subcommand == 'migrations apply' or '--file' in args
+                   or ('--command' in args and WRITING_SQL.search(args[args.index('--command') + 1]))}
+        self.assertEqual(writing, {'Import'}, 'the one wrangler command that writes: has the way the workflow writes changed?')
+        writes = [i for i, step in enumerate(jobs('d1-import.yml')['import']['steps'])
+                  if tool_action(step) in ('migrate', 'seed') or step.get('name') in writing]
+        self.assertEqual(len(writes), 2, 'the migrate step and the import')
+        self.assertLess(gate, min(writes))
 
 
 class TheServiceToken(unittest.TestCase):
@@ -426,6 +669,9 @@ class TheServiceToken(unittest.TestCase):
             self.assertEqual(step['env']['BASE'], '${{ steps.target.outputs.base }}')
         smoke = [words for step in hosted for words in commands(step['run']) if 'backend/smoke.py' in words][0]
         self.assertEqual(smoke[:6], ['python3', 'backend/smoke.py', '$BASE', '--site', '$SITE', '--shell'])
+        served = [words for step in hosted for words in commands(step['run']) if '--remote' in words]
+        self.assertEqual(served, [['python3', 'tools/check_provenance.py', 'dist/elections/india/data', '--remote', '$BASE/elections/india/']],
+                         'one command for both environments, with the script\'s own wait for a file not served yet (no --wait)')
 
 
 if __name__ == '__main__':

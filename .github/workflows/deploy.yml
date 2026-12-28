@@ -7,53 +7,66 @@ name: Deploy
 #   env.preprod), on preprod.akshayprabhakant.com/elections* and
 #   /work/election-atlas*, behind the one Cloudflare Access app that covers that
 #   whole hostname. Its D1 database is election-atlas-preprod and its bucket
-#   election-atlas-docs-preprod. Runs from main only.
+#   election-atlas-docs-preprod. Called by ci.yml for every merge to main, and by
+#   a manual run of this workflow on main, which deploys main's head again.
 # - production: the live Worker election-atlas, on akshayprabhakant.com, with
-#   the D1 database election-atlas and the bucket election-atlas-docs.
-#
-# ci.yml calls this workflow twice after the tests pass on a push to main:
-# preprod, and when that is green, production. A manual run takes one of them.
+#   the D1 database election-atlas and the bucket election-atlas-docs. Called
+#   only by release.yml. A merge never deploys it, and a manual run of this
+#   workflow cannot ask for it.
 #
 # Steps, in this order:
-#  1. Guard: the environment is one of the two; preprod runs from main only; both
-#     deploy secrets are set and, for preprod, both values of the service token
-#     that step 9 needs. Every database and bucket name the later steps use
-#     is read from the Worker config for this environment
+#  1. Guard: the environment is one of the two; the run is on main; the commit is
+#     a full sha; pre-prod takes only the commit the run was started on, so it
+#     always equals one commit of main; both deploy secrets are set and, for
+#     preprod, both values of the service token that step 10 needs. The commit
+#     is then checked out, and every database and bucket name the later steps
+#     use is read from its Worker config for this environment
 #     (backend/worker_config.py), never written in a step.
-#  2. check-env: refuses a config whose pre-prod environment could touch a live
+#  2. production only, the release gate: the commit is on main, GitHub's newest
+#     preprod deployment of it succeeded, and Cloudflare says
+#     election-atlas-preprod is running it now. It runs here, in the job that
+#     deploys, before anything is built, so nothing that calls this workflow can
+#     reach the live Worker around it.
+#  3. check-env: refuses a config whose pre-prod environment could touch a live
 #     resource (wrangler copies the live routes into an environment that does
 #     not state its own).
-#  3. preprod only, check-access: refuses to deploy unless one Access app guards
+#  4. preprod only, check-access: refuses to deploy unless one Access app guards
 #     the whole pre-prod hostname with the sign-in policy and has no Bypass.
 #     Asked of the Cloudflare API, before anything is deployed.
-#  4. preprod only, seed: replaces election-atlas-preprod with a copy of the live
+#  5. preprod only, seed: replaces election-atlas-preprod with a copy of the live
 #     database, on every run (one export of election-atlas, a rewrite of the
 #     twin). So whatever was imported into the live database reaches pre-prod
 #     here, and an import made only into pre-prod is lost here.
-#  5. preprod only, migrate: applies the migrations the live database, and so the
+#  6. preprod only, migrate: applies the migrations the live database, and so the
 #     copy, does not have yet: the restore point, the migration, D1's foreign-key
 #     check and each table's rows before and after. When one is pending the
 #     tool copies the live database a second time first.
-#     The production job has neither step 4 nor step 5: it reads election-atlas
+#     The production job has neither step 5 nor step 6: it reads election-atlas
 #     and never writes it. A migration reaches the live database through the
-#     "Import into D1" workflow.
-#  6. Exports this environment's database, refuses to go on unless the data
+#     "Import into D1" workflow, which asks the same release gate first.
+#  7. Exports this environment's database, refuses to go on unless the data
 #     files written from it are what the pinned github.io commit committed,
 #     builds the frontend, assembles the site, and runs the provenance gate over
 #     the export and over the database itself.
-#  7. wrangler deploy, with the commit as the version's tag and message.
-#  8. verify-deploy: Cloudflare must say the Worker is running this commit.
-#  9. The smoke check at the deployment's own address (backend/smoke.py <base
-#     URL>), then the provenance gate over what that address serves.
+#  8. wrangler deploy, with the commit as the version's tag and message.
+#  9. verify-deploy: Cloudflare must say the Worker is running this commit.
+# 10. The smoke check at the deployment's own address (backend/smoke.py <base
+#     URL>), then the provenance gate over what that address serves; a file
+#     answered 404 is asked for again for up to three minutes, since a new
+#     deployment has answered 404 for a file in its first seconds.
 #     production: the live Worker's workers.dev address.
 #     preprod: https://preprod.akshayprabhakant.com, with the Access service
 #     token "preprod-checks".
-# 10. What the run read from this environment's database, in D1's own numbers
-#     (backend/d1/rows_read.py). For preprod that is the twin: step 4's read of
+# 11. What the run read from this environment's database, in D1's own numbers
+#     (backend/d1/rows_read.py). For preprod that is the twin: step 5's read of
 #     the live database is not in it.
 #
-# Steps 2, 3, 4, 5 and 8 are the portfolio-app tool's actions
+# Steps 2, 3, 4, 5, 6 and 9 are the portfolio-app tool's actions
 # (akshaydev17-portfolio-apps/my-skills-package), the same for every app.
+#
+# The workflow file that runs is main's; the code it builds and deploys is the
+# commit's. For pre-prod the two are the same commit. A release of an older
+# commit runs today's steps over that commit's files.
 #
 # GitHub environments `preprod` and `production`, each with the secrets
 # CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (the same narrow deploy token);
@@ -66,21 +79,28 @@ name: Deploy
 on:
   workflow_dispatch:
     inputs:
+      # A manual run deploys main's head to pre-prod again. The live site is
+      # deployed by release.yml and by nothing else.
       environment:
-        description: 'Where to deploy: preprod (preprod.akshayprabhakant.com, from main only) or production (the live site)'
+        description: 'Where to deploy: preprod only (preprod.akshayprabhakant.com, from main). The live site is deployed by the Release workflow'
         type: choice
-        options: [preprod, production]
+        options: [preprod]
         default: preprod
       pending_ok:
         description: 'Deploy before every import day has run: list the data files D1 does not hold yet as pending (the pages show "not available yet") instead of failing'
         type: boolean
         default: false
-  # Called by ci.yml after the tests pass on a push to main, so a merge deploys
-  # by itself; the same gates run, with pending_ok false.
+  # Called by ci.yml after the tests pass on a push to main, with `preprod` and
+  # the merge commit, so a merge reaches pre-prod by itself; and by release.yml,
+  # with `production` and the commit to release. Both with pending_ok false.
   workflow_call:
     inputs:
       environment:
         description: 'preprod or production'
+        type: string
+        required: true
+      sha:
+        description: 'The full commit sha to deploy'
         type: string
         required: true
       pending_ok:
@@ -98,21 +118,27 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     # One deploy per environment at a time, never cancelled halfway, whether this
-    # workflow was dispatched by hand or called from ci.yml. A pre-prod run of
-    # "Import into D1" is in the pre-prod group too: both write the twin. GitHub
-    # keeps only one more run of a group pending, and a newer pending run replaces
-    # an older one. So a newer deploy or import can cancel a merge's pending
-    # pre-prod deploy, and with it that merge's live deploy, and a deploy can
-    # cancel a pending import. A cancelled run shows as cancelled. Re-run a
-    # cancelled deploy only if no newer merge has deployed since: the newer deploy
-    # already contains its commit, and a re-run would put the older commit back
-    # over it. A cancelled import is simply run again.
+    # workflow was dispatched by hand or called from ci.yml or release.yml. A
+    # pre-prod run of "Import into D1" is in the pre-prod group too: both write
+    # the twin. GitHub keeps only one more run of a group pending, and a newer
+    # pending run replaces an older one. So a newer deploy or import can cancel a
+    # merge's pending pre-prod deploy, a deploy can cancel a pending import, and
+    # a second release can cancel a pending one. A cancelled run shows as
+    # cancelled. Re-run a cancelled pre-prod deploy only if no newer merge has
+    # deployed since: the newer deploy already contains its commit, and a re-run
+    # would put the older commit back on pre-prod. A cancelled import is simply
+    # run again, and so is a cancelled release: the gate decides again.
     concurrency:
       group: deploy-${{ inputs.environment }}
       cancel-in-progress: false
     environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      deployments: read # the release gate reads the preprod deployment records
     env:
       ENVIRONMENT: ${{ inputs.environment }}
+      # A manual run has no sha input: it deploys the commit it was started on.
+      SHA: ${{ inputs.sha || github.sha }}
       DOMAIN: akshayprabhakant.com
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -126,8 +152,16 @@ jobs:
             preprod | production) ;;
             *) echo "::error title=Not deployed::environment must be preprod or production, not '$ENVIRONMENT'."; exit 1 ;;
           esac
-          if [ "$ENVIRONMENT" = preprod ] && [ "$GITHUB_REF" != refs/heads/main ]; then
-            echo "::error title=Not deployed::Pre-prod is deployed from main only, so it always equals one commit of main; this run is on $GITHUB_REF."
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error title=Not deployed::Deploys run from main only: pre-prod always equals one commit of main, and a release runs main's own workflow files. This run is on $GITHUB_REF."
+            exit 1
+          fi
+          if ! printf '%s' "$SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error title=Not deployed::'$SHA' is not a full 40-character commit sha."
+            exit 1
+          fi
+          if [ "$ENVIRONMENT" = preprod ] && [ "$SHA" != "$GITHUB_SHA" ]; then
+            echo "::error title=Not deployed::Pre-prod takes only the commit this run was started on ($GITHUB_SHA), not $SHA."
             exit 1
           fi
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
@@ -140,6 +174,8 @@ jobs:
           fi
 
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
       - name: The names this environment's steps use, from the Worker config
         run: |
           python3 backend/worker_config.py "$ENVIRONMENT" | tee -a "$GITHUB_ENV"
@@ -168,6 +204,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      # production only, and before anything is built: the commit must be on
+      # main, GitHub's newest preprod deployment of it must have succeeded, and
+      # Cloudflare must say the pre-prod Worker is running it now. So a commit
+      # pre-prod is not running is refused, whoever calls this workflow.
+      - name: Release gate (production)
+        if: env.ENVIRONMENT == 'production'
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v1
+        with:
+          sha: ${{ env.SHA }}
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       # The Worker's live routes are attached outside its config, so its two live
       # prefixes are given here; with them given, a config that states routes at
@@ -318,13 +366,13 @@ jobs:
         run: |
           set -o pipefail
           # shellcheck disable=SC2086
-          $WRANGLER deploy $WRANGLER_ENV --tag "$GITHUB_SHA" --message "$GITHUB_SHA" | tee ../deploy.log
+          $WRANGLER deploy $WRANGLER_ENV --tag "$SHA" --message "$SHA" | tee ../deploy.log
 
       - name: Cloudflare must say the Worker is running this commit
         uses: akshaydev17-portfolio-apps/my-skills-package/actions/verify-deploy@v1
         with:
           env: ${{ env.ENVIRONMENT }}
-          sha: ${{ github.sha }}
+          sha: ${{ env.SHA }}
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
@@ -357,6 +405,11 @@ jobs:
           # shellcheck disable=SC2086
           python3 backend/smoke.py "$BASE" --site "$SITE" --shell "$SHELL_KIND" $PENDING_OK
 
+      # Every data file, page and page chunk, fetched from the deployment and
+      # checked as served. A deployment has answered 404 for a file in its first
+      # seconds and 200 afterwards (CI run 52370744122), so a file answered 404
+      # is asked for again for up to three minutes, the script's default wait;
+      # one still 404 then fails the run, and no other answer is asked twice.
       - name: Provenance gate over what the deployment serves
         env:
           BASE: ${{ steps.target.outputs.base }}

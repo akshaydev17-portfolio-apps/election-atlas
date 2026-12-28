@@ -5,6 +5,8 @@
 Each negative case plants one violation in an otherwise clean copy of a minimal
 atlas tree and asserts the checker exits non-zero: proof the gate can fail.
 """
+import contextlib
+import io
 import json
 import os
 import sqlite3
@@ -18,6 +20,8 @@ TOOLS = Path(__file__).resolve().parent
 CHECKER = TOOLS / 'check_provenance.py'
 sys.path.insert(0, str(TOOLS.parent / 'backend' / 'd1'))
 import migrations  # noqa: E402
+sys.path.insert(0, str(TOOLS))
+import check_provenance  # noqa: E402
 REAL_DATA = TOOLS.parent / 'data'
 
 ECI_URL = 'https://www.eci.gov.in/statistical-reports'
@@ -173,8 +177,9 @@ class Remote(unittest.TestCase):
         self.server.server_close()
         self.tmp.cleanup()
 
-    def run_remote(self):
-        return subprocess.run([sys.executable, str(CHECKER), str(self.listed / 'data'), '--remote', self.base],
+    def run_remote(self, *args):
+        # --wait 0: a file this host does not serve is not asked for twice (NotYetServed covers the wait).
+        return subprocess.run([sys.executable, str(CHECKER), str(self.listed / 'data'), '--remote', self.base, '--wait', '0', *args],
                               capture_output=True, text=True)
 
     def test_clean_host_passes(self):
@@ -209,6 +214,186 @@ class Remote(unittest.TestCase):
         r = self.run_remote()
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn('not served', r.stdout)
+
+    def test_a_wait_below_zero_is_refused(self):
+        r = self.run_remote('--wait', '-1')
+        self.assertEqual(r.returncode, 2, r.stdout)
+
+
+class NotYetServed(unittest.TestCase):
+    """--remote asks again for a file answered 404, for a bounded time, and for nothing else.
+
+    A local server answers 404 for a path's first few requests and the file after
+    that, as a deployment was seen to in its first seconds (CI run 52370744122: 2
+    of 274 files, both 200 on the next run). The waits are not slept: `sleep` and
+    the clock are the test's own, so each test also sees how long the gate waited.
+    """
+
+    PAGE = '<script src="/_next/static/chunks/page-1a2b.js" async=""></script>'
+    CHUNK = '_next/static/chunks/page-1a2b.js'
+
+    def setUp(self):
+        import http.server
+        import threading
+        self.tmp = tempfile.TemporaryDirectory()
+        self.listed = Path(self.tmp.name) / 'listed'
+        self.mirror = Path(self.tmp.name) / 'mirror'
+        self.files = files = {
+            'data/manifest.json': json.dumps(MANIFEST),
+            'data/results/ls/pc/2024.json': json.dumps(PUBLISHED_PC),
+            'index.html': '<p>Results: Election Commission of India.</p>',
+        }
+        for rel, text in files.items():
+            write(self.listed, rel, text)
+        self.not_yet = not_yet = {}   # path -> how many more requests get 404
+        self.answers = answers = {}   # path -> a status to answer with, always
+        self.hits = hits = {}         # path -> requests seen
+
+        class Deployment(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                rel = self.path.lstrip('/')
+                hits[rel] = hits.get(rel, 0) + 1
+                status = answers.get(rel, 200 if rel in files else 404)
+                if status == 200 and not_yet.get(rel, 0) > 0:
+                    not_yet[rel] -= 1
+                    status = 404
+                body = files[rel].encode() if status == 200 else b''
+                self.send_response(status)
+                self.send_header('content-length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Deployment)
+        threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
+        self.base = f'http://127.0.0.1:{self.server.server_address[1]}/'
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.tmp.cleanup()
+
+    def fetch(self, wait=check_provenance.WAIT):
+        """Runs the fetch with a clock that only `sleep` moves; returns (violations, the sleeps, what it printed)."""
+        now, sleeps, printed = [0.0], [], io.StringIO()
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+            now[0] += seconds
+
+        with contextlib.redirect_stdout(printed):
+            errs = check_provenance.fetch_mirror(self.base, self.listed / 'data', self.mirror, wait=wait,
+                                                 sleep=sleep, clock=lambda: now[0])
+        return errs, sleeps, printed.getvalue()
+
+    def test_the_default_wait_is_three_minutes_in_ten_second_steps(self):
+        self.assertEqual((check_provenance.WAIT, check_provenance.RETRY_EVERY, check_provenance.NOT_YET), (180, 10, 404))
+
+    def test_a_host_that_serves_everything_is_asked_once_and_never_waited_for(self):
+        errs, sleeps, printed = self.fetch()
+        self.assertEqual((errs, sleeps), ([], []))
+        self.assertEqual(self.hits, dict.fromkeys(self.files, 1))
+        self.assertIn('remote: fetched 3 of 3 files', printed)
+        self.assertNotIn('404', printed)
+
+    def test_a_file_answered_404_at_first_is_asked_again_until_it_answers(self):
+        late = 'data/results/ls/pc/2024.json'
+        self.not_yet[late] = 2
+        errs, sleeps, printed = self.fetch()
+        self.assertEqual(errs, [])
+        self.assertEqual(sleeps, [10, 10])
+        self.assertEqual(self.hits, {**dict.fromkeys(self.files, 1), late: 3}, 'only the file answered 404 is asked again')
+        self.assertEqual((self.mirror / late).read_text(), self.files[late])
+        self.assertIn('remote: fetched 3 of 3 files', printed)
+        self.assertIn('1 file(s) answered 404 at first and 200 when asked again, within 20 s', printed)
+        self.assertIn(f'{late} (asked 3 times)', printed)
+
+    def test_a_file_that_never_answers_is_a_violation_once_the_wait_is_over(self):
+        gone = 'data/results/ls/pc/2024.json'
+        del self.files[gone]
+        errs, sleeps, printed = self.fetch()
+        self.assertEqual(len(errs), 1)
+        self.assertIn(f'{self.base}{gone} not served (HTTP Error 404', errs[0])
+        self.assertIn('asked 19 time(s) over 180 s', errs[0])
+        self.assertEqual((sleeps, sum(sleeps)), ([10] * 18, 180), 'the wait is bounded')
+        self.assertEqual(self.hits[gone], 19)
+        self.assertIn('remote: fetched 2 of 3 files', printed)
+
+    def test_the_wait_is_shared_by_every_missing_file_not_spent_once_for_each(self):
+        for gone in ('data/results/ls/pc/2024.json', 'data/manifest.json'):
+            del self.files[gone]
+        errs, sleeps, _ = self.fetch(wait=25)
+        self.assertEqual(len(errs), 2)
+        self.assertEqual(sleeps, [10, 10, 5])
+
+    def test_with_no_wait_a_file_is_asked_for_once(self):
+        gone = 'data/results/ls/pc/2024.json'
+        self.not_yet[gone] = 1
+        errs, sleeps, _ = self.fetch(wait=0)
+        self.assertEqual((len(errs), sleeps, self.hits[gone]), (1, [], 1))
+        self.assertIn('asked 1 time(s) over 0 s', errs[0])
+
+    def test_a_file_that_answers_late_is_still_checked_as_served(self):
+        late = 'data/results/ls/pc/2024.json'
+        self.files[late] = json.dumps({**PUBLISHED_PC, 'provenance': 'synthetic'})
+        self.not_yet[late] = 1
+        errs, sleeps, _ = self.fetch()
+        self.assertEqual((errs, sleeps), ([], [10]))
+        found = check_provenance.check(self.mirror / 'data')
+        self.assertTrue(any("provenance is 'synthetic'" in e for e in found), found)
+
+    def test_a_page_that_answers_late_still_has_its_code_fetched_and_checked(self):
+        self.files['index.html'] = self.PAGE
+        write(self.listed, 'index.html', self.PAGE)
+        self.files[self.CHUNK] = 'const note="synthetic seats";'
+        self.not_yet['index.html'] = 1
+        errs, sleeps, printed = self.fetch()
+        self.assertEqual((errs, sleeps), ([], [10]))
+        self.assertIn('remote: fetched 4 of 4 files', printed)
+        found = check_provenance.check(self.mirror / 'data')
+        self.assertTrue(any(f'{self.CHUNK}:1: says "synthetic"' in e for e in found), found)
+
+    def test_page_code_answered_404_at_first_is_asked_again_too(self):
+        self.files['index.html'] = self.PAGE
+        write(self.listed, 'index.html', self.PAGE)
+        self.files[self.CHUNK] = 'const note="published";'
+        self.not_yet[self.CHUNK] = 1
+        errs, sleeps, _ = self.fetch()
+        self.assertEqual((errs, sleeps, self.hits[self.CHUNK]), ([], [10], 2))
+        self.assertEqual((self.mirror / self.CHUNK).read_text(), self.files[self.CHUNK])
+
+    def test_page_code_two_tags_name_is_asked_for_once_in_each_pass(self):
+        self.files['index.html'] = self.PAGE * 2
+        write(self.listed, 'index.html', self.PAGE * 2)
+        errs, sleeps, _ = self.fetch(wait=10)
+        self.assertEqual(len(errs), 1, errs)
+        self.assertEqual((sleeps, self.hits[self.CHUNK]), ([10], 2))
+        self.assertIn('asked 2 time(s) over 10 s', errs[0])
+
+    def test_any_other_answer_is_a_violation_at_once(self):
+        refused = 'data/results/ls/pc/2024.json'
+        for status in (403, 500, 503):
+            with self.subTest(status=status):
+                self.hits.clear()
+                self.answers[refused] = status
+                errs, sleeps, _ = self.fetch()
+                self.assertEqual((len(errs), sleeps, self.hits[refused]), (1, [], 1))
+                self.assertIn(f'not served (HTTP Error {status}', errs[0])
+                self.assertNotIn('asked', errs[0])
+
+    def test_the_command_waits_the_default_unless_told(self):
+        seen = []
+        real = check_provenance.fetch_mirror
+        check_provenance.fetch_mirror = lambda base, data_dir, mirror, **kw: seen.append(kw) or []
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                check_provenance.main(['check_provenance.py', str(self.listed / 'data'), '--remote', self.base])
+                check_provenance.main(['check_provenance.py', str(self.listed / 'data'), '--remote', self.base, '--wait', '45'])
+        finally:
+            check_provenance.fetch_mirror = real
+        self.assertEqual(seen, [{'wait': 180}, {'wait': 45}])
 
 
 class RemoteBehindTheSignInGate(unittest.TestCase):
@@ -278,6 +463,7 @@ class RemoteBehindTheSignInGate(unittest.TestCase):
         self.assertEqual(self.login_seen, [])
 
     def test_without_it_nothing_is_served_and_the_login_host_is_never_asked(self):
+        # The command's own wait: a redirect to the sign-in page is not a 404, so nothing is asked twice.
         r = self.run_remote()
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn('not served', r.stdout)

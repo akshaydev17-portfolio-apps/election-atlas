@@ -39,7 +39,12 @@ Checks, each listed in full before the exit:
    JSON file under DATA_DIR, the pages, the chunks the served pages load and
    manifest.json are fetched from BASE (the atlas root URL) and checked as
    served; a file BASE does not answer 200 for is a violation. DATA_DIR then only
-   lists which files to fetch. A BASE behind Cloudflare Access (the pre-prod
+   lists which files to fetch. A deployment can answer 404 for a file for a
+   while after it goes out, so a file answered 404 is asked for again, every 10
+   seconds for up to --wait seconds (default 180) after the first pass; one
+   still 404 then is a violation like any other, a file that answered late is
+   checked like every other, and each is named in the output. Any other answer
+   than 200 is a violation at once. A BASE behind Cloudflare Access (the pre-prod
    host) is read with a service token: when CF_ACCESS_CLIENT_ID and
    CF_ACCESS_CLIENT_SECRET are both set, each request carries them as the
    CF-Access-Client-Id and CF-Access-Client-Secret headers. A redirect is
@@ -53,6 +58,7 @@ import re
 import sqlite3
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -365,9 +371,22 @@ def access_headers(environ=os.environ):
     return values if all(values.values()) else {}
 
 
-def fetch_mirror(base, data_dir, mirror):
+# --remote: how long a file answered 404 is asked for again, and how often.
+WAIT = 180
+RETRY_EVERY = 10
+NOT_YET = 404
+
+
+def fetch_mirror(base, data_dir, mirror, wait=WAIT, sleep=time.sleep, clock=time.monotonic):
     """Fetch from `base` every JSON file under data_dir and the pages, into `mirror`
-    laid out like the atlas root. Returns the violations for files not served."""
+    laid out like the atlas root. Returns the violations for files not served.
+
+    A file answered 404 is asked for again every RETRY_EVERY seconds until it
+    answers or `wait` seconds have passed since the first pass over every file
+    ended: a new deployment has been seen to answer 404 for a file in its first
+    seconds and 200 for it afterwards. Nothing else is asked twice, and a late
+    file is stored and read like any other (a late page's chunks are fetched too).
+    """
     base = base.rstrip('/') + '/'
     opener = urllib.request.build_opener(_SameOrigin)
     headers = {'user-agent': 'check_provenance/1', **access_headers()}
@@ -376,30 +395,61 @@ def fetch_mirror(base, data_dir, mirror):
     rels += [r for r in PAGES if (data_dir.parent / r).is_file()]
     base_path = urlparse(base).path
     errs = []
-    seen = set()
-    while rels:
-        rel = rels.pop(0)
-        if rel in seen:
-            continue
-        seen.add(rel)
-        url = base + rel
-        try:
-            req = urllib.request.Request(url, headers=headers)
-            with opener.open(req, timeout=60) as r:
-                body = r.read()
-        except (urllib.error.URLError, OSError) as e:
-            errs.append(f'remote: {url} not served ({e})')
-            continue
-        dest = Path(mirror) / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(body)
-        if rel in PAGES:
-            # the page code the served page actually loads
-            for src in SCRIPT_SRC.findall(body.decode('utf-8', 'replace')):
-                path = urlparse(src).path
-                if path.startswith(base_path + CHUNKS + '/'):
-                    rels.append(path[len(base_path):])
-    print(f'remote: fetched {len(seen) - len(errs)} of {len(seen)} files from {base}')
+    settled = set()  # answered 200, or refused for good
+    asked = {}       # file -> times asked, for the files answered 404 so far
+    late = []        # (file, times asked): answered 404 first and 200 afterwards
+    started = None   # when the first pass ended with a file still answering 404
+    while True:
+        waiting = {}  # file -> its 404, as text, in this pass
+        while rels:
+            rel = rels.pop(0)
+            if rel in settled or rel in waiting:
+                continue
+            url = base + rel
+            try:
+                req = urllib.request.Request(url, headers=headers)
+                with opener.open(req, timeout=60) as r:
+                    body = r.read()
+            except (urllib.error.URLError, OSError) as e:
+                if isinstance(e, urllib.error.HTTPError):
+                    e.close()  # an error status carries a response, which holds its connection
+                if getattr(e, 'code', None) == NOT_YET:
+                    asked[rel] = asked.get(rel, 0) + 1
+                    waiting[rel] = str(e)
+                else:
+                    settled.add(rel)
+                    errs.append(f'remote: {url} not served ({e})')
+                continue
+            settled.add(rel)
+            if rel in asked:
+                late.append((rel, asked[rel] + 1))
+            dest = Path(mirror) / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(body)
+            if rel in PAGES:
+                # the page code the served page actually loads
+                for src in SCRIPT_SRC.findall(body.decode('utf-8', 'replace')):
+                    path = urlparse(src).path
+                    if path.startswith(base_path + CHUNKS + '/'):
+                        rels.append(path[len(base_path):])
+        if not waiting:
+            break
+        if started is None:
+            started = clock()
+        left = wait - (clock() - started)
+        if left <= 0:
+            break
+        sleep(min(RETRY_EVERY, left))
+        rels = list(waiting)
+    waited = 0 if started is None else clock() - started
+    for rel, e in waiting.items():
+        errs.append(f'remote: {base + rel} not served ({e}; asked {asked[rel]} time(s) over {waited:.0f} s)')
+    if late:
+        print(f'remote: {len(late)} file(s) answered 404 at first and 200 when asked again, within {waited:.0f} s:')
+        for rel, times in late:
+            print(f'  {rel} (asked {times} times)')
+    total = len(settled) + len(waiting)
+    print(f'remote: fetched {total - len(errs)} of {total} files from {base}')
     return errs
 
 
@@ -408,10 +458,14 @@ def main(argv):
     ap.add_argument('data_dir')
     ap.add_argument('--db', help='SQLite copy of the election-atlas D1 database')
     ap.add_argument('--remote', metavar='BASE', help='check what BASE (the atlas root URL) serves instead')
+    ap.add_argument('--wait', type=int, default=WAIT, metavar='SECONDS',
+                    help=f'with --remote: how long a file answered 404 is asked for again before it is a violation (default {WAIT}; 0 asks once)')
     args = ap.parse_args(argv[1:])
+    if args.wait < 0:
+        ap.error('--wait is a whole number of seconds, 0 or more')
     if args.remote:
         with tempfile.TemporaryDirectory() as mirror:
-            errs = fetch_mirror(args.remote, args.data_dir, mirror)
+            errs = fetch_mirror(args.remote, args.data_dir, mirror, wait=args.wait)
             errs += check(Path(mirror) / 'data')
     else:
         errs = check(args.data_dir)

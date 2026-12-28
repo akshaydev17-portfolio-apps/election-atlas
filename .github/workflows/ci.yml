@@ -11,7 +11,8 @@ name: CI
 # too), and the Worker config's pre-prod environment (it must share nothing
 # with the live Worker). The tests need no Cloudflare
 # access; on a push to main that passes them, deploy.yml, which does, is called
-# for pre-prod and then for the live site.
+# for pre-prod, and for pre-prod only. The live site is deployed by release.yml,
+# which is started by hand with the commit to release; nothing here reaches it.
 
 on:
   pull_request:
@@ -216,41 +217,39 @@ jobs:
           npx --yes wrangler@4.151.1 deploy --dry-run --outdir "$RUNNER_TEMP/worker"
           npx --yes wrangler@4.151.1 deploy --dry-run --outdir "$RUNNER_TEMP/worker-preprod" --env preprod
 
-  # A push to main (a merge) that passes the tests deploys by itself, through the
-  # same deploy workflow a manual dispatch runs: first to pre-prod
-  # (preprod.akshayprabhakant.com, behind sign-in), and when that is green, to
-  # the live site. Each runs the D1 export and diff, the provenance gates, the
-  # Worker deploy and the smoke check, against its own database and Worker; a
-  # pre-prod deploy that fails leaves the live site as it was. The pre-prod job
-  # first replaces its database with a copy of the live one.
+  # A push to main (a merge) that passes the tests deploys by itself, to pre-prod
+  # (preprod.akshayprabhakant.com, behind sign-in) and nowhere else, through the
+  # deploy workflow a manual dispatch also runs: the copy of the live database,
+  # the D1 export and diff, the provenance gates, the Worker deploy and the smoke
+  # check, against the twin's own database and Worker. The live Worker is not
+  # deployed by a merge: it changes only when release.yml promotes a commit
+  # pre-prod is running (README, "Releases").
   # pending_ok is never set here, so a merge that bumps
   # backend/atlas-source.json, and carries no migration, needs the new documents in the live database
   # first: run "Import into D1" by hand, with `production`, from the branch,
-  # then merge. The merge's pre-prod job copies the live database into the twin
+  # then merge. The pre-prod job copies the live database into the twin
   # and passes; the twin's database needs no import of its own. Without that
   # import the pre-prod job fails before anything is uploaded; run the import,
-  # then re-run the failed jobs.
+  # then re-run the failed job.
   # A merge that carries a migration is merged first: the pre-prod job rehearses
   # it on a copy of the live database; then run "Import into D1" from main with
-  # `production`, which applies it to the live database; then re-run the live job
-  # if it failed. A data bump that also needs a migration goes in as two merges,
-  # the migration first.
-  # Re-run a merge's jobs only if no newer merge has deployed since: a re-run
-  # deploys its own, older commit over the newer one. Skipped on pull_request.
+  # `production`, which applies it to the live database, and which refuses a
+  # pending migration unless pre-prod is running the commit it is run on; then
+  # release. A data bump that also needs a migration goes in as two merges, the
+  # migration first.
+  # Re-run this job only if no newer merge has deployed since: a re-run
+  # deploys its own, older commit over the newer one on pre-prod. Skipped on
+  # pull_request.
   deploy-preprod:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # What deploy.yml's job asks for; a called workflow gets no more than this.
+    permissions:
+      contents: read
+      deployments: read
     uses: ./.github/workflows/deploy.yml
     with:
       environment: preprod
-      pending_ok: false
-    secrets: inherit
-
-  deploy-production:
-    needs: deploy-preprod
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/deploy.yml
-    with:
-      environment: production
+      sha: ${{ github.sha }}
       pending_ok: false
     secrets: inherit
