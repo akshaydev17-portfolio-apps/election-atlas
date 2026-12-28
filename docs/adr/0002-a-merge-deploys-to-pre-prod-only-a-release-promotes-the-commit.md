@@ -54,8 +54,12 @@ Four facts shape the change:
      the commit it was started on.
    - The Guard, the first step, refuses a run that is not on `main`, a `sha` that is not 40
      hexadecimal characters, and for pre-prod any commit but the run's own.
-   - For `production`, `release-gate` runs after the Guard and the checkouts and before
-     anything is built or any other step reaches Cloudflare.
+   - For `production`, `release-gate` runs directly after the Guard and the checkout of the
+     commit, before any step that runs a file of that commit: the job holds the live deploy
+     token, so a commit the gate would refuse must not get to run anything. Its condition reads
+     the workflow's input, which no step can change. The action needs only the checkout and the
+     Node, `git` and `gh` the runner image comes with; if one were missing the step would fail
+     and the release with it.
    - A manual run offers `preprod` only. ADR 0001 kept a manual `production` run "that does not
      wait for pre-prod"; that way around pre-prod is closed.
 
@@ -180,7 +184,7 @@ A documented order, which nothing enforces:
 | the report | this change | why |
 |---|---|---|
 | 5.4: `release.yml`'s `sha` defaults to the commit pre-prod is running | `sha` is required and has no default | A workflow input cannot default to something read from Cloudflare. `site-themes` falls back to the commit the run is on; here the releaser names the commit, so a release never means "whatever `main` is now". |
-| 5.4: the gate is the Guard's rule for `production` | a step of the deploy job, right after the Guard and the checkouts | The tool's action reads the Worker names from the checkout. The effect is the same: nothing is built or deployed before it. |
+| 5.4: the gate is the Guard's rule for `production` | a step of the deploy job, right after the Guard and the checkout of the commit | The tool's action reads the Worker names from the checkout. The effect is the same: no file of the commit is run, and nothing is built or deployed, before it. |
 | 5.4, 7.4: the release migrates the live database, by the same step as pre-prod | the release never writes D1; the import does, behind the gate | ADR 0001: the live database has one writer, run by hand. This step keeps that and gates it. |
 | 5.4: a content workflow refuses `production` unless the same workflow succeeded at the same commit with `preprod` | the import asks the release gate, and only when a migration is pending; the upload is unchanged | The tool has no check for a content run, and here a pre-prod import proves little: the next pre-prod deploy replaces the twin. What must not reach the live database unrehearsed is a migration, and a green pre-prod deploy is its rehearsal. |
 | 5.4: `check-access` on the live paths before a live deploy | not built | The atlas is public: there is no sign-in layout to check (ADR 0001). |
@@ -203,8 +207,8 @@ Writing this change deployed nothing, dispatched no workflow and wrote no databa
     short, upper-case, empty, a branch name or two shas, and for pre-prod any commit but the
     run's;
   - the gate is in the deploy job, conditional on `production` alone, not allowed to fail,
-    asked about the commit being deployed, and after nothing but the Guard, the two checkouts,
-    two steps that read files of the checkout and the two runtime setups; no other step is
+    asked about the commit being deployed, and after nothing but the Guard and the
+    checkout of that commit, so before every step that runs a file of it; no other step is
     conditional on `production`;
   - the one checkout, the Worker's tag and `verify-deploy` all take the commit given;
   - the import's deciding step, run over made-up lists: `pending=false` only when the list
@@ -218,7 +222,10 @@ Writing this change deployed nothing, dispatched no workflow and wrote no databa
   73 ways of breaking these rules were tried on copies of the files (a live job put back in
   `ci.yml`, the gate removed, moved, made conditional or allowed to fail, the commit swapped for
   the run's, a Guard check removed, an unreadable list read as "none pending", and so on). Each
-  failed at least one test. It cannot evaluate a GitHub expression (`if:`, `${{ … }}`): those
+  failed at least one test. That was before the gate was moved ahead of every step that runs a
+  file of the commit; six ways of undoing the move (the gate back in its old place, after the
+  names step, behind another step, conditional on `env`, allowed to fail, removed) were tried
+  after it, and each failed a test. It cannot evaluate a GitHub expression (`if:`, `${{ … }}`): those
   are compared as written.
 - `backend/d1/test_pending_migrations.py`: the comparison itself, and ten kinds of unreadable
   answer, each an error with nothing printed.

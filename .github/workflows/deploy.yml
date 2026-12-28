@@ -19,17 +19,17 @@ name: Deploy
 #     a full sha; pre-prod takes only the commit the run was started on, so it
 #     always equals one commit of main; both deploy secrets are set and, for
 #     preprod, both values of the service token that step 10 needs. The commit
-#     is then checked out, and every database and bucket name the later steps
-#     use is read from its Worker config for this environment
-#     (backend/worker_config.py), never written in a step.
+#     is then checked out.
 #  2. production only, the release gate: the commit is on main, GitHub's newest
 #     preprod deployment of it succeeded, and Cloudflare says
 #     election-atlas-preprod is running it now. It runs here, in the job that
-#     deploys, before anything is built, so nothing that calls this workflow can
-#     reach the live Worker around it.
-#  3. check-env: refuses a config whose pre-prod environment could touch a live
-#     resource (wrangler copies the live routes into an environment that does
-#     not state its own).
+#     deploys, before any file of the commit is run, so nothing that calls this
+#     workflow can reach the live Worker around it.
+#  3. Every database and bucket name the later steps use is read from the
+#     commit's Worker config for this environment (backend/worker_config.py),
+#     never written in a step. Then check-env: refuses a config whose pre-prod
+#     environment could touch a live resource (wrangler copies the live routes
+#     into an environment that does not state its own).
 #  4. preprod only, check-access: refuses to deploy unless one Access app guards
 #     the whole pre-prod hostname with the sign-in policy and has no Bypass.
 #     Asked of the Cloudflare API, before anything is deployed.
@@ -176,6 +176,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.SHA }}
+
+      # production only, and before any file of the commit is run: the commit must
+      # be on main, GitHub's newest preprod deployment of it must have succeeded, and
+      # Cloudflare must say the pre-prod Worker is running it now. So a commit
+      # pre-prod is not running is refused, whoever calls this workflow.
+      - name: Release gate (production)
+        if: inputs.environment == 'production'
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v1
+        with:
+          sha: ${{ env.SHA }}
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
       - name: The names this environment's steps use, from the Worker config
         run: |
           python3 backend/worker_config.py "$ENVIRONMENT" | tee -a "$GITHUB_ENV"
@@ -204,18 +217,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-
-      # production only, and before anything is built: the commit must be on
-      # main, GitHub's newest preprod deployment of it must have succeeded, and
-      # Cloudflare must say the pre-prod Worker is running it now. So a commit
-      # pre-prod is not running is refused, whoever calls this workflow.
-      - name: Release gate (production)
-        if: env.ENVIRONMENT == 'production'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v1
-        with:
-          sha: ${{ env.SHA }}
-          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       # The Worker's live routes are attached outside its config, so its two live
       # prefixes are given here; with them given, a config that states routes at

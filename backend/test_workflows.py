@@ -210,12 +210,12 @@ class DatabaseNames(unittest.TestCase):
                         self.assertNotEqual(done.returncode, 0, 'an unknown environment must stop the job')
                         self.assertEqual(github_env.read_text(), '')
 
-    def test_the_names_are_read_before_any_step_that_reaches_cloudflare(self):
+    def test_the_names_are_read_before_any_step_but_the_gate_that_reaches_cloudflare(self):
         for name, job_name in (('deploy.yml', 'deploy'), ('d1-import.yml', 'import'), ('r2-upload.yml', 'upload')):
             job_steps = jobs(name)[job_name]['steps']
             reads = index(name, job_name, lambda s: any(w[-1:] == ['$GITHUB_ENV'] and 'tee' in w for w in commands(s.get('run', ''))))
             uses = [i for i, step in enumerate(job_steps)
-                    if tool_action(step) or any(word in ('$D1_DATABASE', '$R2_BUCKET', '$WRANGLER_ENV', '$WRANGLER')
+                    if tool_action(step) not in (None, 'release-gate') or any(word in ('$D1_DATABASE', '$R2_BUCKET', '$WRANGLER_ENV', '$WRANGLER')
                                                 for words in commands(step.get('run', '')) for word in words)]
             with self.subTest(workflow=name):
                 self.assertTrue(uses)
@@ -480,27 +480,21 @@ class TheLiveSiteMovesOnlyByARelease(unittest.TestCase):
         self.assertNotIn('if', job)
         self.assertNotIn('steps', job, 'the release has no step of its own: everything it does is the deploy job')
 
-    def test_the_gate_sits_in_the_job_that_deploys_before_anything_else_reaches_cloudflare(self):
+    def test_the_gate_sits_in_the_job_that_deploys_before_any_step_that_runs_a_file_of_the_commit(self):
         job_steps = jobs('deploy.yml')['deploy']['steps']
         gates = [i for i, step in enumerate(job_steps) if tool_action(step) == 'release-gate']
         self.assertEqual(len(gates), 1)
         gate = job_steps[gates[0]]
-        self.assertEqual(gate['if'], "env.ENVIRONMENT == 'production'")
+        self.assertEqual(gate['if'], "inputs.environment == 'production'", 'an input, which no step can change; a step can change env')
         self.assertNotIn('continue-on-error', gate)
         self.assertEqual(gate['with'], {'sha': '${{ env.SHA }}', 'cloudflare-api-token': '${{ secrets.CLOUDFLARE_API_TOKEN }}',
                                         'cloudflare-account-id': '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}'},
                          'the commit it is asked about is the commit deployed; the repository, the checkout and the Worker config are the action\'s defaults')
         before = job_steps[:gates[0]]
-        self.assertEqual([tool_action(step) for step in before if tool_action(step)], [])
+        self.assertEqual([step.get('name') or step['uses'].split('@')[0] for step in before], ['Guard', 'actions/checkout'],
+                         'before the gate: the Guard, which runs with nothing checked out, and the checkout of the commit')
         for step in before:
-            words = [word for cmd in commands(step.get('run', '')) for word in cmd]
-            with self.subTest(step=step.get('name') or step.get('uses')):
-                self.assertFalse({'$WRANGLER', 'npm', 'npx', 'curl'} & set(words), 'a step before the gate builds or reaches out')
-                self.assertNotIn('continue-on-error', step)
-        self.assertEqual([step['uses'].split('@')[0] for step in before if 'uses' in step],
-                         ['actions/checkout', 'actions/checkout', 'actions/setup-node', 'actions/setup-python'],
-                         'before the gate: the Guard, the commit, the pinned data and the two runtimes')
-        self.assertEqual(before[0]['name'], 'Guard')
+            self.assertNotIn('continue-on-error', step)
         for step in job_steps:
             if step is not gate and step.get('if'):
                 self.assertNotIn('production', step['if'], f"{step.get('name')}: a step conditional on production, other than the gate")
