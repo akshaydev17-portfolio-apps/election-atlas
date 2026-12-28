@@ -1,18 +1,19 @@
 // The member page names a member only on evidence: the Sansad record, else the
 // 2024 winner (said to be the general-election winner), else "not available
 // yet" and nobody. A seat resolves through the state's own geometry, never
-// through how the result file spells it.
+// through how the result file spells it, and an address that names no seat of
+// that geometry gets no page of its own: the page says so and lists the seats.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fold, notAvailable, seatFold } from './atlas.ts';
 import {
-  MPLADS_MISSING, RECORD_MISSING, ageFrom, answerOf, assemblySeats, caveatText, filterQuestions, filterWorks,
-  findSeat, fmtDate, fundModel, pageOf, parseQuery, recordModel, resolveMember, splitReply,
-  stageKey, stageLabel, tile, winnerOf,
+  MPLADS_MISSING, RECORD_MISSING, ageFrom, answerOf, assemblySeats, caveatText, constituencyOf, filterQuestions, filterWorks,
+  findSeat, fmtDate, fundModel, noSeatText, noStateText, pageOf, parseQuery, recordModel, resolveMember, seatKey,
+  seatsHeading, splitReply, stageKey, stageLabel, stateSeats, tile, winnerOf,
   type AcTopo, type DetailDoc, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcTopo,
 } from './mp.ts';
 import { readData } from './testData.ts';
-import type { Availability } from './types.ts';
+import type { Availability, RegionsDoc } from './types.ts';
 
 const NOW = new Date(2026, 10, 2);
 const avail = readData<Availability>('availability.json');
@@ -23,18 +24,31 @@ const members = readData<MembersDoc>('members/ls/2024.json');
 const gorakhpurPar = readData<ParliamentDoc>('parliament/IN-UP/gorakhpur.json');
 const gorakhpurMplads = readData<MpladsDoc>('mplads/IN-UP/gorakhpur.json');
 
-function memberFor(S: string, C: string, par: ParliamentDoc | null, pcs: PcTopo | null, results: DetailDoc | null = detail) {
+const regions = readData<RegionsDoc>('regions.json').regions;
+const pcsOf = (state: string) => readData<PcTopo>(`geo/ls/${state}.json`);
+const acStates = Object.keys(readData<{ checked: Record<string, unknown> }>('geo/ac/coverage.json').checked);
+
+function memberFor(S: string, C: string, par: ParliamentDoc | null, pcs: PcTopo, results: DetailDoc | null = detail) {
   const seat = findSeat(pcs, S, C);
-  const key = seat?.unique_id ?? '';
+  assert.ok(seat, `${S} ${C}`);
   return resolveMember({
-    key: C, par, seat, winner: winnerOf(results, key),
-    lsMember: (key && members.members?.[key]) || null, regionName: 'Uttar Pradesh', now: NOW,
+    par, seat, winner: winnerOf(results, seat.unique_id),
+    lsMember: members.members?.[seat.unique_id] ?? null, regionName: 'Uttar Pradesh', now: NOW,
   });
 }
 
-test('the query defaults to Gorakhpur, Uttar Pradesh, and normalises case', () => {
-  assert.deepEqual(parseQuery(''), { S: 'IN-UP', C: 'gorakhpur' });
-  assert.deepEqual(parseQuery('?s=in-pb&c=Bhatinda'), { S: 'IN-PB', C: 'bhatinda' });
+test('the bare address is Gorakhpur, Uttar Pradesh; a state with no seat names no seat', () => {
+  assert.deepEqual(parseQuery(''), { S: 'IN-UP', C: 'gorakhpur', text: '' });
+  assert.deepEqual(parseQuery('?s=IN-WB'), { S: 'IN-WB', C: '', text: '' });
+  assert.deepEqual(parseQuery('?c=aligarh'), { S: 'IN-UP', C: 'aligarh', text: 'aligarh' });
+});
+
+test('the seat in the address is folded into a key, and kept as written for the page to quote', () => {
+  assert.deepEqual(parseQuery('?s=in-pb&c=Bathinda'), { S: 'IN-PB', C: 'bathinda', text: 'Bathinda' });
+  assert.deepEqual(parseQuery('?s=IN-WB&c=Cooch%20Behar'), { S: 'IN-WB', C: 'coochbehar', text: 'Cooch Behar' });
+  assert.deepEqual(parseQuery('?s=IN-UP&c=Bansgaon+(SC)'), { S: 'IN-UP', C: 'bansgaon', text: 'Bansgaon (SC)' });
+  // text no key can be made of still reads as a name that was asked for
+  assert.deepEqual(parseQuery('?s=IN-WB&c=%E0%A4%95'), { S: 'IN-WB', C: '', text: 'क' });
 });
 
 test('the seat key folds the way the state page links: no (SC), no trailing state abbreviation', () => {
@@ -68,8 +82,62 @@ test('every Uttar Pradesh seat the state page can link to resolves to a seat wit
 
 test('an unknown seat key resolves to nothing; there is no winner to show', () => {
   assert.equal(findSeat(upPcs, 'IN-UP', 'nowhere'), null);
+  assert.equal(findSeat(upPcs, 'IN-UP', ''), null);
+  assert.equal(findSeat(null, 'IN-UP', 'gorakhpur'), null);
   assert.equal(winnerOf(detail, ''), null);
   assert.equal(winnerOf(null, 'S24_64'), null);
+});
+
+// The state page links each seat of geo/ls/{state}.json by seatKey, and the MP
+// page resolves that key through the same file: every one of the 543 must come
+// back as the seat it was made from, in every state and territory.
+test('all 543 seats of the 36 Lok Sabha maps resolve from the key the state page links them by', () => {
+  assert.equal(regions.length, 36);
+  let seats = 0;
+  for (const { code } of regions) {
+    const pcs = pcsOf(code);
+    const list = stateSeats(pcs, code);
+    assert.equal(new Set(list.map(s => s.key)).size, list.length, `${code}: two seats share a key`);
+    for (const s of list) {
+      assert.match(s.key, /^[a-z0-9]+$/, `${code} ${s.name}`);
+      const seat = findSeat(pcs, code, s.key);
+      assert.equal(seat?.unique_id, s.uid, `${code} ${s.name}`);
+      assert.equal(seatKey(seat!, code), s.key);
+      // however the address spells it: as the map does, or in capitals
+      assert.equal(findSeat(pcs, code, parseQuery(`?s=${code}&c=${encodeURIComponent(s.name)}`).C)?.unique_id, s.uid, s.name);
+      assert.equal(findSeat(pcs, code, parseQuery(`?s=${code}&c=${encodeURIComponent(s.name.toUpperCase())}`).C)?.unique_id, s.uid, s.name);
+    }
+    seats += list.length;
+  }
+  assert.equal(seats, 543);
+  assert.equal(stateSeats(pcsOf('IN-WB'), 'IN-WB').length, 42);
+  assert.deepEqual(stateSeats(pcsOf('IN-PB'), 'IN-PB').slice(0, 3).map(s => s.name), ['Amritsar', 'Anandpur Sahib', 'Bathinda']);
+  assert.deepEqual(stateSeats(null, 'IN-UP'), []);
+});
+
+test('a name the map spells another way names no seat, and the page says which name and which state', () => {
+  const wb = pcsOf('IN-WB');
+  assert.equal(findSeat(wb, 'IN-WB', 'krishnagar'), null);
+  assert.equal(findSeat(wb, 'IN-WB', 'krishnanagar')?.unique_id, 'S25_12');
+  assert.equal(findSeat(pcsOf('IN-MH'), 'IN-MH', 'ahmednagar')?.ls_seat_name, 'Ahmednagar');
+  assert.equal(noSeatText('krishnagar', 'West Bengal'), 'There is no Lok Sabha seat called “krishnagar” in West Bengal.');
+  assert.equal(noSeatText('', 'West Bengal'), 'This address names no Lok Sabha seat in West Bengal.');
+  assert.equal(noSeatText('x'.repeat(200), 'Goa'), `There is no Lok Sabha seat called “${'x'.repeat(60)}…” in Goa.`);
+  assert.equal(noStateText('IN-XX'), 'There is no state or union territory with the code “IN-XX” in the atlas.');
+  assert.equal(seatsHeading('West Bengal', 42), 'West Bengal has 42 Lok Sabha seats');
+  assert.equal(seatsHeading('Sikkim', 1), 'Sikkim has 1 Lok Sabha seat');
+});
+
+test('a seat\'s fund and Lok Sabha files are named by the key the map gives the seat', () => {
+  for (const kind of ['mplads', 'parliament'] as const) {
+    for (const [state, keys] of Object.entries(avail[kind] ?? {})) {
+      const pcs = pcsOf(state);
+      for (const key of keys) assert.ok(findSeat(pcs, state, key), `${kind}/${state}/${key}.json is no seat of the ${state} map`);
+    }
+  }
+  // Bathinda, which the fund portal spells BHATINDA
+  assert.ok(avail.mplads?.['IN-PB']?.includes('bathinda'));
+  assert.deepEqual(avail.parliament?.['IN-PB'], ['bathinda']);
 });
 
 test('with the Sansad record the page names the sitting member and their age', () => {
@@ -93,6 +161,12 @@ test('without the record the page says who won the seat at the 2024 general elec
   assert.equal(m.mpsno, String(members.members![key].mpsno));
 });
 
+test('the seat is named by its Lok Sabha record, else by the map; never by the address', () => {
+  const seat = findSeat(upPcs, 'IN-UP', 'gorakhpur')!;
+  assert.equal(constituencyOf(null, seat), 'Gorakhpur');
+  assert.equal(constituencyOf({ profile: { constituency: 'Gorakhpur (as recorded)' } }, seat), 'Gorakhpur (as recorded)');
+});
+
 test('with neither record nor result the page names nobody and says the result is not available yet', () => {
   const m = memberFor('IN-UP', 'aligarh', null, upPcs, null);
   assert.equal(m.evidence, 'none');
@@ -100,10 +174,12 @@ test('with neither record nor result the page names nobody and says the result i
   assert.equal(m.party, '');
   assert.equal(m.nameLine, 'Result not available yet');
   assert.equal(m.roleLine, 'Member of Parliament · Lok Sabha');
-  const noGeo = memberFor('IN-XX', 'somewhere', null, null);
-  assert.equal(noGeo.constituency, 'somewhere');
-  assert.equal(noGeo.mpsno, '');
-  assert.equal(noGeo.profileURL, 'https://sansad.in/ls/members');
+  assert.equal(m.constituency, 'Aligarh');
+  const noNumber = resolveMember({
+    par: null, seat: findSeat(upPcs, 'IN-UP', 'aligarh')!, winner: null, lsMember: null, regionName: 'Uttar Pradesh', now: NOW,
+  });
+  assert.equal(noNumber.mpsno, '');
+  assert.equal(noNumber.profileURL, 'https://sansad.in/ls/members');
 });
 
 test('age counts a birthday only once it has passed', () => {
@@ -194,10 +270,36 @@ test('a question date reads as a day, month and year; the letterhead is split of
 });
 
 test('assembly seats: the ones under this constituency, in seat order; unmapped is not "none"', () => {
-  const seats = assemblySeats(upAcs, 'Gorakhpur')!;
+  const gorakhpur = findSeat(upPcs, 'IN-UP', 'gorakhpur')!;
+  const seats = assemblySeats(upAcs, gorakhpur)!;
   assert.equal(seats.length, 5);
   assert.ok(seats.every(s => fold(s.pc) === 'gorakhpur'));
   assert.deepEqual([...seats].sort((a, b) => (a.no ?? 0) - (b.no ?? 0)), seats);
-  assert.deepEqual(assemblySeats(upAcs, 'Nowhere'), []);
-  assert.equal(assemblySeats(null, 'Gorakhpur'), null);
+  assert.deepEqual(assemblySeats(upAcs, { ls_seat_name: 'Nowhere', unique_id: 'S24_999', ls_seat_code: '999' }), []);
+  assert.deepEqual(assemblySeats(upAcs, { ls_seat_name: 'Gorakhpur', unique_id: 'S24_64' }), [], 'no seat number, no join');
+  assert.equal(assemblySeats(null, gorakhpur), null);
+});
+
+// The join is the seat's number. By name, two seats listed nothing: the assembly
+// files hold their names cut short ("JANJGIR-CHAMPA (SC", "FATEHGARH SAHIB (SC").
+test('assembly seats: every Lok Sabha seat of the 8 mapped states lists its own, 256 seats in all', () => {
+  assert.equal(acStates.length, 8);
+  let listing = 0, listed = 0;
+  for (const state of acStates) {
+    const acs = readData<AcTopo>(`geo/ac/${state}.json`);
+    for (const g of pcsOf(state).objects?.pcs?.geometries ?? []) {
+      const seats = assemblySeats(acs, g.properties!)!;
+      assert.ok(seats.length > 0, `${state} ${g.properties!.ls_seat_name}`);
+      listing++;
+      listed += seats.length;
+    }
+  }
+  assert.equal(listing, 256);
+  assert.equal(listed, 1618, 'every assembly seat of the 8 states, each under one Lok Sabha seat');
+  const under = (state: string, key: string) =>
+    assemblySeats(readData<AcTopo>(`geo/ac/${state}.json`), findSeat(pcsOf(state), state, key)!)!.map(s => s.ac);
+  assert.deepEqual(under('IN-CT', 'janjgirchampa'),
+    ['Akaltara', 'Janjgir-Champa', 'Sakti', 'Chandrapur', 'Jaijaipur', 'Pamgarh (SC)', 'Bilaigarh (SC)', 'Kasdol']);
+  assert.deepEqual(under('IN-PB', 'fatehgarhsahib'),
+    ['Bassi Pathana (SC)', 'Fatehgarh Sahib', 'Amloh', 'Khanna', 'Samrala', 'Sahnewal', 'Payal (SC)', 'Raikot (SC)', 'Amargarh']);
 });

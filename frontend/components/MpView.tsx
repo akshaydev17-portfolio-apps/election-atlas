@@ -3,61 +3,94 @@
    works, their Lok Sabha record, and the assembly seats under the constituency.
    Each section stands on its own: the Sansad record and the MPLADS file exist for
    some constituencies only, and availability.json says which, so a missing one
-   shows "not available yet" and never stops the rest of the page. */
+   shows "not available yet" and never stops the rest of the page.
+   An address that names no seat of the state's Lok Sabha map gets none of that:
+   the page says there is no such seat and lists the state's seats. */
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { countOf, fold, getListed, listed, loadAvailability, lsDetailAvailable, membersAvailable, nf, titleCase } from '@/lib/atlas';
+import { countOf, fetchOptional, fold, getListed, listed, loadAvailability, lsDetailAvailable, membersAvailable, nf, titleCase } from '@/lib/atlas';
 import { DATA, pageURL } from '@/lib/base';
 import {
-  MPLADS_MISSING, QUESTIONS_PAGE, QUESTION_FILTERS, RECORD_MISSING, WORKS_PAGE, WORK_FILTERS,
+  MPLADS_MISSING, NO_SEAT_TITLE, NO_STATE_TITLE, QUESTIONS_PAGE, QUESTION_FILTERS, RECORD_MISSING, WORKS_PAGE, WORK_FILTERS,
   answerOf, assemblySeats, caveatText, cr, filterQuestions, filterWorks, findSeat, fmtDate, fundModel,
-  pageOf, parseQuery, recordModel, resolveMember, stageKey, stageLabel, winnerOf,
-  type AcTopo, type DetailDoc, type Gauge, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcTopo,
-  type QuestionFilter, type WorkFilter,
+  noSeatText, noStateText, pageOf, parseQuery, recordModel, resolveMember, seatKey, seatsHeading, stageKey, stageLabel,
+  stateSeats, winnerOf,
+  type AcTopo, type DetailDoc, type Gauge, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcGeomProps,
+  type PcTopo, type QuestionFilter, type SeatRef, type WorkFilter,
 } from '@/lib/mp';
 import type { PartiesDoc, RegionsDoc, SymbolsDoc } from '@/lib/types';
 import { Monogram, OfficialPhotoLink } from './Member';
 import { Pager } from './Pager';
 import { SitePath } from './SitePath';
 
-type Query = { S: string; C: string };
+type Query = { S: string; C: string; text: string };
 type Loaded = {
+  seat: PcGeomProps;
   par: ParliamentDoc | null;
   mplads: MpladsDoc | null;
   parties: PartiesDoc;
   symbols: SymbolsDoc;
   results: DetailDoc | null;
   regionName: string;
-  pcTopo: PcTopo | null;
   acTopo: AcTopo | null;
   members: MembersDoc | null;
 };
+/* What the page shows in place of a seat: why there is none, and, when the
+   state is one the atlas has, its seats to choose from. */
+type Missing = { title: string; sub: string; text: string; seats: { heading: string; state: string; list: SeatRef[] } | null };
+type Page = { seat: Loaded } | { missing: Missing };
 
-async function loadMp({ S, C }: Query): Promise<Loaded> {
-  const avail = await loadAvailability(DATA);
-  const s = encodeURIComponent(S), c = encodeURIComponent(C);
-  const [par, mplads, parties, symbols, coverage, results, pcTopo, regions, members] = await Promise.all([
-    getListed<ParliamentDoc>(listed(avail, 'parliament', S, C), `${DATA}parliament/${s}/${c}.json`),
-    getListed<MpladsDoc>(listed(avail, 'mplads', S, C), `${DATA}mplads/${s}/${c}.json`),
+const SUB = 'Parliamentary constituency';
+const subOf = (regionName: string): string => `${SUB} · ${regionName} · 18th Lok Sabha`;
+const unread = (text: string): Page => ({ missing: { title: 'Not loaded', sub: SUB, text, seats: null } });
+
+/* The state, then its Lok Sabha map, then the seat the address names in that
+   map: only a seat found there has files to read. A file that could not be read
+   is said to be so, never taken for a state or a seat that does not exist. */
+async function loadMp({ S, C, text }: Query): Promise<Page> {
+  const [avail, regionsRes] = await Promise.all([
+    loadAvailability(DATA), fetchOptional<RegionsDoc>(`${DATA}regions.json`),
+  ]);
+  if (!regionsRes.ok) return unread('The atlas data could not be loaded.');
+  const regionName = regionsRes.doc.regions.find(r => r.code === S)?.name;
+  if (!regionName) return { missing: { title: NO_STATE_TITLE, sub: SUB, text: noStateText(S), seats: null } };
+
+  const s = encodeURIComponent(S);
+  const [pcRes, parties, symbols, coverage, results, members] = await Promise.all([
+    fetchOptional<PcTopo>(`${DATA}geo/ls/${s}.json`),
     getListed<PartiesDoc>(true, `${DATA}parties.json`),
     getListed<SymbolsDoc>(true, `${DATA}parties-symbols.json`),
     getListed<{ checked?: Record<string, unknown> }>(true, `${DATA}geo/ac/coverage.json`),
     getListed<DetailDoc>(lsDetailAvailable(avail, 2024), `${DATA}results/ls/detail/2024.json`),
-    getListed<PcTopo>(true, `${DATA}geo/ls/${s}.json`),
-    getListed<RegionsDoc>(true, `${DATA}regions.json`),
     getListed<MembersDoc>(membersAvailable(avail, '2024'), `${DATA}members/ls/2024.json`),
   ]);
-  const acTopo = await getListed<AcTopo>(!!coverage?.checked?.[S], `${DATA}geo/ac/${s}.json`);
-  return {
-    par, mplads, results, pcTopo, acTopo, members,
+  if (!pcRes.ok) return unread(`The Lok Sabha map of ${regionName} could not be loaded.`);
+  const seat = findSeat(pcRes.doc, S, C);
+  if (!seat) {
+    const list = stateSeats(pcRes.doc, S);
+    return { missing: {
+      title: NO_SEAT_TITLE, sub: subOf(regionName), text: noSeatText(text, regionName),
+      seats: { heading: seatsHeading(regionName, list.length), state: S, list },
+    } };
+  }
+
+  const key = seatKey(seat, S), c = encodeURIComponent(key);
+  const [par, mplads, acTopo] = await Promise.all([
+    getListed<ParliamentDoc>(listed(avail, 'parliament', S, key), `${DATA}parliament/${s}/${c}.json`),
+    getListed<MpladsDoc>(listed(avail, 'mplads', S, key), `${DATA}mplads/${s}/${c}.json`),
+    getListed<AcTopo>(!!coverage?.checked?.[S], `${DATA}geo/ac/${s}.json`),
+  ]);
+  return { seat: {
+    seat, par, mplads, results, acTopo, members, regionName,
     parties: parties ?? { parties: [], fallback: { name: '', colour: '#888' } },
     symbols: symbols ?? { symbols: {} },
-    regionName: regions?.regions.find(r => r.code === S)?.name ?? '',
-  };
+  } };
 }
 
 export default function MpView() {
   const [query, setQuery] = useState<Query | null>(null);
-  const [data, setData] = useState<Loaded | null>(null);
+  const [page, setPage] = useState<Page | null>(null);
+  const data = page && 'seat' in page ? page.seat : null;
+  const missing = page && 'missing' in page ? page.missing : null;
   const [worksFilter, setWorksFilter] = useState<WorkFilter>('All');
   const [worksPage, setWorksPage] = useState(0);
   const [qFilter, setQFilter] = useState<QuestionFilter>('All');
@@ -67,25 +100,25 @@ export default function MpView() {
     let live = true;
     const q = parseQuery(location.search);
     setQuery(q);
-    loadMp(q).then(d => { if (live) setData(d); });
+    loadMp(q).then(p => { if (live) setPage(p); });
     return () => { live = false; };
   }, []);
 
   const member = useMemo(() => {
-    if (!query || !data) return null;
-    const seat = findSeat(data.pcTopo, query.S, query.C);
-    const seatKey = seat?.unique_id ?? '';
+    if (!data) return null;
+    const uid = data.seat.unique_id;
     return resolveMember({
-      key: query.C, par: data.par, seat,
-      winner: winnerOf(data.results, seatKey),
-      lsMember: (seatKey && data.members?.members?.[seatKey]) || null,
+      par: data.par, seat: data.seat,
+      winner: winnerOf(data.results, uid),
+      lsMember: data.members?.members?.[uid] ?? null,
       regionName: data.regionName, now: new Date(),
     });
-  }, [query, data]);
+  }, [data]);
 
+  const title = member?.constituency ?? missing?.title;
   useEffect(() => {
-    if (member) document.title = `${member.constituency} — Election Atlas of India`;
-  }, [member]);
+    if (title) document.title = `${title} — Election Atlas of India`;
+  }, [title]);
 
   // Without site-shell the site path keeps its fallback, the way back to this
   // seat's state; its link is set here, once the query is read. A composed path
@@ -107,15 +140,18 @@ export default function MpView() {
   const worksView = pageOf(filterWorks(works, worksFilter), worksPage, WORKS_PAGE);
   const record = useMemo(() => (data?.par ? recordModel(data.par) : null), [data]);
   const qView = record ? pageOf(filterQuestions(record.questions, qFilter), qPage, QUESTIONS_PAGE) : null;
-  const acs = useMemo(() => (data && member ? assemblySeats(data.acTopo, member.constituency) : null), [data, member]);
+  const acs = useMemo(() => (data ? assemblySeats(data.acTopo, data.seat) : null), [data]);
 
   const loaded = !!data && !!member;
   const party = member?.party ?? '';
   const sym = party ? symbolSrc(party) : null;
 
+  /* Once the address is resolved the page says which it drew, a seat's page (and
+     which seat, by the map's id) or the "no such seat" one: the sweep
+     (frontend/sweep/mp-pages.mjs) reads these to tell that a link opened its seat. */
   return (
     <>
-      <div className="page">
+      <div className="page" data-loaded={page ? (data ? 'seat' : 'none') : undefined} data-seat={data?.seat.unique_id}>
         <header className="mh">
           <SitePath
             ref={path}
@@ -130,12 +166,29 @@ export default function MpView() {
         <hr className="hair" />
 
         <div>
-          <h1 className="title" id="p-const">{member?.constituency ?? '—'}</h1>
-          <p className="sub" id="p-sub">
-            {member ? `Parliamentary constituency · ${member.stateName} · 18th Lok Sabha` : 'Parliamentary constituency'}
-          </p>
+          <h1 className="title" id="p-const">{title ?? '—'}</h1>
+          <p className="sub" id="p-sub">{member ? subOf(member.stateName) : missing?.sub ?? SUB}</p>
         </div>
 
+        {missing ? (
+          <>
+            <div className="void" id="no-seat"><p>{missing.text}</p></div>
+            {missing.seats && (
+              <section className="block">
+                <h3 id="seats-heading">{missing.seats.heading}</h3>
+                <div className="cross ac-list" id="seat-links">
+                  {missing.seats.list.map((seat, i) => (
+                    <Fragment key={seat.uid}>
+                      {i > 0 && <span style={{ color: 'var(--muted)' }}> · </span>}
+                      <a href={pageURL('mp', { s: missing.seats!.state, c: seat.key })}>{seat.name}</a>
+                    </Fragment>
+                  ))}
+                </div>
+              </section>
+            )}
+          </>
+        ) : (
+          <>
         <div className="hero">
           <div className="portrait">
             <div className="face" id="p-face">{member?.name && <Monogram name={member.name} colour={colour(party)} />}</div>
@@ -334,6 +387,8 @@ export default function MpView() {
           <h3>In the news</h3>
           <div className="void"><p>No news yet — the news fetcher isn't built. This section will hold a bounded, sourced list per MP once it is.</p></div>
         </section>
+          </>
+        )}
       </div>
       <footer className="credits"><p>Member photos: linked to sansad.in, not stored here. Party symbols: Wikimedia Commons contributors (<a href={`${DATA}parties-symbols.json`}>licences listed</a>).</p></footer>
     </>

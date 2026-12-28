@@ -10,6 +10,7 @@ import {
   findSeat, formatMargin, heroOf, isMapped, parentSeat, partyLook, readQuery, shownCycle, stateNameOf,
   type AcDetailDoc, type AcTopoDoc, type CoverageDoc, type Hero, type Seat,
 } from '@/lib/mla';
+import type { PcTopo } from '@/lib/mp';
 import type { PartiesDoc, RegionsDoc, SymbolsDoc } from '@/lib/types';
 import { Monogram } from './Member';
 import { SitePath } from './SitePath';
@@ -18,6 +19,7 @@ type Loaded = {
   state: string;
   stateName: string;
   seat: Seat;
+  parent: { title: string; key: string } | null;
   hero: Hero;
   parties: PartiesDoc | null;
   symbols: SymbolsDoc | null;
@@ -37,14 +39,18 @@ async function loadPage(search: string): Promise<Loaded> {
   const stateName = stateNameOf(docOr(regionsRes), state);
   const cycles = acCycles(avail, state);
   const shownYear = shownCycle(cycles);
-  /* Only what availability and coverage list is fetched. */
-  const [topoRes, detailRes] = await Promise.all([
-    isMapped(docOr(coverageRes), state) ? fetchOptional<AcTopoDoc>(`${DATA}geo/ac/${state}.json`) : null,
+  /* Only what availability and coverage list is fetched. A mapped state's Lok
+     Sabha map names the seat this one sits inside, for the link to its MP page. */
+  const mapped = isMapped(docOr(coverageRes), state);
+  const [topoRes, pcRes, detailRes] = await Promise.all([
+    mapped ? fetchOptional<AcTopoDoc>(`${DATA}geo/ac/${state}.json`) : null,
+    mapped ? fetchOptional<PcTopo>(`${DATA}geo/ls/${state}.json`) : null,
     shownYear != null ? fetchOptional<AcDetailDoc>(`${DATA}results/ac/${state}/${shownYear}-detail.json`) : null,
   ]);
   const seat = findSeat(topoRes ? docOr(topoRes) : null, key);
+  const parent = parentSeat(seat.pcno, pcRes ? docOr(pcRes) : null, state);
   const hero = heroOf({ detail: detailRes ? docOr(detailRes) : null, seatNo: seat.no, shownYear, cycles, stateName });
-  return { state, stateName, seat, hero, parties: docOr(partiesRes), symbols: docOr(symRes) };
+  return { state, stateName, seat, parent, hero, parties: docOr(partiesRes), symbols: docOr(symRes) };
 }
 
 export default function MlaView() {
@@ -71,7 +77,7 @@ export default function MlaView() {
   const hero = page?.hero ?? null;
   const result = hero?.kind === 'result' ? hero : null;
   const look = result ? partyLook(result.winner.p, page!.parties, page!.symbols, DATA) : null;
-  const parent = page ? parentSeat(page.seat.pc) : null;
+  const parent = page?.parent ?? null;
 
   return (
     <>

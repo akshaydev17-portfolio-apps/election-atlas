@@ -2,7 +2,8 @@
    shows, the seat's result in that cycle, and the "not available yet" sentence
    when no added cycle carries it. Every function takes its inputs and returns
    what the page renders; the page holds no arithmetic of its own. */
-import { DEFAULT_STATE, ECI, fold, notAvailable, titleCase } from './atlas.ts';
+import { DEFAULT_STATE, ECI, fold, notAvailable } from './atlas.ts';
+import { seatKey, type PcTopo } from './mp.ts';
 import type { PartiesDoc, RegionsDoc, SymbolsDoc } from './types.ts';
 
 /* results/ac/{state}/{year}-detail.json: every candidate in every assembly seat,
@@ -11,7 +12,8 @@ export type AcCandidate = { n: string; p: string; v: number };
 export type AcDetailDoc = { year?: number; constituencies?: Record<string, { ac?: string; c?: AcCandidate[] }> };
 
 /* geo/ac/{state}.json: one geometry per assembly seat, carrying its name, its
-   number, and the Lok Sabha seat (pc) it sits inside. */
+   number, and the Lok Sabha seat it sits inside: that seat's number in the
+   state (pcno) and its name (pc), which two seats' entries hold cut short. */
 export type AcGeomProps = { ac: string; no: number | string; pc?: string; pcno?: number; dist?: string };
 export type AcTopoDoc = { objects?: { acs?: { geometries?: { properties: AcGeomProps }[] } } };
 
@@ -34,13 +36,13 @@ export const isMapped = (coverage: CoverageDoc | null, state: string): boolean =
 export const shownCycle = (cycles: readonly { year: number; ok: boolean }[]): number | null =>
   cycles.filter(c => c.ok).pop()?.year ?? null;
 
-export type Seat = { name: string; no: string; pc: string };
+export type Seat = { name: string; no: string; pcno: string };
 
 /* The seat the key names. When the geometry has no such seat the key stands as
    the name, with no number (so no result is read) and no parent seat. */
 export function findSeat(topo: AcTopoDoc | null, key: string): Seat {
   const g = (topo?.objects?.acs?.geometries ?? []).find(x => fold(x.properties.ac) === key);
-  return g ? { name: g.properties.ac, no: String(g.properties.no), pc: g.properties.pc || '' } : { name: key, no: '', pc: '' };
+  return g ? { name: g.properties.ac, no: String(g.properties.no), pcno: String(g.properties.pcno ?? '') } : { name: key, no: '', pcno: '' };
 }
 
 /* The hero: the shown cycle's winner with their margin over the runner-up as a
@@ -76,9 +78,15 @@ export const resultMissing = (latest: number | null, stateName: string): string 
 export const formatMargin = (pct: number): string => `+${pct.toFixed(1)}%`;
 
 /* The Lok Sabha seat this assembly seat sits inside, for the cross-link to its
-   MP page; null when the geometry does not say. */
-export const parentSeat = (pc: string): { title: string; key: string } | null =>
-  pc ? { title: titleCase(pc), key: fold(pc) } : null;
+   MP page: the seat of the state's Lok Sabha map with that number, under the
+   name and key the MP page knows it by. null when the assembly geometry gives no
+   number or the map has no such seat, so the link is left out, never guessed. */
+export function parentSeat(pcno: string, pcTopo: PcTopo | null, state: string): { title: string; key: string } | null {
+  if (!pcno) return null;
+  const pc = (pcTopo?.objects?.pcs?.geometries ?? []).map(g => g.properties)
+    .find(p => !!p && String(p.ls_seat_code ?? '') === pcno);
+  return pc ? { title: pc.ls_seat_name, key: seatKey(pc, state) } : null;
+}
 
 /* A party as the hero shows it: name, colour (the registry's fallback colour for
    a party outside it), and its symbol file when one is listed. */

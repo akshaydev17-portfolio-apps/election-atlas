@@ -14,11 +14,15 @@
 //   mp/?s=IN-UP&c=gorakhpur India / Uttar Pradesh / Gorakhpur
 //   mla/?s=IN-BR&c=agiaon   India / Bihar / Agiaon
 //
+// An MP address that names no seat of its state's Lok Sabha map, or a state the
+// atlas does not have, gets the heading the page shows for it ("No such seat",
+// "No such state"), never the address's own text as if it were a seat's name.
+//
 // The national page's crumb ("India") is fixed, so its HTML is left as built.
 
 import { shownState } from "../../frontend/lib/atlas.ts";
 import { findSeat as findAssemblySeat, isMapped, readQuery, stateNameOf } from "../../frontend/lib/mla.ts";
-import { constituencyOf, findSeat as findParliamentSeat, parseQuery } from "../../frontend/lib/mp.ts";
+import { NO_SEAT_TITLE, NO_STATE_TITLE, constituencyOf, findSeat as findParliamentSeat, parseQuery } from "../../frontend/lib/mp.ts";
 
 const ATLAS_ROOT = "/elections/india/";
 const STATE_PAGE = `${ATLAS_ROOT}state/`;
@@ -63,10 +67,11 @@ export function tailFiles(query) {
 /**
  * The crumbs for `query`, from its data files (`docs`, keyed as tailFiles names
  * them; a file that could not be read is null), looked up with the pages' own
- * rules (frontend/lib). Each name falls back the way the page's does: an unknown
- * state to its code (the state page shows Uttar Pradesh for one), an unknown
- * seat to its key. With no data at all the crumbs still name the page, by its
- * query.
+ * rules (frontend/lib). Each name falls back the way the page's does: the state
+ * page shows Uttar Pradesh for a state it does not know; the MP page says there
+ * is no such state, or no such seat in the state's map; the MLA page names an
+ * unknown state by its code and an unknown seat by its key. A file that could
+ * not be read decides nothing: the crumbs then name the page by its query.
  */
 export function tailFor(query, docs) {
   const regionsDoc = docs["regions.json"] ?? null;
@@ -79,9 +84,12 @@ export function tailFor(query, docs) {
 
   const stateCrumb = { label: stateName, href: `${STATE_PAGE}?s=${encodeURIComponent(state)}` };
   if (query.page === "mp") {
-    const pc = findParliamentSeat(docs[`geo/ls/${state}.json`] ?? null, state, query.seat);
+    if (regions.length > 0 && !regions.some((r) => r.code === state)) return [india, { label: NO_STATE_TITLE }];
+    const map = docs[`geo/ls/${state}.json`] ?? null;
+    const pc = findParliamentSeat(map, state, query.seat);
+    if (!pc) return [india, stateCrumb, { label: map ? NO_SEAT_TITLE : query.seat || "Constituency" }];
     const par = docs[`parliament/${state}/${query.seat}.json`] ?? null;
-    return [india, stateCrumb, { label: constituencyOf(par, pc, query.seat) }];
+    return [india, stateCrumb, { label: constituencyOf(par, pc) }];
   }
   const coverage = docs["geo/ac/coverage.json"] ?? null;
   const ac = findAssemblySeat(isMapped(coverage, state) ? docs[`geo/ac/${state}.json`] ?? null : null, query.seat);

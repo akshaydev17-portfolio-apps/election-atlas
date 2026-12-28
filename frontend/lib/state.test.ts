@@ -7,7 +7,7 @@ import { CMO_UP, acCycles, parentsOf, seatFold } from './atlas.ts';
 import { regionLeader } from './national.ts';
 import {
   DEFAULT_SORT, acCardRows, aggregateFrom, aggregateStateLevel, beltAsOf, beltVoidText, cabinetPublisher,
-  cycleAvailable, firstLsYear, latestCycle, lsVoid, lsYearKind, missingCaption, mpKeysByName, pageCountOf,
+  cycleAvailable, firstLsYear, latestCycle, lsVoid, lsYearKind, missingCaption, pageCountOf,
   pcCaption, pcCardRows, resolvePcSeats, seatPaint, seatsByParty, standsAvailable, tableRows,
   tenseAfterLoad, unknownSeatsText, type AcYearDoc, type DetailDoc,
 } from './state.ts';
@@ -249,14 +249,10 @@ test('party seats for row focus skip seats with no known holder', () => {
     [['BJP', ['1', '3']], ['SP', ['4']]]);
 });
 
-test('the MPLADS join: seat names keyed as the fetcher keys them', () => {
+test('a seat name as a key: no reservation mark, no trailing state abbreviation', () => {
   assert.equal(seatFold('HAMIRPURUP', 'IN-UP'), 'hamirpur');
   assert.equal(seatFold('Bhadohi', 'IN-UP'), 'bhadohi');
   assert.equal(seatFold('Nagina (SC)', 'IN-UP'), 'nagina');
-  const idx = readData<{ mps: { constituency: string; constituency_key: string }[] }>('mplads/IN-UP/index.json');
-  const m = mpKeysByName(idx, 'IN-UP');
-  assert.equal(m.get(seatFold('Agra', 'IN-UP')), 'agra');
-  assert.equal(mpKeysByName(null, 'IN-UP').size, 0);
 });
 
 test('the council of ministers: "not available yet" names the roster and its publisher', () => {

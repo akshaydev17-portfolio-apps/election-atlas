@@ -53,6 +53,7 @@ history, no bill PDFs and no stored portraits. `CONTEXT.md` defines the terms us
 | path | what |
 |---|---|
 | `frontend/` | the pages: Next.js 15 + React 19 + TypeScript, a static export with basePath `/elections/india` (national, `state/`, `mp/`, `mla/`), built the way the other apps on the site build theirs |
+| `frontend/sweep/` | the MP page sweep: every state page and every seat link of a deployment, opened in a browser (below, "The MP page sweep") |
 | `frontend/landing/` | the `/elections` country list: its renderer, card pictures, outlines (`outlines.json`, keyed by ISO code), search aliases and font; `backend/build_site.py --db` runs it over the countries `backend/d1/countries.py` derives from D1 |
 | `data/` | data the pages read that is not in D1: geometry, regions, parties, MPLADS, Sansad records, member directory, bill indexes, `manifest.json`, `availability.json` |
 | `countries/IN/` | everything India-specific: `sources.json` (the publisher registry and each election's source and cross-check), `harvest/` (the harvesters, `countries/IN/harvest/README.md`), `inputs/` (import inputs) and `tests/` |
@@ -129,11 +130,43 @@ To check a deployment by hand, from a checkout: `python3 backend/smoke.py <base 
 pre-prod host needs the Access service token in `CF_ACCESS_CLIENT_ID` and
 `CF_ACCESS_CLIENT_SECRET`; the script sends it to that host only.
 
+### The MP page sweep
+
+Every Lok Sabha seat on a state page is a link to its MP page, made from the state's Lok Sabha map
+(`data/geo/ls/{state}.json`), so a seat opens whether or not a fund or Lok Sabha record has been
+added for it. An MP address that names no seat of that map (`?s=IN-WB&c=krishnagar`; the map
+spells the seat Krishnanagar) says so and lists the state's seats. `frontend/sweep/mp-pages.mjs`
+checks all of it on a deployment, in a real browser:
+
+```sh
+npm --prefix frontend ci
+# pre-prod, with the service token "preprod-checks"; the totals are the ones this commit must show
+CF_ACCESS_CLIENT_ID=<id> CF_ACCESS_CLIENT_SECRET=<secret> npm --prefix frontend run sweep -- \
+  https://preprod.akshayprabhakant.com --expect named=542,fund=82,record=2,assembly=256,news=0 --out /tmp/sweep-preprod.json
+# the live site, after a release
+npm --prefix frontend run sweep -- https://akshayprabhakant.com \
+  --expect named=542,fund=82,record=2,assembly=256,news=0 --out /tmp/sweep-live.json
+```
+
+It takes the seats to expect from this checkout's maps (36 states and territories, 543 seats),
+opens each state page and reads its seat links (they must be exactly the state's seats), opens
+each link (the page must draw that seat, and fetch nothing of the atlas's that fails), and in
+each state opens one address that names no seat (the page must say so, list the state's seats,
+and draw no member and no section). It prints one row per state (seats, links, pages opened, and
+how many name a member, show the fund, show the Lok Sabha record, list assembly seats, show news)
+and every failure; `--out` writes one record per seat. It exits 0 only when nothing failed and
+every `--expect` total holds. `--states IN-WB,IN-PB` keeps it to some states. It only reads
+pages. The service token goes to the base URL's own host only, as with `smoke.py`; today its two
+values are held by the `preprod` GitHub environment, for `deploy.yml`'s pre-prod job.
+
+`npm --prefix frontend run test:sweep` runs the same sweep over the assembled site in `dist/`,
+then against broken stand-ins and a stand-in sign-in gate; CI runs it on every pull request.
+
 ## Workflows (GitHub Actions, environments `preprod` and `production`)
 
 | workflow | trigger | does |
 |---|---|---|
-| `ci.yml` | pull request, push | gate tests, Worker tests, `check-env` over the Worker config and the config as wrangler resolves it for each environment, the deploy helpers' tests (the smoke check against a stand-in deployment, which files the site publishes, and what the workflows may do to each database), the full JSON → D1 → JSON round trip in a local SQLite, migration 0003 and every later one over a copy of the import as D1 held it before (India's export, byte for byte, before and after), India's card from that import against its pinned figures, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site), the Worker with `akshaydev17-portfolio-apps/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, the pre-prod twin with the pre-prod site-shell, then the browser smoke again through it), and a dry-run bundle of both environments; the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below for `preprod`, with the merge commit, and for nothing else |
+| `ci.yml` | pull request, push | gate tests, Worker tests, `check-env` over the Worker config and the config as wrangler resolves it for each environment, the deploy helpers' tests (the smoke check against a stand-in deployment, which files the site publishes, and what the workflows may do to each database), the full JSON → D1 → JSON round trip in a local SQLite, migration 0003 and every later one over a copy of the import as D1 held it before (India's export, byte for byte, before and after), India's card from that import against its pinned figures, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site, and the MP page sweep over it: every state page and all 543 seat links), the Worker with `akshaydev17-portfolio-apps/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, the pre-prod twin with the pre-prod site-shell, then the browser smoke again through it), and a dry-run bundle of both environments; the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below for `preprod`, with the merge commit, and for nothing else |
 | `r2-upload.yml` | manual, `environment` = `preprod` or `production` | uploads every manifest-listed PDF of the pinned commit to that environment's bucket, verifying sha256 before and after |
 | `d1-import.yml` | manual, `environment` = `preprod` or `production`, `day` = 1 or 2 | writes that environment's database, and is the only workflow that writes the live one: prints the Time Travel bookmark to restore to, applies outstanding migrations (the tool's `migrate` step; for `preprod`, on a fresh copy of the live database when one is pending), then imports one day (1: assembly, cabinets, by-elections; 2: Lok Sabha), printing D1's rows written, and has D1 check its own foreign keys. With every document already in D1 it applies the migrations and imports nothing. `preprod` runs from main only, and what it imports is lost at the next pre-prod deploy. With `production`, a run that would apply a migration must first pass the release gate (below), so it is refused from a branch and from main until pre-prod is running the commit |
 | `deploy.yml` | for `preprod`: automatically after a passing push to main, and by hand on main (the only environment a manual run offers). For `production`: only when `release.yml` calls it | checks out the one commit it was given. For `production` only, first asks the release gate, before any file of that commit is run. For `preprod` only, replaces `election-atlas-preprod` with a copy of the live database (the tool's `seed` step), then applies the migrations that copy does not have (`migrate`). Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py`: the pages, the old address's redirect, the country list, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read from the environment's database in D1's own numbers (`backend/d1/rows_read.py`; the copy's read of the live database is not in them). It reads the live database and never writes it. Both run from main only; `preprod` takes only the commit the run was started on, and refuses to start without the Access service token its smoke check needs |
@@ -288,6 +321,7 @@ npm --prefix frontend run test:landing     # the /elections country list, then t
 cp -R <exported data dir>/. data/           # the library tests read the exported results
 npm --prefix frontend run test:lib
 CHROME_PATH=<chrome binary> npm --prefix frontend run test:smoke   # serves dist/
+CHROME_PATH=<chrome binary> npm --prefix frontend run test:sweep   # every state page and seat link of dist/, and the sweep's own tests
 
 # the Worker with the real site-shell, in local workerd (no account), over dist/
 SITE_THEMES_DIR=<site-themes checkout> npm --prefix frontend run test:shell

@@ -2,7 +2,8 @@
 /* The state page: one state under two grids, its legislative assembly seats on
    the left and its Lok Sabha seats on the right, each on its own timeline, with
    each constituency's own result on hover, a seat table under each map, and the
-   state council of ministers under the assembly. The two panels never share a
+   state council of ministers under the assembly. Every Lok Sabha seat on the map
+   is a link to its member's page. The two panels never share a
    year, a selection or a focus: they are different elections on different
    cycles. */
 import { geoMercator, geoPath } from 'd3-geo';
@@ -22,10 +23,10 @@ import { cardModel, type Candidate, type CardFoot, type CardHead, type SeatResol
 import { memberMatches, regionLeader, seatLabel, sortMinisters, type Sort, type SortKey, type Tense } from '@/lib/national';
 import {
   DEFAULT_SORT, MEMBER_YEAR, PAGE_SIZE, acCardRows, aggregateFrom, aggregateStateLevel, beltAsOf, beltVoidText,
-  cabinetPublisher, cycleAvailable, firstLsYear, latestCycle, lsVoid, lsYearKind, missingCaption, mpKeysByName,
+  cabinetPublisher, cycleAvailable, firstLsYear, latestCycle, lsVoid, lsYearKind, missingCaption,
   pageCountOf, pcCaption, pcCardRows, resolvePcSeats, seatPaint, seatsByParty, standsAvailable,
   tableRows, tenseAfterLoad, unknownSeatsText,
-  type AcRow, type AcYearDoc, type Coverage, type Cycle, type DetailDoc, type MembersDoc, type MpladsIndex,
+  type AcRow, type AcYearDoc, type Coverage, type Cycle, type DetailDoc, type MembersDoc,
   type StateAgg, type TableRow,
 } from '@/lib/state';
 import type {
@@ -42,7 +43,8 @@ type GeoProps = Record<string, string | number>;
 type GeoFeature = Feature<Geometry, GeoProps>;
 type GeoFC = FeatureCollection<Geometry, GeoProps>;
 type Which = 'ac' | 'pc';
-type Shape = { key: string; f: GeoFeature; label: string };
+/* A shape with an href is a link to that page; one without opens nothing. */
+type Shape = { key: string; f: GeoFeature; label: string; href?: string };
 
 type Core = {
   stateCode: string;
@@ -61,7 +63,6 @@ type Core = {
   uidToSeat: Map<string, string>;
   seatToUid: Map<string, string>;
   acNums: Set<string>;
-  mpKeyByName: Map<string, string>;
   lsMembers: NonNullable<MembersDoc['members']>;
   cycles: Cycle[];
 };
@@ -107,9 +108,7 @@ async function loadCore(search: string): Promise<{ core: Core } | { fatal: strin
   const stateCode = shownState(regionsDoc.regions, (new URLSearchParams(search).get('s') || '').toUpperCase());
   const region = regionByCode.get(stateCode)!;
 
-  /* No MPLADS directory for the state means no index, and seat clicks just won't navigate. */
-  const [mpIndex, pcRes, acRes, membersDoc] = await Promise.all([
-    getListed<MpladsIndex>(!!avail.mplads?.[stateCode], `${DATA}mplads/${stateCode}/index.json`),
+  const [pcRes, acRes, membersDoc] = await Promise.all([
     fetchOptional<Topology>(`${DATA}geo/ls/${stateCode}.json`),
     coverage.checked[stateCode] ? fetchOptional<Topology>(`${DATA}geo/ac/${stateCode}.json`) : Promise.resolve(null),
     getListed<MembersDoc>(membersAvailable(avail, String(MEMBER_YEAR)), `${DATA}members/ls/${MEMBER_YEAR}.json`),
@@ -135,13 +134,16 @@ async function loadCore(search: string): Promise<{ core: Core } | { fatal: strin
       fallback: partiesDoc.fallback,
       symbols: symbolsRes.ok ? symbolsRes.doc : { symbols: {} },
       aspect: (pb[1][0] - pb[0][0]) / Math.max(1e-6, pb[1][1] - pb[0][1]),
+      /* Each seat of the Lok Sabha map links to its MP page, under the key that
+         page resolves through the same map (lib/mp.ts findSeat), whether or not
+         a fund or Lok Sabha record has been added for it. */
       pcShapes: pcs.features.map(f => ({
         key: String(f.properties.ls_seat_code), f, label: `${f.properties.ls_seat_name}, Lok Sabha constituency`,
+        href: pageURL('mp', { s: stateCode, c: seatFold(String(f.properties.ls_seat_name), stateCode) }),
       })),
       acShapes: acs ? acs.features.map(f => ({ key: String(f.properties.no), f, label: `${f.properties.ac}, assembly constituency` })) : null,
       uidToSeat, seatToUid,
       acNums: new Set(acs ? acs.features.map(f => String(f.properties.no)) : []),
-      mpKeyByName: mpKeysByName(mpIndex, stateCode),
       lsMembers: membersDoc?.members ?? {},
       cycles: acCycles(avail, stateCode),
     },
@@ -377,12 +379,6 @@ export default function StateView() {
   }, [focusPanel, showCard]);
   const onShapeMove = useCallback((x: number, y: number) => { if (card.current?.isOn()) card.current.move(x, y); }, []);
   const onShapeLeave = useCallback((which: Which) => { card.current?.hide(); focusPanel(which, EMPTY); }, [focusPanel]);
-  const openSeat = useCallback((which: Which, key: string) => {
-    if (!core || which !== 'pc') return;
-    const shape = core.pcShapes.find(s => s.key === key);
-    const mp = core.mpKeyByName.get(seatFold(shape ? String(shape.f.properties.ls_seat_name) : '', core.stateCode));
-    if (mp) location.href = pageURL('mp', { s: core.stateCode, c: mp });
-  }, [core]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -537,7 +533,7 @@ export default function StateView() {
                   <StateMap
                     which="ac" svgId="map-ac" groupClass="acs" label="Legislative assembly constituencies of this state."
                     stateFeature={core.stateFeature} shapes={core.acShapes} paint={acPaint} wholeFill={null}
-                    focus={focus.ac} onOver={onShapeOver} onMove={onShapeMove} onLeave={onShapeLeave} onOpen={openSeat}
+                    focus={focus.ac} onOver={onShapeOver} onMove={onShapeMove} onLeave={onShapeLeave}
                   />
                 ) : (
                   <svg id="map-ac" role="group" aria-label="Legislative assembly constituencies of this state." />
@@ -580,7 +576,7 @@ export default function StateView() {
                 <StateMap
                   which="pc" svgId="map-pc" groupClass="pcs" label="Lok Sabha constituencies of this state."
                   stateFeature={core.stateFeature} shapes={core.pcShapes} paint={pcPaint} wholeFill={wholeFill}
-                  focus={focus.pc} onOver={onShapeOver} onMove={onShapeMove} onLeave={onShapeLeave} onOpen={openSeat}
+                  focus={focus.pc} onOver={onShapeOver} onMove={onShapeMove} onLeave={onShapeLeave}
                 />
               ) : (
                 <svg id="map-pc" role="group" aria-label="Lok Sabha constituencies of this state." />
@@ -602,7 +598,9 @@ export default function StateView() {
  * height); the drawing is projected to whatever size that comes to and redrawn
  * on resize. Focus + context: one mask whose hole is the focused shape (or the
  * union of a party's seats) holds a paper wash off it and casts a blurred
- * shadow under it, so moving the focus is two `d` writes. */
+ * shadow under it, so moving the focus is two `d` writes. A shape that opens a
+ * page is drawn inside a link to it, so the browser does the navigating (a
+ * click, Enter, or a new tab); the others are focusable and open nothing. */
 const StateMap = memo(function StateMap(props: {
   which: Which;
   svgId: string;
@@ -617,7 +615,6 @@ const StateMap = memo(function StateMap(props: {
   onOver: (which: Which, key: string, x: number, y: number) => void;
   onMove: (x: number, y: number) => void;
   onLeave: (which: Which) => void;
-  onOpen: (which: Which, key: string) => void;
 }) {
   const { which, shapes, paint, focus, wholeFill, stateFeature } = props;
   const svg = useRef<SVGSVGElement>(null);
@@ -654,9 +651,11 @@ const StateMap = memo(function StateMap(props: {
     return [...focus].map(k => geom.d.get(k)).filter(Boolean).join(' ');
   }, [geom, focus, wholeFill]);
 
+  /* A pointer lands on a shape's path; focus lands on the path, or on the link
+     around it. Both carry the shape's key. */
   const keyOf = (t: EventTarget | null) => {
-    const p = t instanceof Element ? t.closest('path[data-key]') : null;
-    return p ? (p as SVGPathElement).dataset.key ?? null : null;
+    const el = t instanceof Element ? t.closest('[data-key]') : null;
+    return el ? el.getAttribute('data-key') : null;
   };
   const mask = `m-${which}`;
   const blur = geom ? Math.max(3.5, geom.W / 145) : 3.5;
@@ -676,14 +675,6 @@ const StateMap = memo(function StateMap(props: {
         props.onOver(which, k, r.left + r.width / 2, r.top + r.height / 2);
       }}
       onBlur={() => props.onLeave(which)}
-      onClick={e => { const k = keyOf(e.target); if (k) props.onOpen(which, k); }}
-      onKeyDown={e => {
-        if (e.key !== 'Enter' && e.key !== ' ') return;
-        const k = keyOf(e.target);
-        if (!k) return;
-        e.preventDefault();
-        props.onOpen(which, k);
-      }}
     >
       {geom && (
         <>
@@ -703,11 +694,15 @@ const StateMap = memo(function StateMap(props: {
                   const p = paint.get(s.key);
                   const cls = (which === 'ac' ? 'ac' : 'pc') + (p?.bye ? ' bye' : '') + (p?.vacant ? ' vacant' : '')
                     + (focus.has(s.key) ? ' marked' : '');
-                  return (
+                  const style = { '--c': p?.fill ?? 'var(--paper-2)' } as CSSProperties;
+                  return s.href ? (
+                    <a key={s.key} href={s.href} data-key={s.key} aria-label={s.label}>
+                      <path d={geom.d.get(s.key)} className={cls} data-key={s.key} style={style} />
+                    </a>
+                  ) : (
                     <path
                       key={s.key} d={geom.d.get(s.key)} className={cls} data-key={s.key}
-                      tabIndex={0} role="button" aria-label={s.label}
-                      style={{ '--c': p?.fill ?? 'var(--paper-2)' } as CSSProperties}
+                      tabIndex={0} role="button" aria-label={s.label} style={style}
                     />
                   );
                 })}

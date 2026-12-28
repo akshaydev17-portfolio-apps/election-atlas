@@ -1,9 +1,9 @@
-/* The member-of-Parliament page's data adapters: which seat a query names, who
-   holds it on the page's evidence, the MPLADS fund and works, the Lok Sabha
-   record, and the assembly seats under the constituency. Every function takes
-   its inputs explicitly and returns what the page renders; nothing here fetches
-   or holds state. */
-import { DEFAULT_STATE, fold, notAvailable, seatFold, titleCase } from './atlas.ts';
+/* The member-of-Parliament page's data adapters: which seat a query names (and
+   what the page says when it names none), who holds it on the page's evidence,
+   the MPLADS fund and works, the Lok Sabha record, and the assembly seats under
+   the constituency. Every function takes its inputs explicitly and returns what
+   the page renders; nothing here fetches or holds state. */
+import { DEFAULT_STATE, countOf, fold, notAvailable, seatFold, titleCase } from './atlas.ts';
 
 /* ── the data files this page reads (fields it uses only) ─────────────── */
 
@@ -50,9 +50,11 @@ export type DetailDoc = { constituencies: Record<string, { pc?: string; c: Candi
 export type LsMember = { name?: string; party?: string; mpsno?: number | string };
 export type MembersDoc = { members?: Record<string, LsMember> };
 
-/* geo/ls/{S}.json and geo/ac/{S}.json: only the properties the page reads. */
-export type PcGeomProps = { ls_seat_name: string; unique_id: string };
-export type AcGeomProps = { ac: string; no?: number; pc?: string };
+/* geo/ls/{S}.json and geo/ac/{S}.json: only the properties the page reads. A
+   Lok Sabha seat's ls_seat_code is its number within the state, which an
+   assembly seat carries as pcno. */
+export type PcGeomProps = { ls_seat_name: string; unique_id: string; ls_seat_code?: string | number };
+export type AcGeomProps = { ac: string; no?: number; pc?: string; pcno?: number | string };
 type TopoWith<K extends string, P> = { objects?: Partial<Record<K, { geometries?: { properties?: P }[] }>> };
 export type PcTopo = TopoWith<'pcs', PcGeomProps>;
 export type AcTopo = TopoWith<'acs', AcGeomProps>;
@@ -60,30 +62,71 @@ export type AcTopo = TopoWith<'acs', AcGeomProps>;
 /* ── the query ────────────────────────────────────────────────────────── */
 export const DEFAULT_SEAT = 'gorakhpur';
 
-export function parseQuery(search: string): { S: string; C: string } {
+/* ?s=IN-WB&c=krishnanagar. `text` is the seat as the address spells it and `C`
+   that text folded into a seat key, so "Cooch Behar" and "coochbehar" name one
+   seat. The page's bare address shows Gorakhpur, Uttar Pradesh; an address that
+   names a state and no seat names no seat. */
+export function parseQuery(search: string): { S: string; C: string; text: string } {
   const qs = new URLSearchParams(search);
+  const text = (qs.get('c') || '').trim();
   return {
     S: (qs.get('s') || DEFAULT_STATE).toUpperCase(),
-    C: (qs.get('c') || DEFAULT_SEAT).toLowerCase(),
+    C: text ? fold(text) : qs.get('s') ? '' : DEFAULT_SEAT,
+    text,
   };
 }
 
 /* ── which seat ───────────────────────────────────────────────────────── *
- * The constituency key resolves to a seat through the state's own geometry, with
- * the fold the state page uses to link here (lowercase, no (SC)/(ST), no
- * trailing state abbreviation); the seat's unique_id then joins the 2024 result.
- * That never depends on how the result file spells the name ("Baharaich"). */
+ * The state's Lok Sabha map (geo/ls/{S}.json) is the list of its seats: the
+ * state page links each one from it, and a seat key resolves through it, with
+ * the same fold (lowercase, no (SC)/(ST), no trailing state abbreviation); the
+ * seat's unique_id then joins the 2024 result. That never depends on how the
+ * result file spells the name ("Baharaich"), nor on which seats have a fund or
+ * Lok Sabha record. */
 
+/* The key a seat is linked by (?c=) and its per-seat files are named by. */
+export const seatKey = (seat: PcGeomProps, state: string): string => seatFold(seat.ls_seat_name, state);
+
+/* null when the map has no seat the key names: a name spelled another way
+   ("krishnagar" for Krishnanagar) names no seat. */
 export function findSeat(topo: PcTopo | null, state: string, key: string): PcGeomProps | null {
+  if (!key) return null;
   const geoms = topo?.objects?.pcs?.geometries ?? [];
   const g = geoms.find(x => x.properties && (seatFold(x.properties.ls_seat_name, state) === key || fold(x.properties.ls_seat_name) === key));
   return g?.properties ?? null;
 }
 
-/* The seat's name as the page shows it: the Lok Sabha record's, then the
-   geometry's, then the key. */
-export const constituencyOf = (par: ParliamentDoc | null, seat: PcGeomProps | null, key: string): string =>
-  par?.profile?.constituency || seat?.ls_seat_name || key;
+/* Every Lok Sabha seat of the state as a link target, by name. */
+export type SeatRef = { name: string; key: string; uid: string };
+export function stateSeats(topo: PcTopo | null, state: string): SeatRef[] {
+  return (topo?.objects?.pcs?.geometries ?? [])
+    .flatMap(g => (g.properties ? [g.properties] : []))
+    .map(p => ({ name: p.ls_seat_name, key: seatKey(p, state), uid: p.unique_id }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'en'));
+}
+
+/* The seat's name as the page shows it: the Lok Sabha record's, then the map's. */
+export const constituencyOf = (par: ParliamentDoc | null, seat: PcGeomProps): string =>
+  par?.profile?.constituency || seat.ls_seat_name;
+
+/* ── an address that names no seat ────────────────────────────────────── *
+ * The page then says so and lists the state's seats; it draws no member and no
+ * section, because there is no seat for them to be about. */
+export const NO_SEAT_TITLE = 'No such seat';
+export const NO_STATE_TITLE = 'No such state';
+
+/* The address's own text is quoted back, cut at 60 characters: longer than any
+   seat's name, and short enough to read as a name. */
+const quoted = (text: string): string => (text.length > 60 ? `${text.slice(0, 60)}…` : text);
+
+export const noSeatText = (text: string, stateName: string): string => (text
+  ? `There is no Lok Sabha seat called “${quoted(text)}” in ${stateName}.`
+  : `This address names no Lok Sabha seat in ${stateName}.`);
+
+export const noStateText = (code: string): string =>
+  `There is no state or union territory with the code “${quoted(code)}” in the atlas.`;
+
+export const seatsHeading = (stateName: string, n: number): string => `${stateName} has ${countOf(n, 'Lok Sabha seat')}`;
 
 /* The candidate with most votes in the seat, or null when the result file has no
    such seat. */
@@ -129,15 +172,14 @@ export function ageFrom(dob: string | undefined, now: Date): number | '' {
 }
 
 export function resolveMember(input: {
-  key: string;
   par: ParliamentDoc | null;
-  seat: PcGeomProps | null;
+  seat: PcGeomProps;
   winner: Candidate | null;
   lsMember: LsMember | null;
   regionName: string;
   now: Date;
 }): Member {
-  const { key, par, seat, winner, lsMember, regionName, now } = input;
+  const { par, seat, winner, lsMember, regionName, now } = input;
   const profile = par?.profile ?? {};
   const name = profile.name || (winner ? winner.n : '');
   const mpsno = String(par?.mpsno || lsMember?.mpsno || '');
@@ -145,7 +187,7 @@ export function resolveMember(input: {
   const displayName = stripHonorific(name);
   return {
     evidence,
-    constituency: constituencyOf(par, seat, key),
+    constituency: constituencyOf(par, seat),
     stateName: profile.state || regionName,
     name,
     displayName,
@@ -322,12 +364,15 @@ export function answerOf(rt: string | undefined): { label: string; body: string 
 
 /* ── assembly seats ───────────────────────────────────────────────────── *
  * null when the state's assembly geometry is not mapped; otherwise the seats
- * whose parliamentary constituency folds to this one, in seat-number order. */
-export function assemblySeats(topo: AcTopo | null, constituency: string): AcGeomProps[] | null {
+ * inside this Lok Sabha seat, in seat-number order. The join is the seat's
+ * number (an assembly seat's pcno is its Lok Sabha seat's ls_seat_code), never
+ * the name: the assembly file holds two names cut short ("JANJGIR-CHAMPA (SC"). */
+export function assemblySeats(topo: AcTopo | null, seat: PcGeomProps): AcGeomProps[] | null {
   const acs = topo?.objects?.acs;
   if (!acs) return null;
+  const code = String(seat.ls_seat_code ?? '');
   return (acs.geometries ?? [])
     .map(g => g.properties)
-    .filter((p): p is AcGeomProps => !!p && fold(p.pc) === fold(constituency))
+    .filter((p): p is AcGeomProps => !!p && code !== '' && String(p.pcno ?? '') === code)
     .sort((a, b) => (a.no || 0) - (b.no || 0));
 }
