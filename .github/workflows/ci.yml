@@ -7,8 +7,11 @@ name: CI
 # library tests, export contract, and a browser smoke over the assembled site),
 # the /elections country list derived from that D1 and its tests,
 # and the Worker with the real site-shell in local workerd (contract and the
-# browser smoke again, composed). The tests need no Cloudflare access; on a push
-# to main that passes them, the deploy job calls deploy.yml, which does.
+# browser smoke again, composed; the pre-prod twin with the pre-prod site-shell
+# too), and the Worker config's pre-prod environment (it must share nothing
+# with the live Worker). The tests need no Cloudflare
+# access; on a push to main that passes them, deploy.yml, which does, is called
+# for pre-prod and then for the live site.
 
 on:
   pull_request:
@@ -53,8 +56,27 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: pip install -r requirements.txt
 
-      - name: Refuse a Worker config with routes
-        run: python3 backend/check_no_routes.py backend/wrangler.jsonc
+      # Wrangler copies the live routes into an environment that does not state
+      # its own, so a pull request is refused here, before anything can deploy,
+      # if env.preprod of the Worker config could touch a live resource. The
+      # check reads the file only and needs no token. The Worker's live routes
+      # are attached outside its config, so its two live prefixes are given;
+      # with them given, a config that states routes at its top level is
+      # refused too.
+      - name: The pre-prod environment shares nothing with the live Worker (portfolio-app check-env)
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v1
+        with:
+          domain: akshayprabhakant.com
+          path: |
+            /elections
+            /work/election-atlas
+
+      # The deploy's own helpers: the smoke check against a stand-in deployment
+      # (it must fail on each thing broken, and never send the sign-in gate's
+      # service token to another host), the names each environment's steps use,
+      # and what the workflows may and may not do to each database.
+      - name: Deploy helper tests (smoke check, environment names, the workflows' database rules)
+        run: python3 -m unittest discover -s backend -p 'test_*.py' -v
 
       - name: D1 tests (schema CHECKs, ingest refusals, checker over D1, round trip)
         run: python3 -m unittest discover -s backend/d1 -p 'test_*.py' -v
@@ -65,6 +87,14 @@ jobs:
       - name: Frontend — install
         working-directory: frontend
         run: npm ci
+
+      # The Worker config as wrangler's own reader resolves it for each
+      # environment (check-env above reads the file as written): the pre-prod
+      # twin shares no route, address, database, bucket or service with the live
+      # Worker, and the live Worker's resolved config is what it was before.
+      - name: Worker config, as wrangler resolves it for the live Worker and for pre-prod
+        working-directory: frontend
+        run: npm run test:config
 
       # `next build` type-checks (TypeScript strict) and writes the static export
       # to frontend/out, which build_site.py lays under dist/elections/india/.
@@ -174,16 +204,40 @@ jobs:
           CHROME_PATH: /usr/bin/google-chrome
         run: npm run test:smoke
 
+      # With the wrangler the deploy uses, over the assembled site. A dry run
+      # needs no account and uploads nothing; it prints each environment's
+      # bindings.
+      - name: Bundle the Worker exactly as a deploy would, for the live Worker and for pre-prod (nothing is uploaded)
+        working-directory: backend
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          npx --yes wrangler@4.151.1 deploy --dry-run --outdir "$RUNNER_TEMP/worker"
+          npx --yes wrangler@4.151.1 deploy --dry-run --outdir "$RUNNER_TEMP/worker-preprod" --env preprod
+
   # A push to main (a merge) that passes the tests deploys by itself, through the
-  # same deploy workflow a manual dispatch runs: the D1 export and diff, the
-  # provenance gates, the Worker deploy and the smoke test. pending_ok is never
-  # set here, so a merge that bumps backend/atlas-source.json fails this job
+  # same deploy workflow a manual dispatch runs: first to pre-prod
+  # (preprod.akshayprabhakant.com, behind sign-in), and when that is green, to
+  # the live site. Each runs the D1 export and diff, the provenance gates, the
+  # Worker deploy and the smoke check, against its own database and Worker; a
+  # pre-prod deploy that fails leaves the live site as it was. pending_ok is
+  # never set here, so a merge that bumps backend/atlas-source.json fails
   # before anything is uploaded until the D1 import has run; a manual dispatch
   # follows the import. Skipped on pull_request.
-  deploy:
+  deploy-preprod:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/deploy.yml
     with:
+      environment: preprod
+      pending_ok: false
+    secrets: inherit
+
+  deploy-production:
+    needs: deploy-preprod
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: production
       pending_ok: false
     secrets: inherit

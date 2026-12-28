@@ -6,6 +6,7 @@ Each negative case plants one violation in an otherwise clean copy of a minimal
 atlas tree and asserts the checker exits non-zero: proof the gate can fail.
 """
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -208,6 +209,85 @@ class Remote(unittest.TestCase):
         r = self.run_remote()
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn('not served', r.stdout)
+
+
+class RemoteBehindTheSignInGate(unittest.TestCase):
+    """--remote against a host that answers like one behind Cloudflare Access: a file
+    for a request with the service token's two headers, a redirect to another host
+    (the login) for one without. That other host is a second local server."""
+
+    def setUp(self):
+        import http.server
+        import threading
+        self.tmp = tempfile.TemporaryDirectory()
+        self.listed = Path(self.tmp.name) / 'listed'
+        files = {'/data/manifest.json': json.dumps(MANIFEST), '/data/results/ls/pc/2024.json': json.dumps(PUBLISHED_PC),
+                 '/index.html': '<p>Results: Election Commission of India.</p>'}
+        for path, text in files.items():
+            write(self.listed, path.lstrip('/'), json.loads(text) if path.endswith('.json') else text)
+        self.login_seen = login_seen = []
+
+        class Login(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                login_seen.append({k.lower(): v for k, v in self.headers.items()})
+                self.send_response(200)
+                self.send_header('content-length', '2')
+                self.end_headers()
+                self.wfile.write(b'{}')
+
+            def log_message(self, *a):
+                pass
+
+        self.login = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Login)
+        login = f'http://127.0.0.1:{self.login.server_address[1]}/login'
+
+        class Gated(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                admitted = (self.headers.get('CF-Access-Client-Id'), self.headers.get('CF-Access-Client-Secret')) == ('id.access', 'the-secret')
+                body = files.get(self.path, '').encode() if admitted else b''
+                self.send_response(302 if not admitted else 200 if self.path in files else 404)
+                if not admitted:
+                    self.send_header('location', login)
+                self.send_header('content-length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Gated)
+        for server in (self.server, self.login):
+            threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
+        self.base = f'http://127.0.0.1:{self.server.server_address[1]}/'
+
+    def tearDown(self):
+        for server in (self.server, self.login):
+            server.shutdown()
+            server.server_close()
+        self.tmp.cleanup()
+
+    def run_remote(self, **token):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('CF_ACCESS_')}
+        return subprocess.run([sys.executable, str(CHECKER), str(self.listed / 'data'), '--remote', self.base],
+                              capture_output=True, text=True, env={**env, **token})
+
+    def test_with_the_service_token_the_gated_host_is_read(self):
+        r = self.run_remote(CF_ACCESS_CLIENT_ID='id.access', CF_ACCESS_CLIENT_SECRET='the-secret')
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn('remote: fetched 3 of 3 files', r.stdout)
+        self.assertEqual(self.login_seen, [])
+
+    def test_without_it_nothing_is_served_and_the_login_host_is_never_asked(self):
+        r = self.run_remote()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn('not served', r.stdout)
+        self.assertIn('remote: fetched 0 of 3 files', r.stdout)
+        self.assertEqual(self.login_seen, [], 'a redirect to another host was followed')
+
+    def test_a_refused_token_never_reaches_the_login_host(self):
+        r = self.run_remote(CF_ACCESS_CLIENT_ID='id.access', CF_ACCESS_CLIENT_SECRET='not-the-secret')
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(self.login_seen, [], 'the service token was sent on to another host')
 
 
 class RegistryAgainstD1(unittest.TestCase):

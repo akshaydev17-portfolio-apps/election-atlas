@@ -1,26 +1,53 @@
 name: Upload bill PDFs to R2
 
 # Puts every state bill PDF listed in the bill manifests of the pinned github.io
-# commit into the election-atlas-docs bucket, checking each file's sha256 against
-# its manifest before the upload and again after reading it back from R2.
-# Prints the counts, every mismatch, and the files over 25 MiB.
+# commit into one environment's bucket, checking each file's sha256 against its
+# manifest before the upload and again after reading it back from R2. `preprod`
+# fills election-atlas-docs-preprod, `production` fills election-atlas-docs, the
+# live one; the bucket's name is read from the Worker config for the chosen
+# environment (backend/worker_config.py). Prints the bucket, the counts, every
+# mismatch, and the files over 25 MiB.
+#
+# A pre-prod run may start from any branch, unlike a pre-prod deploy or import,
+# so the pre-prod bucket can be filled before the first pre-prod deploy: the
+# script writes an object only when its bytes match its manifest's sha256, under
+# its own key, so two branches at the same pinned commit write the same objects.
+#
+# The job's GitHub environment is `production` for both: it holds the same
+# narrow deploy token as `preprod`, and no job outside deploy.yml may declare
+# `environment: preprod` (the tool's release gate reads GitHub's newest preprod
+# deployment record for a commit, and any job with that environment makes one).
 
 on:
   workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Which bucket to fill: preprod (election-atlas-docs-preprod) or production (election-atlas-docs, the live one)'
+        required: true
+        type: choice
+        options: [preprod, production]
+        default: preprod
 
 permissions:
   contents: read
 
 concurrency:
-  group: r2-upload
+  group: r2-upload-${{ inputs.environment }}
   cancel-in-progress: false
 
 jobs:
   upload:
     runs-on: ubuntu-latest
+    # Always `production`, whichever bucket is filled: see the header.
     environment: production
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
     steps:
       - uses: actions/checkout@v4
+      - name: The names this environment's steps use, from the Worker config
+        run: |
+          python3 backend/worker_config.py "$ENVIRONMENT" | tee -a "$GITHUB_ENV"
+          test "${PIPESTATUS[0]}" = 0
       - name: Read the pinned atlas source
         id: src
         run: |
@@ -40,8 +67,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Refuse a config whose pre-prod environment could touch a live resource
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v1
+        with:
+          domain: akshayprabhakant.com
+          path: |
+            /elections
+            /work/election-atlas
       - name: Upload and verify
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: python3 backend/r2_upload.py --atlas atlas-source/work/election-atlas
+        run: python3 backend/r2_upload.py --atlas atlas-source/work/election-atlas --bucket "$R2_BUCKET"

@@ -113,8 +113,9 @@
         {
           "binding": "DB",
           "database_name": "election-atlas-preprod",
-          // written by `portfolio-app bootstrap --env preprod --apply`
-          "database_id": "REPLACE_AFTER_d1_create",
+          // the id `portfolio-app bootstrap --env preprod --apply` printed when it
+          // created the database
+          "database_id": "464df4de-9a51-4a9f-80ed-80996eef6491",
           "migrations_dir": "migrations"
         }
       ]

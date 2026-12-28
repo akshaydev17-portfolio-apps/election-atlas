@@ -39,11 +39,16 @@ Checks, each listed in full before the exit:
    JSON file under DATA_DIR, the pages, the chunks the served pages load and
    manifest.json are fetched from BASE (the atlas root URL) and checked as
    served; a file BASE does not answer 200 for is a violation. DATA_DIR then only
-   lists which files to fetch.
+   lists which files to fetch. A BASE behind Cloudflare Access (the pre-prod
+   host) is read with a service token: when CF_ACCESS_CLIENT_ID and
+   CF_ACCESS_CLIENT_SECRET are both set, each request carries them as the
+   CF-Access-Client-Id and CF-Access-Client-Secret headers. A redirect is
+   followed only within BASE's own origin, so they reach no other host.
 """
 import argparse
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -335,10 +340,37 @@ def check_db(db_path):
     return errs
 
 
+def _origin(url):
+    u = urlparse(url)
+    return f'{u.scheme}://{u.netloc}'.lower()
+
+
+class _SameOrigin(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only within the origin it came from. What another host
+    serves is not what BASE serves, and the headers that pass BASE's sign-in gate
+    must not reach it (the gate itself answers a refused request with a redirect
+    to its login host)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if _origin(newurl) != _origin(req.full_url):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def access_headers(environ=os.environ):
+    """The Cloudflare Access service token's two request headers, or {} unless
+    both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET are set."""
+    names = {'CF_ACCESS_CLIENT_ID': 'CF-Access-Client-Id', 'CF_ACCESS_CLIENT_SECRET': 'CF-Access-Client-Secret'}
+    values = {header: (environ.get(name) or '').strip() for name, header in names.items()}
+    return values if all(values.values()) else {}
+
+
 def fetch_mirror(base, data_dir, mirror):
     """Fetch from `base` every JSON file under data_dir and the pages, into `mirror`
     laid out like the atlas root. Returns the violations for files not served."""
     base = base.rstrip('/') + '/'
+    opener = urllib.request.build_opener(_SameOrigin)
+    headers = {'user-agent': 'check_provenance/1', **access_headers()}
     data_dir = Path(data_dir)
     rels = ['data/' + p.relative_to(data_dir).as_posix() for p in sorted(data_dir.rglob('*.json'))]
     rels += [r for r in PAGES if (data_dir.parent / r).is_file()]
@@ -352,8 +384,8 @@ def fetch_mirror(base, data_dir, mirror):
         seen.add(rel)
         url = base + rel
         try:
-            req = urllib.request.Request(url, headers={'user-agent': 'check_provenance/1'})
-            with urllib.request.urlopen(req, timeout=60) as r:
+            req = urllib.request.Request(url, headers=headers)
+            with opener.open(req, timeout=60) as r:
                 body = r.read()
         except (urllib.error.URLError, OSError) as e:
             errs.append(f'remote: {url} not served ({e})')

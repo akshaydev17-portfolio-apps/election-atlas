@@ -82,15 +82,19 @@ export function unboundConfig() {
   return path;
 }
 
+/** `wrangler dev` arguments that run every config's pre-prod environment (env.preprod). */
+export const PREPROD = ['--env', 'preprod'];
+
 /**
  * Starts one `wrangler dev` over `configs` (the first is the Worker that
- * answers) and returns its origin, its log so far, and a stop function. The dev
- * registry is private to this run: a site-shell left running by any other
- * `wrangler dev` on the machine would otherwise answer this session's binding.
+ * answers) and returns its origin, its log so far, and a stop function. `extra`
+ * is more arguments for it (PREPROD). The dev registry is private to this run:
+ * a site-shell left running by any other `wrangler dev` on the machine would
+ * otherwise answer this session's binding.
  */
-export async function startSession(configs) {
+export async function startSession(configs, extra = []) {
   const [port, inspector] = [await freePort(), await freePort()];
-  const args = ['dev', ...configs.flatMap((c) => ['-c', c]), '--ip', '127.0.0.1', '--port', String(port),
+  const args = ['dev', ...configs.flatMap((c) => ['-c', c]), ...extra, '--ip', '127.0.0.1', '--port', String(port),
     '--inspector-port', String(inspector), '--persist-to', join(scratch, 'state'), '--log-level', 'info'];
   const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_REGISTRY_PATH: join(scratch, 'registry') };
   const child = spawn(wrangler, args, { cwd: backend, env, stdio: ['ignore', 'pipe', 'pipe'] });

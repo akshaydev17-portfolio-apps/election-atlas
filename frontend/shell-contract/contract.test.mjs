@@ -6,11 +6,12 @@
 //
 //   SITE_THEMES_DIR=/path/to/site-themes npm run test:shell
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { before, test } from 'node:test';
-import { pathToFileURL } from 'node:url';
-import { APP, DIST, SHELL, THROWING_SHELL, logMatching, shellAssetBase, siteThemes, startSession, unboundConfig } from './session.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { APP, DIST, PREPROD, SHELL, THROWING_SHELL, logMatching, shellAssetBase, siteThemes, startSession, unboundConfig } from './session.mjs';
 
 const ROOT = '/elections/india/';
 const SITE = join(DIST, 'elections/india');
@@ -55,8 +56,8 @@ before(async () => {
   apps = (await import(pathToFileURL(join(siteThemes, 'dist/apps.js')).href)).APPS;
 });
 
-async function session(t, configs) {
-  const s = await startSession(configs);
+async function session(t, configs, extra) {
+  const s = await startSession(configs, extra);
   t.after(s.stop);
   return s;
 }
@@ -171,6 +172,62 @@ test('bound to site-shell: every page gains the theme head block and its site pa
     const res = await fetch(`${s.origin}${from}`, { redirect: 'manual' });
     assert.equal(res.status, 308, from);
     assert.equal(res.headers.get('location'), `${s.origin}${to}`, from);
+  }
+});
+
+// The pre-prod twin is this same config resolved with `--env preprod`: the Worker
+// election-atlas-preprod, whose SHELL binding names site-shell-preprod, which is
+// site-themes' own env.preprod. One `wrangler dev --env preprod` runs both, so
+// this is the pair pre-prod deploys, in local workerd. site-shell-preprod marks
+// every page it composes with a PRE-PROD ribbon: one more <style data-site-shell>
+// at the end of its head block. That ribbon is how the deploy's smoke check
+// (backend/smoke.py --shell) tells which site-shell composed a page, so the
+// check is run here too, against both pairs.
+const RIBBON = /<style data-site-shell>[^<]*PRE-PROD[^<]*<\/style>/;
+const SMOKE = fileURLToPath(new URL('../../backend/smoke.py', import.meta.url));
+
+/** backend/smoke.py against a local session: its `ok` lines and its `FAIL` lines. */
+function smoke(origin, shell) {
+  const run = spawnSync('python3', [SMOKE, origin, '--shell', shell, '--wait', '30'], { encoding: 'utf8' });
+  const lines = run.stdout.split('\n');
+  return { ok: lines.filter((l) => l.startsWith('ok ')), failed: lines.filter((l) => l.startsWith('FAIL')), out: run.stdout + run.stderr };
+}
+
+// What a local session cannot answer, and so the only two lines that may fail
+// here: the shared files under /_site/ are site-shell's own route on the site,
+// not this Worker's, and local R2 holds no bill PDF.
+const NOT_LOCAL = [/^FAIL 404 http:\/\/127\.0\.0\.1:\d+\/_site\//, /^FAIL 404 \/elections\/india\/data\/state-legislation\/.*\.pdf/];
+
+test('pre-prod: the twin from env.preprod is composed by site-shell-preprod and carries its ribbon; the live pair never does', async (t) => {
+  const pre = await session(t, [APP, SHELL], PREPROD);
+  const live = await session(t, [APP, SHELL]);
+  for (const [path, file] of Object.entries(PAGES)) {
+    const res = await fetch(`${pre.origin}${path}`);
+    const body = await res.text();
+    assert.equal(res.status, 200, path);
+    assert.equal(res.headers.get('x-site-shell'), `${build.id}; app=atlas`, path);
+    assert.match(body, RIBBON, `${path}: composed by site-shell-preprod`);
+    // The ribbon is the only difference from the page the live pair serves.
+    const { page } = setAside(body.replace(RIBBON, ''));
+    assert.equal(page, composed(file, path), `${path}: the live composition plus the ribbon, and nothing else`);
+    assert.doesNotMatch(await (await fetch(`${live.origin}${path}`)).text(), /PRE-PROD/, `${path}: the live pair has no ribbon`);
+  }
+  // The twin answers the same redirects, on its own origin.
+  for (const [from, to] of [['/elections', '/elections/'], ['/work/election-atlas/state/?s=IN-UP&y=2024', `${ROOT}state/?s=IN-UP&y=2024`]]) {
+    const res = await fetch(`${pre.origin}${from}`, { redirect: 'manual' });
+    assert.equal(res.status, 308, from);
+    assert.equal(res.headers.get('location'), `${pre.origin}${to}`, from);
+  }
+
+  // The smoke check, told which site-shell to expect, agrees with each pair and
+  // refuses the other.
+  for (const [s, shell, line] of [[pre, 'preprod', 'carries PRE-PROD ribbon'], [live, 'live', 'has no PRE-PROD ribbon']]) {
+    const right = smoke(s.origin, shell);
+    assert.equal(right.ok.filter((l) => l.endsWith(line)).length, 5, `--shell ${shell}: the five pages\n${right.out}`);
+    assert.equal(right.failed.length, NOT_LOCAL.length, right.out);
+    NOT_LOCAL.forEach((re, i) => assert.match(right.failed[i], re, right.out));
+    const wrong = smoke(s.origin, shell === 'preprod' ? 'live' : 'preprod');
+    assert.equal(wrong.failed.filter((l) => /PRE-PROD ribbon — composed by /.test(l)).length, 5, wrong.out);
   }
 });
 
