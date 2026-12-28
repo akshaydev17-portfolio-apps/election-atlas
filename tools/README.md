@@ -52,8 +52,8 @@ checks the registry's shape and that both gates read it.
   - run: `python3 tools/check_provenance.py data` (add `--db <SQLite copy of D1>` to check D1 too)
   - negative tests: `python3 -m unittest discover -s tools -p 'test_*.py'`
   - CI: `.github/workflows/ci.yml` on every pull request and push to main, and
-    `deploy.yml` (dispatched by hand, or called by `ci.yml` after a passing push to
-    main) over the D1 export and D1 itself before every deploy
+    `deploy.yml` over the D1 export and D1 itself before every deploy, to pre-prod
+    or to the live site
 
 ## Tests kept here
 

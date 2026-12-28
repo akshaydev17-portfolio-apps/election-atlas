@@ -7,11 +7,11 @@ name: Release
 # The commit is the one pre-prod is running: `portfolio-app status --env preprod`
 # prints it, and so does the pre-prod deploy job of the merge (the step
 # "Cloudflare must say the Worker is running this commit"). Any other commit is
-# refused. deploy.yml runs the release gate before it builds or deploys anything
-# for `production`, and the gate passes only when the commit is on main, GitHub's
-# newest preprod deployment of it succeeded, and Cloudflare says
-# election-atlas-preprod is running it now. deploy.yml then checks out exactly
-# that commit, exports the live database (which it never writes), builds the
+# refused. deploy.yml checks out exactly that commit and, for `production`, runs
+# the release gate before it runs any file of it. The gate passes only when the
+# commit is on main, GitHub's newest preprod deployment of it succeeded, and
+# Cloudflare says election-atlas-preprod is running it now. deploy.yml then
+# exports the live database (which it never writes), builds the
 # site, deploys it to the live Worker tagged with the sha, requires Cloudflare
 # to read the sha back, and runs the smoke check and the provenance gate against
 # what the live Worker serves.

@@ -107,8 +107,9 @@ in front of the Custom Domain on it, so the twin's two routes take the atlas's p
 other path stays with `site-shell-preprod`. The twin has no route on the live host, and the live
 Worker none on the pre-prod host.
 
-The names are the live ones plus `-preprod`, and every workflow first runs `portfolio-app
-check-env` (`akshaydev17-portfolio-apps/my-skills-package`), which refuses the config if the twin
+The names are the live ones plus `-preprod`, and before any workflow touches a database or
+bucket, or deploys, it runs `portfolio-app check-env`
+(`akshaydev17-portfolio-apps/my-skills-package`), which refuses the config if the twin
 could reach anything live: a route off the pre-prod host or on a path the live Worker does not
 have, a public address, a cron, or the live database, bucket or site-shell. The workflows read
 each environment's database and bucket names from the config (`backend/worker_config.py`) and

@@ -170,9 +170,9 @@ A documented order, which nothing enforces:
   file that existed before may be answered by the previous version, which passed the same gate
   when it was deployed. That was so before this change.
 - **What this changes on the live site.** Merging it changes nothing there: after this merge no
-  job a merge starts deploys the live Worker. The first release afterwards changes two files the
-  site already serves as text and that no page links to, `tools/check_provenance.py` and
-  `tools/test_check_provenance.py`, because `backend/build_site.py` publishes tracked files
+  job a merge starts deploys the live Worker. The first release afterwards changes three files
+  the site already serves as text and that no page links to, `tools/README.md`,
+  `tools/check_provenance.py` and `tools/test_check_provenance.py`, because `backend/build_site.py` publishes tracked files
   under `tools/`. No page, page chunk, data file or line of Worker code changes: nothing under
   `frontend/`, `backend/src/`, `data/`, `countries/` or `harvest/` is touched, and every other
   changed file is one the site does not publish (`.github/`, `backend/`, `docs/`, `README.md`).

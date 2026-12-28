@@ -15,8 +15,8 @@ name one environment's resource while it runs against the other: wrangler looks 
 database up by name in the account when the selected environment does not bind
 that name, so a wrong name would not fail, it would reach the other database.
 What the names may be is not decided here. `portfolio-app check-env`, which every
-workflow runs first, refuses a config whose pre-prod names are not the live ones
-plus "-preprod".
+workflow runs before a step uses these names, refuses a config whose pre-prod
+names are not the live ones plus "-preprod".
 """
 import json
 import re
