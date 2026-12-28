@@ -199,6 +199,10 @@ td:first-child{text-align:left;padding-right:var(--s4)}
   border:1px solid var(--rule);border-radius:var(--r2);padding:var(--s5);margin-top:var(--s4)}
 .void p{max-width:44ch;text-align:center;font-family:var(--mono);font-size:.6875rem;
   line-height:1.7;color:var(--muted);margin:0}
+/* "No such seat" quotes the address's own text, which may be one long run of
+   letters: it breaks anywhere rather than widen the page. */
+#no-seat p{overflow-wrap:anywhere}
+#seat-links{margin-top:var(--s4)}
 
 .info-wrap{position:relative;display:inline-flex;vertical-align:baseline}
 .info{appearance:none;background:none;border:1px solid var(--rule-2);border-radius:50%;

@@ -8,6 +8,7 @@ import {
   findSeat, formatMargin, heroOf, isMapped, parentSeat, partyLook, readQuery, resultMissing, shownCycle,
   stateNameOf, type AcDetailDoc, type AcTopoDoc, type CoverageDoc,
 } from './mla.ts';
+import { findSeat as findLokSabhaSeat, type PcTopo } from './mp.ts';
 import { readData } from './testData.ts';
 import type { Availability, PartiesDoc, RegionsDoc, SymbolsDoc } from './types.ts';
 
@@ -15,6 +16,7 @@ const avail = readData<Availability>('availability.json');
 const regions = readData<RegionsDoc>('regions.json');
 const coverage = readData<CoverageDoc>('geo/ac/coverage.json');
 const upTopo = readData<AcTopoDoc>('geo/ac/IN-UP.json');
+const upPcs = readData<PcTopo>('geo/ls/IN-UP.json');
 
 test('the query: state upper-cased and defaulting to Uttar Pradesh, seat key lower-cased', () => {
   assert.deepEqual(readQuery('?s=in-br&c=Agiaon'), { state: 'IN-BR', seat: 'agiaon' });
@@ -42,14 +44,14 @@ test('only a state in coverage.json is looked up in assembly geometry', () => {
   assert.equal(isMapped(null, 'IN-UP'), false);
 });
 
-test('a seat resolves by its key to its name, number and parent Lok Sabha seat', () => {
-  assert.deepEqual(findSeat(upTopo, 'behat'), { name: 'Behat', no: '1', pc: 'SAHARANPUR' });
-  assert.deepEqual(findSeat(upTopo, 'rampurmaniharan'), { name: 'Rampur Maniharan(SC)', no: '6', pc: 'SAHARANPUR' });
+test('a seat resolves by its key to its name, its number and the number of its Lok Sabha seat', () => {
+  assert.deepEqual(findSeat(upTopo, 'behat'), { name: 'Behat', no: '1', pcno: '1' });
+  assert.deepEqual(findSeat(upTopo, 'rampurmaniharan'), { name: 'Rampur Maniharan(SC)', no: '6', pcno: '1' });
 });
 
 test('an unknown seat keeps its key as the name, with no number and no parent', () => {
-  assert.deepEqual(findSeat(upTopo, 'nosuchseat'), { name: 'nosuchseat', no: '', pc: '' });
-  assert.deepEqual(findSeat(null, 'behat'), { name: 'behat', no: '', pc: '' });
+  assert.deepEqual(findSeat(upTopo, 'nosuchseat'), { name: 'nosuchseat', no: '', pcno: '' });
+  assert.deepEqual(findSeat(null, 'behat'), { name: 'behat', no: '', pcno: '' });
 });
 
 test('Behat 2022: winner, margin over the runner-up as a share of all votes, candidates', () => {
@@ -120,10 +122,31 @@ test('a state outside regions.json is named by its code', () => {
   assert.equal(stateNameOf(null, 'IN-UP'), 'IN-UP');
 });
 
-test('the parent Lok Sabha seat links to its MP page by key; none when the geometry does not say', () => {
-  assert.deepEqual(parentSeat('SAHARANPUR'), { title: 'Saharanpur', key: 'saharanpur' });
-  assert.deepEqual(parentSeat('ROBERTSGANJ (SC)'), { title: 'Robertsganj (Sc)', key: 'robertsganj' });
-  assert.equal(parentSeat(''), null);
+test('the parent Lok Sabha seat is the one with that number on the state map, linked by the key the MP page resolves', () => {
+  assert.deepEqual(parentSeat('1', upPcs, 'IN-UP'), { title: 'Saharanpur', key: 'saharanpur' });
+  // no number, no such number, or no map: the link is left out
+  assert.equal(parentSeat('', upPcs, 'IN-UP'), null);
+  assert.equal(parentSeat('999', upPcs, 'IN-UP'), null);
+  assert.equal(parentSeat('1', null, 'IN-UP'), null);
+});
+
+// The assembly files hold two Lok Sabha seat names cut short ("JANJGIR-CHAMPA (SC",
+// "FATEHGARH SAHIB (SC"), so a link made from the name led to no seat.
+test('every assembly seat of every mapped state links to a Lok Sabha seat its state map has', () => {
+  let seats = 0;
+  for (const state of Object.keys(coverage.checked ?? {})) {
+    const acs = readData<AcTopoDoc>(`geo/ac/${state}.json`);
+    const pcs = readData<PcTopo>(`geo/ls/${state}.json`);
+    for (const g of acs.objects?.acs?.geometries ?? []) {
+      const parent = parentSeat(String(g.properties.pcno ?? ''), pcs, state);
+      assert.ok(parent, `${state} ${g.properties.ac}`);
+      assert.ok(findLokSabhaSeat(pcs, state, parent.key), `${state} ${g.properties.ac} → ${parent.key}`);
+      seats++;
+    }
+  }
+  assert.equal(seats, 1618);
+  const akaltara = findSeat(readData<AcTopoDoc>('geo/ac/IN-CT.json'), 'akaltara');
+  assert.deepEqual(parentSeat(akaltara.pcno, readData<PcTopo>('geo/ls/IN-CT.json'), 'IN-CT'), { title: 'Janjgir-Champa', key: 'janjgirchampa' });
 });
 
 test('a party: registry name and colour, symbol file under the data root; fallback colour outside the registry', () => {

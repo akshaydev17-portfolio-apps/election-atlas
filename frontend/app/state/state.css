@@ -132,8 +132,10 @@ site-theme-picker::part(select){font-family:var(--mono);font-size:.6875rem;lette
    off the plane on a cast shadow.
    A click landing between shapes focuses the <svg> root instead and draws the
    same ring around the whole map. Neither root is a tab stop, so nothing is
-   lost there either. */
-#map-pc,#map-ac,.pc:focus,.ac:focus{outline:none}
+   lost there either.
+   A Lok Sabha seat is drawn inside a link to its MP page, so there the focus,
+   and the ring this removes, are the link's. */
+#map-pc,#map-ac,.pc:focus,.ac:focus,#map-pc a:focus{outline:none}
 /* Scoped by id on purpose: `#map-pc .pc` / `#map-ac .ac` carry an id and so
    outrank a bare `.marked`, which meant this rule never applied and the focused
    shape kept its paper hairline instead of taking an ink outline. */

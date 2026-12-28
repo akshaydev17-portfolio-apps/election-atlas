@@ -3,7 +3,7 @@
    every "not available yet" sentence. Explicit input, explicit output; the page
    holds the inputs (state, years, tense, sort, selection) and renders these. */
 import {
-  ECI, countOf, byelAvailable, coverNote, formedLater, seatFold, lsResultsAvailable, lsStateAvailable, notAvailable, resultRegion, stateRoster,
+  ECI, countOf, byelAvailable, coverNote, formedLater, lsResultsAvailable, lsStateAvailable, notAvailable, resultRegion, stateRoster,
 } from './atlas.ts';
 import type { Candidate, SeatResolved } from './card.ts';
 import type { Sort, Tense } from './national.ts';
@@ -23,8 +23,6 @@ export type AcYearDoc = { constituencies: Record<string, AcRow>; no_result?: Rec
 export type DetailDoc = { constituencies: Record<string, { ac?: string; pc?: string; c: Candidate[] }> };
 /* members/ls/{year}.json, keyed by geometry unique_id. */
 export type MembersDoc = { members?: Record<string, { mpsno?: number }> };
-/* mplads/{state}/index.json. */
-export type MpladsIndex = { mps?: { constituency: string; constituency_key: string }[] };
 /* geo/ac/coverage.json: the states whose assembly boundaries are mapped. */
 export type Coverage = { checked: Record<string, unknown> };
 
@@ -95,13 +93,6 @@ export const latestCycle = (cycles: readonly Cycle[]): number | undefined =>
 
 export const cycleAvailable = (cycles: readonly Cycle[], y: number): boolean =>
   cycles.some(c => c.year === y && c.ok);
-
-/* Seat name → MPLADS constituency_key, folded as the fetcher folds it. */
-export function mpKeysByName(index: MpladsIndex | null, stateCode: string): Map<string, string> {
-  const m = new Map<string, string>();
-  for (const mp of index?.mps ?? []) m.set(seatFold(mp.constituency, stateCode), mp.constituency_key);
-  return m;
-}
 
 /* ── the tense ────────────────────────────────────────────────────────── */
 

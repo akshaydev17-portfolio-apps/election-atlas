@@ -627,7 +627,7 @@ class TheServiceToken(unittest.TestCase):
                 if name != 'deploy.yml':
                     self.assertEqual(uses, [])
                     continue
-                self.assertEqual(len(uses), 6, 'two values for the Guard step and the two steps that ask the pre-prod host')
+                self.assertEqual(len(uses), 8, 'two values for the Guard step and for each of the three steps that ask the pre-prod host')
                 for value in uses:
                     self.assertTrue(value.startswith("${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_"), value)
 
@@ -666,6 +666,59 @@ class TheServiceToken(unittest.TestCase):
         served = [words for step in hosted for words in commands(step['run']) if '--remote' in words]
         self.assertEqual(served, [['python3', 'tools/check_provenance.py', 'dist/elections/india/data', '--remote', '$BASE/elections/india/']],
                          'one command for both environments, which itself waits for a file not served yet')
+
+
+class TheSweepDecidesWhetherAPreProdDeploySucceeded(unittest.TestCase):
+    """The MP page sweep runs in the job that deploys pre-prod, after the pages are
+    up, and nothing softens its failure. That job is the one in the GitHub
+    environment `preprod`, so its end is the end of GitHub's preprod deployment
+    record for the commit, which is what the release gate reads. What GitHub
+    writes in that record, and what the gate does with it, only GitHub and the
+    tool show: see the README's "The MP page sweep"."""
+
+    def sweep(self):
+        job = jobs('deploy.yml')['deploy']
+        at = index('deploy.yml', 'deploy', lambda step: any(words[:3] == ['npm', 'run', 'sweep'] for words in commands(step.get('run', ''))))
+        return job, at, job['steps'][at]
+
+    def test_it_runs_in_the_pre_prod_deploy_only_against_the_address_just_deployed(self):
+        job, _, step = self.sweep()
+        self.assertEqual(job['environment'], '${{ inputs.environment }}', 'the job whose end GitHub records as the deployment')
+        self.assertEqual(step['if'], "env.ENVIRONMENT == 'preprod'")
+        self.assertEqual(step['working-directory'], 'frontend')
+        self.assertEqual(step['env']['BASE'], '${{ steps.target.outputs.base }}')
+        for name in ('CF_ACCESS_CLIENT_ID', 'CF_ACCESS_CLIENT_SECRET'):
+            self.assertEqual(step['env'][name], "${{ inputs.environment == 'preprod' && secrets.%s || '' }}" % name)
+        self.assertEqual([name for name in ALL if any(words[:3] == ['npm', 'run', 'sweep'] for _, _, s in steps(name) for words in commands(s.get('run', '')))],
+                         ['deploy.yml'], 'no other workflow sweeps a deployment')
+
+    def test_it_asks_for_every_state_page_every_seat_link_and_every_seats_page_and_writes_the_job_summary(self):
+        _, _, step = self.sweep()
+        self.assertEqual(commands(step['run']), [['npm', 'run', 'sweep', '--', '$BASE', '--expect', 'states=36,links=543,opened=543',
+                                                  '--summary', '$GITHUB_STEP_SUMMARY']])
+
+    def test_it_does_not_ask_for_sections_that_are_empty_until_their_data_is_collected(self):
+        _, _, step = self.sweep()
+        asked = dict(pair.split('=') for words in commands(step['run']) for i, word in enumerate(words) if word == '--expect'
+                     for pair in words[i + 1].split(','))
+        self.assertEqual(sorted(asked), ['links', 'opened', 'states'])
+
+    def test_it_comes_after_the_deploy_is_confirmed_and_the_served_files_are_checked(self):
+        _, at, _ = self.sweep()
+        deploys = index('deploy.yml', 'deploy', lambda step: any(w[:1] == ['$WRANGLER'] and w[1:2] == ['deploy'] for w in commands(step.get('run', ''))))
+        confirmed = index('deploy.yml', 'deploy', lambda step: tool_action(step) == 'verify-deploy')
+        served = index('deploy.yml', 'deploy', lambda step: any('--remote' in w and 'tools/check_provenance.py' in w for w in commands(step.get('run', ''))))
+        installs = index('deploy.yml', 'deploy', lambda step: ['npm', 'ci'] in commands(step.get('run', '')))
+        self.assertEqual([deploys, confirmed, served, at], sorted([deploys, confirmed, served, at]))
+        self.assertLess(installs, at, 'the sweep runs the browser library the frontend build installed')
+
+    def test_a_failed_sweep_fails_the_job_that_makes_the_deployment_record(self):
+        job, at, step = self.sweep()
+        self.assertNotIn('continue-on-error', step)
+        self.assertNotIn('continue-on-error', job)
+        self.assertEqual(at, len(job['steps']) - 1, 'the last step: nothing after it could run on its failure and end the job another way')
+        self.assertIn('timeout-minutes', step, 'a sweep that hangs ends as a failure, not as a deploy queue held for six hours')
+        self.assertEqual(len(commands(step['run'])), 1, 'one command, so its exit code is the step\'s: piped or chained, a failure could be lost')
 
 
 if __name__ == '__main__':

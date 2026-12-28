@@ -14,6 +14,9 @@
 // draw its content with zero console errors, no uncaught exception and no failed
 // request: a page fetches only the files availability.json lists, so even a
 // missing file never costs a 404.
+// Every Lok Sabha seat on a state page is a link to its MP page, whether or not
+// a fund or Lok Sabha record has been added for it: a click and the keyboard
+// both open it, and an address that names no seat says so and lists the state's.
 // On a phone (360, 390 and 412 px) every page must also lay out at exactly the
 // screen's width, so the browser never zooms the whole page out.
 import assert from 'node:assert/strict';
@@ -134,7 +137,10 @@ const PAGES = [
   ['state, West Bengal 2014 as it stands', '/elections/india/state/?s=IN-WB&y=2014&t=stands', '#map-pc path', /West Bengal/],
   ['state, Bihar 1980 (state level)', '/elections/india/state/?s=IN-BR&y=1980', '#map-pc', /state-level result/],
   ['MP, Gorakhpur', '/elections/india/mp/?s=IN-UP&c=gorakhpur', '.page', /Gorakhpur/],
-  ['MP, Bhatinda', '/elections/india/mp/?s=IN-PB&c=bhatinda', '.page', /Bhatinda|Bathinda/],
+  ['MP, Bathinda', '/elections/india/mp/?s=IN-PB&c=bathinda', '.page[data-loaded="seat"]', /Bathinda/],
+  // a seat with no fund or Lok Sabha record added, and an address that names no seat
+  ['MP, Ahmednagar (no record added)', '/elections/india/mp/?s=IN-MH&c=ahmednagar', '.page[data-loaded="seat"]', /Nilesh Dnyandev Lanke/],
+  ['MP, no such seat (krishnagar)', '/elections/india/mp/?s=IN-WB&c=krishnagar', '#seat-links a', /no Lok Sabha seat called “krishnagar” in West Bengal/],
   ['MLA, Agiaon', '/elections/india/mla/?s=IN-BR&c=agiaon', '.page', /Agiaon/],
 ];
 
@@ -146,6 +152,230 @@ for (const [name, path, ready, expect] of PAGES) {
     assert.doesNotMatch(text, /could not be loaded/i);
   });
 }
+
+/* ── every seat opens its MP page; an address that names no seat says so ──
+   The state page's seat links come from the state's Lok Sabha map, so a seat
+   opens whether or not anything has been collected for it. These drive the
+   real page: the pointer on the shape, the keyboard on the link, and the
+   address bar. */
+
+/* Open a page and keep it, with what goes wrong on it from then on. */
+async function openPage(path, ready) {
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1440, height: 900 });
+  const problems = [];
+  page.on('console', (m) => { if (isProblem(m)) problems.push(`console: ${m.text()}`); });
+  page.on('pageerror', (e) => problems.push(`exception: ${e.message}`));
+  page.on('requestfailed', (r) => problems.push(`failed: ${r.url()} ${r.failure()?.errorText}`));
+  page.on('response', (r) => {
+    if (r.status() >= 400 && r.url().startsWith(origin)) problems.push(`${r.status()}: ${r.url()}`);
+  });
+  await page.goto(origin + path, { waitUntil: 'networkidle0' });
+  await page.waitForSelector(ready, { timeout: 15000 });
+  return { page, problems };
+}
+
+/* What an MP page shows once it has resolved its address. */
+const readMp = (page) => page.evaluate(() => {
+  const text = (sel) => (document.querySelector(sel)?.innerText ?? '').replace(/\s+/g, ' ').trim();
+  const root = document.querySelector('.page');
+  return {
+    address: location.pathname + location.search,
+    loaded: root.getAttribute('data-loaded'), seat: root.getAttribute('data-seat'),
+    tab: document.title, title: text('#p-const'), sub: text('#p-sub'), name: text('#p-name'), role: text('#p-role'),
+    fund: text('#mplads-body'), record: text('#ls-body'),
+    assembly: [...document.querySelectorAll('#ac-cross a')].map((a) => a.textContent),
+    hasFund: document.querySelectorAll('#fund .fstep').length, hasRecord: document.querySelectorAll('#ls-stats .ls-stat').length,
+    message: text('#no-seat'), heading: text('#seats-heading'),
+    seatLinks: [...document.querySelectorAll('#seat-links a')].map((a) => [a.textContent, a.getAttribute('href')]),
+    hero: !!document.querySelector('.hero'), sections: document.querySelectorAll('.page section.block').length,
+  };
+});
+
+/* A point inside a seat's shape, in viewport coordinates, that the pointer
+   really lands on that shape at (a shape's bounding box also covers its
+   neighbours, so its middle may not be the seat's). */
+const pointInSeat = (page, label) => page.evaluate((name) => {
+  const link = [...document.querySelectorAll('#map-pc a')].find((a) => a.getAttribute('aria-label') === name);
+  const path = link?.querySelector('path');
+  if (!path) return null;
+  const b = path.getBoundingClientRect();
+  for (let i = 1; i < 20; i++) {
+    for (let j = 1; j < 20; j++) {
+      const x = b.left + (b.width * i) / 20, y = b.top + (b.height * j) / 20;
+      if (document.elementFromPoint(x, y) === path) return { x, y, href: link.getAttribute('href') };
+    }
+  }
+  return null;
+}, label);
+
+const NOT_ADDED = {
+  fund: 'Not available yet — this member’s MPLADS record has not been added from the eSAKSHI MPLADS portal.',
+  record: 'Not available yet — this member’s Sansad record has not been added from the Lok Sabha Secretariat (sansad.in).',
+};
+
+test('state page: every Lok Sabha seat is a link to its MP page, in a state with no fund directory too', async () => {
+  for (const [state, seats, one] of [
+    ['IN-MH', 48, ['Ahmednagar, Lok Sabha constituency', '/elections/india/mp/?s=IN-MH&c=ahmednagar']],
+    ['IN-WB', 42, ['Krishnanagar, Lok Sabha constituency', '/elections/india/mp/?s=IN-WB&c=krishnanagar']],
+    ['IN-UP', 80, ['Gorakhpur, Lok Sabha constituency', '/elections/india/mp/?s=IN-UP&c=gorakhpur']],
+    ['IN-PB', 13, ['Bathinda, Lok Sabha constituency', '/elections/india/mp/?s=IN-PB&c=bathinda']],
+  ]) {
+    const { page, problems } = await openPage(`/elections/india/state/?s=${state}&y=2024`, '#map-pc path.pc');
+    const seen = await page.evaluate(() => ({
+      shapes: document.querySelectorAll('#map-pc path.pc').length,
+      links: [...document.querySelectorAll('#map-pc a')].map((a) => [a.getAttribute('aria-label'), a.getAttribute('href'), a.querySelectorAll('path.pc').length]),
+      assemblyLinks: document.querySelectorAll('#map-ac a').length,
+    }));
+    await page.close();
+    assert.deepEqual(problems, [], state);
+    assert.equal(seen.shapes, seats, `${state}: one shape per seat`);
+    assert.equal(seen.links.length, seats, `${state}: one link per seat`);
+    assert.ok(seen.links.every(([, href, paths]) => paths === 1 && href.startsWith(`/elections/india/mp/?s=${state}&c=`)), state);
+    assert.equal(new Set(seen.links.map(([, href]) => href)).size, seats, `${state}: each link its own address`);
+    assert.deepEqual(seen.links.find(([label]) => label === one[0])?.slice(0, 2), one, state);
+    assert.equal(seen.assemblyLinks, 0, `${state}: assembly seats open nothing from the map`);
+  }
+});
+
+test('state page: a click on Ahmednagar, a seat with no fund or Lok Sabha record, opens its MP page, which says what has not been added', async () => {
+  const { page, problems } = await openPage('/elections/india/state/?s=IN-MH&y=2024', '#map-pc path.pc');
+  const at = await pointInSeat(page, 'Ahmednagar, Lok Sabha constituency');
+  assert.ok(at, 'Ahmednagar is on the map, under the pointer');
+  await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.mouse.click(at.x, at.y)]);
+  await page.waitForSelector('.page[data-loaded]', { timeout: 15000 });
+  const seen = await readMp(page);
+  await page.close();
+  assert.deepEqual(problems, []);
+  assert.equal(seen.address, '/elections/india/mp/?s=IN-MH&c=ahmednagar');
+  assert.deepEqual([seen.loaded, seen.seat, seen.title, seen.tab], ['seat', 'S13_37', 'Ahmednagar', 'Ahmednagar — Election Atlas of India']);
+  assert.equal(seen.sub, 'Parliamentary constituency · Maharashtra · 18th Lok Sabha');
+  assert.equal(seen.name, 'Nilesh Dnyandev Lanke');
+  assert.match(seen.role, /^Won the seat · 2024 general election$/i);
+  // nothing collected for this seat yet: each section says so, and shows no figure
+  assert.equal(seen.fund, NOT_ADDED.fund);
+  assert.equal(seen.record, NOT_ADDED.record);
+  assert.deepEqual([seen.hasFund, seen.hasRecord], [0, 0]);
+});
+
+test('state page: Enter on a focused seat opens its MP page (Krishnanagar, West Bengal)', async () => {
+  const { page, problems } = await openPage('/elections/india/state/?s=IN-WB&y=2024', '#map-pc path.pc');
+  const marked = await page.evaluate(() => {
+    const link = [...document.querySelectorAll('#map-pc a')].find((a) => a.getAttribute('aria-label') === 'Krishnanagar, Lok Sabha constituency');
+    link.focus();
+    return document.activeElement === link;
+  });
+  assert.ok(marked, 'a seat link takes the keyboard focus');
+  // the focused seat is marked as a hovered one is, and its card is up
+  await page.waitForSelector('#map-pc a:focus path.marked', { timeout: 5000 });
+  await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.keyboard.press('Enter')]);
+  await page.waitForSelector('.page[data-loaded]', { timeout: 15000 });
+  const seen = await readMp(page);
+  await page.close();
+  assert.deepEqual(problems, []);
+  assert.equal(seen.address, '/elections/india/mp/?s=IN-WB&c=krishnanagar');
+  assert.deepEqual([seen.loaded, seen.seat, seen.title, seen.name], ['seat', 'S25_12', 'Krishnanagar', 'Mahua Moitra']);
+  assert.equal(seen.assembly.length, 7);
+});
+
+test('MP page: an address that names no seat says so, lists the state\'s seats as links, and draws no member and no section', async () => {
+  const { page, problems } = await openPage('/elections/india/mp/?s=IN-WB&c=krishnagar', '.page[data-loaded]');
+  const seen = await readMp(page);
+  assert.deepEqual(problems, []);
+  assert.deepEqual([seen.loaded, seen.seat, seen.title, seen.tab], ['none', null, 'No such seat', 'No such seat — Election Atlas of India']);
+  assert.equal(seen.message, 'There is no Lok Sabha seat called “krishnagar” in West Bengal.');
+  assert.match(seen.heading, /^West Bengal has 42 Lok Sabha seats$/i);
+  assert.equal(seen.seatLinks.length, 42);
+  assert.deepEqual(seen.seatLinks.slice(0, 2), [['Alipurduars', '/elections/india/mp/?s=IN-WB&c=alipurduars'], ['Arambag', '/elections/india/mp/?s=IN-WB&c=arambag']]);
+  assert.deepEqual(seen.seatLinks.find(([name]) => name === 'Krishnanagar'), ['Krishnanagar', '/elections/india/mp/?s=IN-WB&c=krishnanagar']);
+  // no member block, and no section but the list of seats
+  assert.deepEqual([seen.hero, seen.sections, seen.name, seen.fund, seen.record], [false, 1, '', '', '']);
+  // the seat the reader meant is one click away
+  await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('#seat-links a[href$="c=krishnanagar"]')]);
+  await page.waitForSelector('.page[data-loaded]', { timeout: 15000 });
+  const seat = await readMp(page);
+  await page.close();
+  assert.deepEqual(problems, []);
+  assert.deepEqual([seat.loaded, seat.seat, seat.title, seat.name], ['seat', 'S25_12', 'Krishnanagar', 'Mahua Moitra']);
+});
+
+/* Bathinda's page was at ?c=bhatinda while its files were named by the fund
+   portal's spelling. That address still opens the page, through the short list
+   of renamed addresses (lib/mp.ts RENAMED_SEATS), and the address bar then
+   shows the seat's own address. */
+test('MP page: the address Bathinda had before its files were renamed opens Bathinda, and becomes the seat\'s own address', async () => {
+  for (const old of ['/elections/india/mp/?s=IN-PB&c=bhatinda', '/elections/india/mp/?s=in-pb&c=BHATINDA']) {
+    const { page, problems } = await openPage(old, '.page[data-loaded]');
+    const seen = await readMp(page);
+    const history = await page.evaluate(() => window.history.length);
+    await page.close();
+    assert.deepEqual(problems, [], old);
+    assert.deepEqual([seen.loaded, seen.seat, seen.title, seen.name], ['seat', 'S19_11', 'Bathinda', 'Harsimrat Kaur Badal'], old);
+    assert.deepEqual([seen.hasFund, seen.hasRecord, seen.assembly.length], [5, 3, 9], old);
+    assert.equal(seen.address, '/elections/india/mp/?s=IN-PB&c=bathinda', old);
+    assert.equal(history, 2, 'the old address is replaced, not left behind the new one (a new tab starts with one entry)');
+  }
+});
+
+test('MP page: a spelling the atlas never used, a state with no seat named, and a state the atlas does not have each say what is wrong; a seat spelled as the map does resolves', async () => {
+  for (const [path, expected] of [
+    // one letter off the renamed address is no seat: nothing is matched by likeness
+    ['/elections/india/mp/?s=IN-PB&c=batinda', { loaded: 'none', title: 'No such seat', message: 'There is no Lok Sabha seat called “batinda” in Punjab.', links: 13 }],
+    // and the renamed address is Punjab's alone
+    ['/elections/india/mp/?s=IN-HR&c=bhatinda', { loaded: 'none', title: 'No such seat', message: 'There is no Lok Sabha seat called “bhatinda” in Haryana.', links: 10 }],
+    ['/elections/india/mp/?s=IN-WB', { loaded: 'none', title: 'No such seat', message: 'This address names no Lok Sabha seat in West Bengal.', links: 42 }],
+    ['/elections/india/mp/?s=IN-XX&c=nowhere', { loaded: 'none', title: 'No such state', message: 'There is no state or union territory with the code “IN-XX” in the atlas.', links: 0 }],
+    // capitals, spaces and the reservation mark are how the map writes a name, not another name
+    ['/elections/india/mp/?s=IN-WB&c=Cooch%20Behar', { loaded: 'seat', title: 'Coochbehar', message: '', links: 0 }],
+    ['/elections/india/mp/?s=in-up&c=GORAKHPUR', { loaded: 'seat', title: 'Gorakhpur', message: '', links: 0 }],
+    // the bare address is Gorakhpur's, as it has always been
+    ['/elections/india/mp/', { loaded: 'seat', title: 'Gorakhpur', message: '', links: 0 }],
+  ]) {
+    const { page, problems } = await openPage(path, '.page[data-loaded]');
+    const seen = await readMp(page);
+    await page.close();
+    assert.deepEqual(problems, [], path);
+    assert.deepEqual({ loaded: seen.loaded, title: seen.title, message: seen.message, links: seen.seatLinks.length }, expected, path);
+    if (expected.loaded === 'none') assert.deepEqual([seen.hero, seen.sections], [false, expected.links ? 1 : 0], path);
+  }
+});
+
+test('MP page: Bathinda shows its fund and Lok Sabha record; Janjgir-Champa and Fatehgarh Sahib list their assembly seats', async () => {
+  const mp = async (path) => {
+    const { page, problems } = await openPage(path, '.page[data-loaded]');
+    const seen = await readMp(page);
+    await page.close();
+    assert.deepEqual(problems, [], path);
+    return seen;
+  };
+  const bathinda = await mp('/elections/india/mp/?s=IN-PB&c=bathinda');
+  assert.deepEqual([bathinda.seat, bathinda.title, bathinda.name], ['S19_11', 'Bathinda', 'Harsimrat Kaur Badal']);
+  assert.deepEqual([bathinda.hasFund, bathinda.hasRecord], [5, 3]);
+  assert.match(bathinda.fund, /eSAKSHI MPLADS portal/);
+  assert.match(bathinda.record, /Attendance · \d+ of \d+ days/i);
+  assert.equal(bathinda.assembly.length, 9);
+
+  const janjgir = await mp('/elections/india/mp/?s=IN-CT&c=janjgirchampa');
+  assert.deepEqual(janjgir.assembly, ['Akaltara', 'Janjgir-Champa', 'Sakti', 'Chandrapur', 'Jaijaipur', 'Pamgarh (SC)', 'Bilaigarh (SC)', 'Kasdol']);
+  const fatehgarh = await mp('/elections/india/mp/?s=IN-PB&c=fatehgarhsahib');
+  assert.deepEqual(fatehgarh.assembly,
+    ['Bassi Pathana (SC)', 'Fatehgarh Sahib', 'Amloh', 'Khanna', 'Samrala', 'Sahnewal', 'Payal (SC)', 'Raikot (SC)', 'Amargarh']);
+});
+
+/* The MLA page's link to its MP page is joined on the seat number too: by name,
+   the 17 assembly seats under these two Lok Sabha seats linked to no seat. */
+test('MLA page: an assembly seat under Janjgir-Champa links to that seat\'s MP page, and the link opens it', async () => {
+  const { page, problems } = await openPage('/elections/india/mla/?s=IN-CT&c=akaltara', '#pc-cross a');
+  const link = await page.$eval('#pc-cross a', (a) => [a.textContent, a.getAttribute('href')]);
+  assert.deepEqual(link, ['Janjgir-Champa →', '/elections/india/mp/?s=IN-CT&c=janjgirchampa']);
+  await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('#pc-cross a')]);
+  await page.waitForSelector('.page[data-loaded]', { timeout: 15000 });
+  const seen = await readMp(page);
+  await page.close();
+  assert.deepEqual(problems, []);
+  assert.deepEqual([seen.loaded, seen.seat, seen.title], ['seat', 'S26_3', 'Janjgir-Champa']);
+  assert.ok(seen.assembly.includes('Akaltara'));
+});
 
 /* The country list: India's card opens India's page; search, on the device over
    the small index, finds a country by an alias and jumps to its card; a page the
@@ -429,7 +659,8 @@ test('no site-shell: each page keeps its back link', { skip: !!siteThemes && 'si
     ['/elections/', '.card', '← Akshay Prabhakant', '/'],
     ['/elections/india/?y=2024', '#map path.pc', '← Election Atlas', '/elections/'],
     ['/elections/india/state/?s=IN-UP&y=2024', '#map-pc path', '← India', '/elections/india/'],
-    ['/elections/india/mp/?s=IN-PB&c=bhatinda', '.page', '← State', '/elections/india/state/?s=IN-PB'],
+    ['/elections/india/mp/?s=IN-PB&c=bathinda', '.page', '← State', '/elections/india/state/?s=IN-PB'],
+    ['/elections/india/mp/?s=IN-WB&c=krishnagar', '#seat-links a', '← State', '/elections/india/state/?s=IN-WB'],
     ['/elections/india/mla/?s=IN-BR&c=agiaon', '.page', '← State', '/elections/india/state/?s=IN-BR'],
   ]) {
     const page = await browser.newPage();

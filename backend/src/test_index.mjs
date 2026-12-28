@@ -365,14 +365,14 @@ const slotted = (tail) =>
   '<!DOCTYPE html><html lang="en"><head><meta charSet="utf-8"/></head><body><header>' +
   `<site-slot name="site-path" data-tail="${tail}"><a class="back" href="/">← Akshay Prabhakant</a></site-slot>` +
   "</header></body></html>";
-const REGIONS = { regions: [{ code: "IN-UP", name: "Uttar Pradesh" }, { code: "IN-BR", name: "Bihar" }, { code: "IN-JK", name: "Jammu & Kashmir" }, { code: "IN-PB", name: "Punjab" }] };
+const REGIONS = { regions: [{ code: "IN-UP", name: "Uttar Pradesh" }, { code: "IN-BR", name: "Bihar" }, { code: "IN-JK", name: "Jammu & Kashmir" }, { code: "IN-PB", name: "Punjab" }, { code: "IN-GA", name: "Goa" }] };
 const DOCS = {
   "regions.json": REGIONS,
   "geo/ls/IN-UP.json": { objects: { pcs: { geometries: [{ properties: { ls_seat_name: "Bijnor" } }, { properties: { ls_seat_name: "Gorakhpur" } }] } } },
   "geo/ls/IN-JK.json": { objects: { pcs: { geometries: [{ properties: { ls_seat_name: "Anantnag-Rajouri" } }] } } },
-  // the geometry spells the seat Bathinda; the page links it, and names it from the Lok Sabha record
+  // the geometry spells the seat Bathinda, and its Lok Sabha record is filed under that key
   "geo/ls/IN-PB.json": { objects: { pcs: { geometries: [{ properties: { ls_seat_name: "Bathinda" } }] } } },
-  "parliament/IN-PB/bhatinda.json": { profile: { constituency: "Bathinda", state: "Punjab" } },
+  "parliament/IN-PB/bathinda.json": { profile: { constituency: "Bathinda (as recorded)", state: "Punjab" } },
   "geo/ac/coverage.json": { checked: { "IN-BR": true } },
   "geo/ac/IN-BR.json": { objects: { acs: { geometries: [{ properties: { ac: "Agiaon (SC)" } }, { properties: { ac: "Valmiki Nagar" } }] } } },
   // present, but not listed in coverage.json: the MLA page does not use it
@@ -425,12 +425,28 @@ test("crumbs follow the pages' own defaults and fallbacks", async () => {
   // the MP page defaults to Gorakhpur, Uttar Pradesh
   assert.deepEqual(await tailSent("/elections/india/mp/"),
     [INDIA, { label: "Uttar Pradesh", href: "/elections/india/state/?s=IN-UP" }, { label: "Gorakhpur" }]);
-  // a seat the geometry does not have stands as its key, as on the page
+  // a seat the state's map does not have is no seat, as on the page: not its key as a name
   assert.deepEqual(await tailSent("/elections/india/mp/?s=IN-UP&c=nowhere"),
-    [INDIA, { label: "Uttar Pradesh", href: "/elections/india/state/?s=IN-UP" }, { label: "nowhere" }]);
-  // a Lok Sabha record names the seat ahead of the geometry, as on the page
+    [INDIA, { label: "Uttar Pradesh", href: "/elections/india/state/?s=IN-UP" }, { label: "No such seat" }]);
+  // nor is a name the map spells another way, nor a state named with no seat
+  assert.deepEqual(await tailSent("/elections/india/mp/?s=IN-PB&c=batinda"),
+    [INDIA, { label: "Punjab", href: "/elections/india/state/?s=IN-PB" }, { label: "No such seat" }]);
+  // an address that was renamed is the seat it was renamed to, read from that seat's file
   assert.deepEqual(await tailSent("/elections/india/mp/?s=IN-PB&c=bhatinda"),
-    [INDIA, { label: "Punjab", href: "/elections/india/state/?s=IN-PB" }, { label: "Bathinda" }]);
+    [INDIA, { label: "Punjab", href: "/elections/india/state/?s=IN-PB" }, { label: "Bathinda (as recorded)" }]);
+  assert.deepEqual(await tailSent("/elections/india/mp/?s=IN-PB"),
+    [INDIA, { label: "Punjab", href: "/elections/india/state/?s=IN-PB" }, { label: "No such seat" }]);
+  // a state regions.json does not know is no state, as on the page
+  assert.deepEqual(await tailSent("/elections/india/mp/?s=IN-XX&c=nowhere"), [INDIA, { label: "No such state" }]);
+  // a map that could not be read decides nothing: the seat stands as its key
+  assert.deepEqual(await tailSent("/elections/india/mp/?s=IN-GA&c=northgoa"),
+    [INDIA, { label: "Goa", href: "/elections/india/state/?s=IN-GA" }, { label: "northgoa" }]);
+  // a Lok Sabha record names the seat ahead of the geometry, as on the page
+  assert.deepEqual(await tailSent("/elections/india/mp/?s=IN-PB&c=bathinda"),
+    [INDIA, { label: "Punjab", href: "/elections/india/state/?s=IN-PB" }, { label: "Bathinda (as recorded)" }]);
+  // the seat as the address spells it resolves through the same fold as on the page
+  assert.deepEqual(await tailSent("/elections/india/mp/?s=IN-JK&c=Anantnag-Rajouri"),
+    [INDIA, { label: "Jammu & Kashmir", href: "/elections/india/state/?s=IN-JK" }, { label: "Anantnag-Rajouri" }]);
   // a state coverage.json does not list has no assembly lookup, so the key stands
   assert.deepEqual(await tailSent("/elections/india/mla/?s=IN-UP&c=behat"),
     [INDIA, { label: "Uttar Pradesh", href: "/elections/india/state/?s=IN-UP" }, { label: "behat" }]);
@@ -444,8 +460,13 @@ test("crumbs follow the pages' own defaults and fallbacks", async () => {
 test("a query that is not a state code reads no state file", () => {
   assert.deepEqual(tailFiles(tailQuery(new URL("https://x/elections/india/mp/?s=../../x&c=y"))), ["regions.json"]);
   assert.deepEqual(tailFiles(tailQuery(new URL("https://x/elections/india/mla/?s=IN-UP%2F..&c=y"))), ["regions.json"]);
+  // the seat is folded into a key before it names a file: letters and digits only, never a path
   assert.deepEqual(tailFiles(tailQuery(new URL("https://x/elections/india/mp/?s=IN-UP&c=..%2F..%2Fx"))),
-    ["regions.json", "geo/ls/IN-UP.json"], "a seat that is not a key reads no record");
+    ["regions.json", "geo/ls/IN-UP.json", "parliament/IN-UP/x.json"]);
+  assert.deepEqual(tailFiles(tailQuery(new URL("https://x/elections/india/mp/?s=IN-UP&c=..%2F.."))),
+    ["regions.json", "geo/ls/IN-UP.json"], "a seat no key can be made of reads no record");
+  assert.deepEqual(tailFiles(tailQuery(new URL("https://x/elections/india/mp/?s=IN-UP"))),
+    ["regions.json", "geo/ls/IN-UP.json"], "a state named with no seat reads no record");
   assert.equal(tailQuery(new URL("https://x/elections/india/")), null);
   assert.equal(tailQuery(new URL("https://x/elections/india/data/x.json")), null);
   // with no data at all, the crumbs still name the page by its query
