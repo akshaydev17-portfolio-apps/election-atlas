@@ -119,9 +119,9 @@ def refusal(res):
     if 300 <= res.status < 400 and host.endswith('.cloudflareaccess.com'):
         return ('the sign-in gate did not let the request through (a redirect to the Access login): '
                 'the service token is not set, is wrong, or is not admitted by the app\'s Service Auth policy')
-    if res.status == 403 and res.headers.get('x-site-shell') is None:
+    if res.status in (401, 403) and res.headers.get('x-site-shell') is None:
         mitigated = res.headers.get('cf-mitigated')
-        return ('answered 403 before the Worker' + (f' (cf-mitigated: {mitigated})' if mitigated else '')
+        return (f'answered {res.status} before the Worker' + (f' (cf-mitigated: {mitigated})' if mitigated else '')
                 + ': Cloudflare refused this client or its service token')
     if res.status == 0:
         return f'no answer ({res.text})'

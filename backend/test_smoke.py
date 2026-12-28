@@ -233,6 +233,14 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('answered 403 before the Worker (cf-mitigated: challenge)', out)
 
+    def test_a_wrong_token_answered_401_fails_at_once_and_names_the_token(self):
+        # The hosted gate answers a token it does not know with 401 and no redirect.
+        d = self.deployment(answers={'/elections/india/': (401, {}, b'')})
+        code, out = self.run_smoke(d.base, '--shell', 'preprod', '--wait', '1', environ=TOKEN)
+        self.assertEqual(code, 1)
+        self.assertIn('answered 401 before the Worker: Cloudflare refused this client or its service token', out)
+        self.assertEqual(len(d.seen), 1, 'a refused token is not waited on')
+
     def test_a_host_that_does_not_answer_fails(self):
         d = self.deployment()
         d.close()
