@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Prove migration 0003 changes nothing India's pages read.
+"""Prove migration 0003 and every later one change nothing India's pages read.
 
     python3 backend/d1/migration_proof.py --data <atlas data dir> --work <scratch dir> [--fresh d1.sqlite]
 
 Builds a copy of D1 as it is before the migration (migrations 0001 and 0002, then
-the import with the columns it wrote then), applies 0003 to a copy of that in one
-transaction with foreign keys on, as D1 does, and fails unless all of these hold:
+the import with the columns it wrote then), applies 0003 and every later migration
+to a copy of that, each in one transaction with foreign keys on, as D1 does, and
+fails unless all of these hold:
 
-  1. the migration applies, `PRAGMA foreign_key_check` is empty and
+  1. every migration applies, `PRAGMA foreign_key_check` is empty and
      `PRAGMA integrity_check` says ok;
   2. every row of every table that existed before is still there with the values
      it had (ids included), in the columns it had;
@@ -21,7 +22,7 @@ transaction with foreign keys on, as D1 does, and fails unless all of these hold
      rows and the same /elections country list, so the database D1 becomes is the
      one CI tests.
 
-The row counts it prints are the ones the migration rewrites.
+The row counts it prints are the ones 0003 rewrites.
 """
 import argparse
 import json
@@ -102,6 +103,8 @@ def prove(data, work, overlay=None, registry=None, fresh=None, migration=None):
         shutil.rmtree(work)
     work.mkdir(parents=True)
     migration = Path(migration) if migration else migrations.DIR / MIGRATION
+    applied = [migration] + [p for p in migrations.files() if p.name > MIGRATION]
+    names = ', '.join(p.name for p in applied)
     before_db, after_db = work / 'before.sqlite', work / 'after.sqlite'
     failures = []
 
@@ -110,18 +113,19 @@ def prove(data, work, overlay=None, registry=None, fresh=None, migration=None):
     before = sqlite3.connect(before_db)
     print(f'before {migration.name}: {sum(len(rows(before, t, columns(before, t))) for t in tables(before))} rows '
           f'in {len(tables(before))} tables')
-    print('rebuilt by the migration: ' + ', '.join(
+    print(f'rebuilt by {migration.name}: ' + ', '.join(
         f'{t} {before.execute(f"SELECT count(*) FROM {t}").fetchone()[0]}' for t in REBUILT)
         + f'; party rows given a country: {before.execute("SELECT count(*) FROM party").fetchone()[0]}')
 
-    # 1. applies in one transaction, foreign keys on
+    # 1. each applies in one transaction, foreign keys on
     after = sqlite3.connect(after_db)
-    try:
-        migrations.apply(after, migration)
-    except sqlite3.Error as e:
-        before.close()
-        after.close()
-        return [f'{migration.name} does not apply to the import (rolled back): {e}']
+    for path in applied:
+        try:
+            migrations.apply(after, path)
+        except sqlite3.Error as e:
+            before.close()
+            after.close()
+            return [f'{path.name} does not apply to the import (rolled back): {e}']
     after.commit()
     bad = after.execute('PRAGMA foreign_key_check').fetchall()
     if bad:
@@ -129,7 +133,7 @@ def prove(data, work, overlay=None, registry=None, fresh=None, migration=None):
     integrity = [r[0] for r in after.execute('PRAGMA integrity_check')]
     if integrity != ['ok']:
         failures.append(f'integrity_check: {integrity[:3]}')
-    print(f'{migration.name} applied in one transaction: {after.total_changes} row changes; '
+    print(f'{names} applied, each in one transaction: {after.total_changes} row changes; '
           f'foreign_key_check {"empty" if not bad else "NOT EMPTY"}; integrity_check {", ".join(integrity[:1])}')
 
     # 2. every row that was there is still there, unchanged
@@ -139,7 +143,7 @@ def prove(data, work, overlay=None, registry=None, fresh=None, migration=None):
         if t not in tables(after):
             failures.append(f'table {t} is gone')
         elif rows(before, t, cols) != rows(after, t, cols):
-            failures.append(f'table {t}: rows differ after the migration')
+            failures.append(f'table {t}: rows differ after the migrations')
         else:
             kept += len(rows(before, t, cols))
     print(f'rows unchanged in the columns they had: {kept}')

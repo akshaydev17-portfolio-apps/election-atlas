@@ -148,6 +148,8 @@ jobs:
               (SELECT count(*) FROM party WHERE country IS NULL) AS parties_without_a_country,
               (SELECT count(*) FROM term WHERE provenance <> 'published')
                 + (SELECT count(*) FROM contest WHERE provenance <> 'published')
+                + (SELECT count(*) FROM allocation WHERE provenance <> 'published')
+                + (SELECT count(*) FROM contest_round WHERE provenance <> 'published')
                 + (SELECT count(*) FROM document WHERE provenance <> 'published') AS not_published"
 
       # D1's own check that no row names a row that is not there, after whatever

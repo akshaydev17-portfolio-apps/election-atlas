@@ -13,8 +13,9 @@ A country is listed only when both hold:
   * its country page exists in the assembled site: <site>/elections/<slug>/index.html.
 
 Nothing else decides which countries show: there is no hand-kept list, and no
-country, house or electoral system is named here. One query shape reads every
-country's latest result:
+country or house is named here. One query shape reads every country's latest
+result, its seats under any electoral system and its votes where each voter casts
+one ballot:
 
   * seats per party are the members returned at the general election
     (seat_holding began_by 'general'), and, for a contest whose seats were
@@ -25,6 +26,11 @@ country's latest result:
   * votes per party are each general contest's party totals where the source
     prints them, else its candidates' votes, a seat returned unopposed left out;
     a share is the party's votes over every vote polled (NOTA included);
+  * where the general contests fill seats of more than one tier (a constituency
+    ballot and a list ballot), the two ballots do not add up to a published
+    figure and nothing here chooses between them: votesPolled, votes and share
+    are null, and votes break no tie in seats. The page builder has no wording
+    for a card without votes yet, so it stops on one rather than print a number;
   * the source is the one the counted rows cite.
 
 India's card is what the national page derives from the files export.py writes.
@@ -81,6 +87,10 @@ VOTES = '''
                          THEN 'party' ELSE 'candidate' END
     GROUP BY k.party_code'''
 
+TIERS = '''
+    SELECT COUNT(DISTINCT s.tier) FROM contest c JOIN seat s ON s.id = c.seat_id
+    WHERE c.term_id = :term AND c.seq = 0'''
+
 # The party that won each single-member seat the atlas can draw (it has a geometry key).
 WINNERS = '''
     SELECT s.geo_uid, sh.party_code
@@ -99,13 +109,17 @@ ROLLUP_SOURCE = '''SELECT source_id FROM region_tally WHERE term_id = :term
 
 def result(con, term_id):
     """A general election's seats: ({party: [seats, votes]}, total seats, source id,
-    {geometry key: winning party} or None), or None when D1 holds no seats for it."""
+    {geometry key: winning party} or None), or None when D1 holds no seats for it.
+    Every party's votes are None when voters cast more than one ballot."""
     term = {'term': term_id}
     seats = dict(con.execute(SEATS, term).fetchall())
     if seats:
-        party = {code: [n, 0] for code, n in seats.items()}
-        for code, votes in con.execute(VOTES, term):
-            party.setdefault(code, [0, 0])[1] = votes
+        if con.execute(TIERS, term).fetchone()[0] > 1:
+            party = {code: [n, None] for code, n in seats.items()}
+        else:
+            party = {code: [n, 0] for code, n in seats.items()}
+            for code, votes in con.execute(VOTES, term):
+                party.setdefault(code, [0, 0])[1] = votes
         winners = dict(sorted(con.execute(WINNERS, term).fetchall()))
         return party, sum(seats.values()), con.execute(CONTEST_SOURCE, term).fetchone()[0], winners or None
     party = {code: [n, votes] for code, n, votes in con.execute(ROLLUP, term)}
@@ -117,8 +131,9 @@ def result(con, term_id):
 
 def headline(con, party, total, n=2):
     """The top `n` parties by seats (most votes breaks a tie), as the national page ranks them."""
-    votes_polled = sum(v for _s, v in party.values())
-    ranked = sorted(((code, s, v) for code, (s, v) in party.items() if s > 0), key=lambda r: (-r[1], -r[2], r[0]))[:n]
+    votes = [v for _s, v in party.values()]
+    votes_polled = None if None in votes else sum(votes)
+    ranked = sorted(((code, s, v) for code, (s, v) in party.items() if s > 0), key=lambda r: (-r[1], -(r[2] or 0), r[0]))[:n]
     top = []
     for code, s, v in ranked:
         row = con.execute('SELECT name, colour FROM party WHERE code = ?', (code,)).fetchone()

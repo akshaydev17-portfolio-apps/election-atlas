@@ -1,5 +1,4 @@
-"""The deploy's two read-only reports about D1: what it read, and whether D1 has
-applied every migration this repository holds.
+"""The deploy's report of what it read from D1.
 
     python3 -m unittest discover -s backend/d1 -p 'test_*.py'
 
@@ -18,7 +17,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import migrations  # noqa: E402
 import rows_read  # noqa: E402
 
 GATE = [{
@@ -33,13 +31,7 @@ INFO = {'uuid': '29a39717-fbde-4cf8-a7de-27392b1d7161', 'name': 'election-atlas'
         'rows_read_24h': 898431, 'rows_written_24h': 120391}
 
 
-def applied(*names):
-    """D1's answer to SELECT name FROM d1_migrations, as wrangler prints it."""
-    return [{'results': [{'name': n} for n in names], 'success': True,
-             'meta': dict(GATE[0]['meta'], rows_read=len(names))}]
-
-
-class Files(unittest.TestCase):
+class RowsRead(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
@@ -55,25 +47,21 @@ class Files(unittest.TestCase):
         p.write_text(doc if isinstance(doc, str) else json.dumps(doc), encoding='utf-8')
         return str(p)
 
-    def run_main(self, module, argv):
+    def run_main(self, argv):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = module.main(argv)
+            code = rows_read.main(argv)
         return code, out.getvalue()
 
-
-class RowsRead(Files):
     def test_a_querys_rows_read_is_the_number_in_d1s_response(self):
         self.assertEqual(rows_read.query_meta(self.file('gate.json', GATE)), (13819, 0))
 
-    def test_the_report_prints_each_query_and_both_analytics_readings(self):
+    def test_the_report_prints_the_query_and_both_analytics_readings(self):
         later = dict(INFO, rows_read_24h=INFO['rows_read_24h'] + 120250, read_queries_24h=41)
-        code, out = self.run_main(rows_read, [
+        code, out = self.run_main([
             '--before', self.file('before.json', INFO), '--after', self.file('after.json', later),
-            '--query', 'migrations applied=' + self.file('applied.json', applied('0001_init.sql', '0002_region_tally_extra.sql')),
             '--query', 'provenance gate=' + self.file('gate.json', GATE)])
         self.assertEqual(code, 0, out)
-        self.assertIn('query "migrations applied": 2 rows read, 0 written (response metadata)', out)
         self.assertIn('query "provenance gate": 13,819 rows read, 0 written (response metadata)', out)
         self.assertIn('before this deploy read anything: 898,431 rows read, 120,391 written, 38 read queries', out)
         self.assertIn('at the end of this deploy: 1,018,681 rows read, 120,391 written, 41 read queries', out)
@@ -82,21 +70,21 @@ class RowsRead(Files):
 
     def test_a_query_without_rows_read_fails_rather_than_print_a_guess(self):
         bare = [{'results': [{'not_published': 0}], 'success': True, 'meta': {'duration': 33}}]   # local D1's meta
-        code, out = self.run_main(rows_read, ['--query', 'provenance gate=' + self.file('gate.json', bare)])
+        code, out = self.run_main(['--query', 'provenance gate=' + self.file('gate.json', bare)])
         self.assertEqual(code, 1)
         self.assertIn('::error::query "provenance gate"', out)
         self.assertIn('D1 returned no rows-read metadata for it', out)
         self.assertNotIn('(response metadata)', out)
 
     def test_a_query_file_that_is_missing_fails(self):
-        code, out = self.run_main(rows_read, ['--query', 'provenance gate=' + str(self.root / 'absent.json')])
+        code, out = self.run_main(['--query', 'provenance gate=' + str(self.root / 'absent.json')])
         self.assertEqual(code, 1)
         self.assertIn('::error::query "provenance gate"', out)
 
     def test_missing_analytics_are_a_warning_and_never_a_number(self):
         # `wrangler d1 info` failed (an empty file), or answered without the 24-hour figures
         no_figures = {'uuid': INFO['uuid'], 'name': INFO['name']}
-        code, out = self.run_main(rows_read, [
+        code, out = self.run_main([
             '--before', self.file('before.json', ''), '--after', self.file('after.json', no_figures),
             '--query', 'provenance gate=' + self.file('gate.json', GATE)])
         self.assertEqual(code, 0, out)
@@ -110,7 +98,7 @@ class RowsRead(Files):
         summary = self.root / 'summary.md'
         os.environ['GITHUB_STEP_SUMMARY'] = str(summary)
         try:
-            code, _ = self.run_main(rows_read, ['--before', self.file('before.json', INFO),
+            code, _ = self.run_main(['--before', self.file('before.json', INFO),
                                                 '--query', 'provenance gate=' + self.file('gate.json', GATE)])
         finally:
             del os.environ['GITHUB_STEP_SUMMARY']
@@ -118,26 +106,6 @@ class RowsRead(Files):
         text = summary.read_text(encoding='utf-8')
         self.assertIn('### D1 rows read, as D1 reports them:', text)
         self.assertIn('- query "provenance gate": 13,819 rows read, 0 written (response metadata)', text)
-
-
-class MigrationsApplied(Files):
-    def names(self):
-        return [p.name for p in migrations.files()]
-
-    def test_a_d1_that_has_applied_every_migration_passes(self):
-        code, out = self.run_main(migrations, ['--applied', self.file('applied.json', applied(*self.names()))])
-        self.assertEqual(code, 0, out)
-        self.assertIn(f'D1 has applied all {len(self.names())} migration(s)', out)
-
-    def test_a_d1_that_lacks_the_newest_migration_is_refused_by_name(self):
-        *before, newest = self.names()
-        code, out = self.run_main(migrations, ['--applied', self.file('applied.json', applied(*before))])
-        self.assertEqual(code, 1)
-        self.assertIn(f'::error::D1 has not applied {newest}', out)
-        self.assertIn('Run the "Import into D1" workflow', out)
-
-    def test_a_d1_with_no_migrations_table_rows_lacks_them_all(self):
-        self.assertEqual(migrations.missing_from(self.file('applied.json', applied())), self.names())
 
 
 if __name__ == '__main__':

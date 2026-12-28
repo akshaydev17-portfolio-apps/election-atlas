@@ -2,7 +2,7 @@
 """Print what a deploy read from D1, in D1's own numbers. Nothing here is estimated.
 
     python3 backend/d1/rows_read.py --before d1-info-before.json --after d1-info-after.json \\
-        --query 'migrations applied=d1-migrations.json' --query 'provenance gate=d1-gate.json'
+        --query 'provenance gate=d1-gate.json'
 
 Two kinds of figure, both from D1:
 

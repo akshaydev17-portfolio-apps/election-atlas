@@ -45,7 +45,7 @@ checks the registry's shape and that both gates read it.
     `manifest.json` never say "synthetic"
   - the removed dummy files never come back, by path or by bytes
   - with `--db <SQLite copy of D1>`: every fact row is published and names an
-    existing source, every source is a registered publisher on one of its https
+    existing source, no other row names a source that does not exist, every source is a registered publisher on one of its https
     hosts with a sha256 and a fetched_at, and D1's own publisher allow-list (the
     `publisher` table) is exactly the registry's publishers, each with the
     registry's country, name, hosts, licence, licence_url and licence_checked

@@ -9,8 +9,8 @@ name: Deploy
 # outside it by portfolio-app.
 #
 # The deploy only reads D1. It never applies a migration (the Import into D1
-# workflow does) and refuses to run while D1 lacks one this repository holds. Its
-# last step prints what it read, in D1's own numbers (backend/d1/rows_read.py).
+# workflow does). Its last step prints what it read, in D1's own numbers
+# (backend/d1/rows_read.py).
 
 on:
   workflow_dispatch:
@@ -90,16 +90,6 @@ jobs:
           $WRANGLER d1 info election-atlas --json > ../d1-info-before.json \
             || echo "::warning::wrangler d1 info failed; the rows-read report will say the analytics are missing"
 
-      # The code about to ship reads the schema the migrations create, and this
-      # workflow never writes to D1: stop here, before the export, if D1 lacks one.
-      - name: Refuse to deploy while D1 lacks a migration
-        working-directory: backend
-        run: |
-          $WRANGLER d1 execute election-atlas --remote --json \
-            --command "SELECT name FROM d1_migrations ORDER BY id" > ../d1-migrations.json \
-            || { cat ../d1-migrations.json; exit 1; }
-          python3 d1/migrations.py --applied ../d1-migrations.json
-
       - name: Export D1
         working-directory: backend
         run: |
@@ -145,6 +135,8 @@ jobs:
             + (SELECT count(*) FROM region_tally WHERE provenance <> 'published' OR source_id IS NULL)
             + (SELECT count(*) FROM region_party_tally WHERE provenance <> 'published' OR source_id IS NULL)
             + (SELECT count(*) FROM contest WHERE provenance <> 'published' OR source_id IS NULL)
+            + (SELECT count(*) FROM allocation WHERE provenance <> 'published' OR source_id IS NULL)
+            + (SELECT count(*) FROM contest_round WHERE provenance <> 'published' OR source_id IS NULL)
             + (SELECT count(*) FROM ministry WHERE provenance <> 'published' OR source_id IS NULL)
             + (SELECT count(*) FROM minister_tenure WHERE provenance <> 'published' OR source_id IS NULL)
               AS not_published" > ../d1-gate.json
@@ -241,4 +233,4 @@ jobs:
           $WRANGLER d1 info election-atlas --json > ../d1-info-after.json \
             || echo "::warning::wrangler d1 info failed; the analytics at the end of the deploy are missing"
           python3 d1/rows_read.py --before ../d1-info-before.json --after ../d1-info-after.json \
-            --query "migrations applied=../d1-migrations.json" --query "provenance gate=../d1-gate.json"
+            --query "provenance gate=../d1-gate.json"

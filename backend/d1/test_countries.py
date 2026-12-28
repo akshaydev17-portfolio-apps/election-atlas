@@ -17,7 +17,9 @@ migrations, each under its own published source:
 
 The two countries beside India are here to show that the one query reads a
 country it has never heard of; neither is in the atlas, and their publishers
-exist only in these test databases, not in any countries/<CC>/sources.json.
+exist only in these test databases, not in any countries/<CC>/sources.json. Their
+rows replace any a migration writes. The one fixture that is not an excerpt is the
+two-ballot house of `add_two_ballots`, whose country code (ZZ) is no country's.
 
 IndiasCardFromTheImport pins India's real card. It needs the whole local import
 (ATLAS_D1=<d1.sqlite>, as CI builds it and as the deploy exports it from D1) and
@@ -121,8 +123,8 @@ GB_PARTIES = [('GB:Lab', 'Labour'), ('GB:Con', 'Conservative'), ('GB:RUK', 'Refo
 
 def add_united_kingdom(con):
     """First past the post, candidates only: no party totals, no geometry, no result file."""
-    con.execute("INSERT INTO country (code, name, slug) VALUES ('GB', 'United Kingdom', 'united-kingdom')")
-    con.execute("INSERT INTO publisher (id, country, name, hosts, licence, licence_url, licence_checked) VALUES "
+    con.execute("INSERT OR REPLACE INTO country (code, name, slug) VALUES ('GB', 'United Kingdom', 'united-kingdom')")
+    con.execute("INSERT OR REPLACE INTO publisher (id, country, name, hosts, licence, licence_url, licence_checked) VALUES "
                 "('gb-parliament', 'GB', 'UK Parliament', '[\"electionresults.parliament.uk\"]', "
                 "'open-parliament-licence', NULL, NULL)")
     con.execute(SOURCE, SRC_GB)
@@ -152,8 +154,8 @@ US_2024 = [
 def add_united_states(con):
     """An electoral college: each state is one at-large seat whose magnitude is its
     electoral votes, and the published allocation says which party they went to."""
-    con.execute("INSERT INTO country (code, name, slug) VALUES ('US', 'United States', 'united-states')")
-    con.execute("INSERT INTO publisher (id, country, name, hosts, licence, licence_url, licence_checked) VALUES "
+    con.execute("INSERT OR REPLACE INTO country (code, name, slug) VALUES ('US', 'United States', 'united-states')")
+    con.execute("INSERT OR REPLACE INTO publisher (id, country, name, hosts, licence, licence_url, licence_checked) VALUES "
                 "('us-fec', 'US', 'Federal Election Commission', '[\"fec.gov\"]', 'us-government-work', NULL, NULL)")
     con.execute(SOURCE, SRC_US)
     con.execute(REGION, ('US', 'US', 'United States', 'nation'))
@@ -167,6 +169,24 @@ def add_united_states(con):
         con.execute(CONTEST, (sid, 200, sid, i, name, 20))
         con.executemany(CANDIDACY, [(sid, 'candidate', j, p, c, v) for j, (p, c, v) in enumerate(rows)])
         con.execute(ALLOCATION, (sid, to, votes, 20))
+    con.commit()
+
+
+def add_two_ballots(con):
+    """100 voters, two ballots each: a constituency (A 60, B 40) that A won, and a
+    list district (A 30, B 70) whose one seat went to B."""
+    con.execute("INSERT INTO country (code, name, slug) VALUES ('ZZ', 'Two Ballots', 'two-ballots')")
+    con.execute(REGION, ('ZZ', 'ZZ', 'Two Ballots', 'nation'))
+    con.execute(HOUSE, ('ZZ:lower', 'lower', 'ZZ', 'Lower House', 'parallel', 1))
+    con.executemany(PARTY, [('ZZ:A', 'A', None, 0, 'ZZ'), ('ZZ:B', 'B', None, 0, 'ZZ')])
+    con.execute(TERM, (300, 'ZZ:lower', 2024, None, 1))
+    con.execute(SEAT, (301, 'ZZ:lower', 'ZZ', '1', 'District', None, 2024, 1, 'district'))
+    con.execute(SEAT, (302, 'ZZ:lower', 'ZZ', 'L1', 'List', None, 2024, 1, 'list'))
+    con.executemany(CONTEST, [(301, 300, 301, 0, 'District', 1), (302, 300, 302, 1, 'List', 1)])
+    con.executemany(CANDIDACY, [(301, 'candidate', 0, 'ZZ:A', 'a', 60), (301, 'candidate', 1, 'ZZ:B', 'b', 40),
+                                (302, 'party', 0, 'ZZ:B', '', 70), (302, 'party', 1, 'ZZ:A', '', 30)])
+    con.execute(HOLDING, (301, 301, 300, 'a', 'ZZ:A', 301))
+    con.execute(ALLOCATION, (302, 'ZZ:B', 1, 1))
     con.commit()
 
 
@@ -185,11 +205,16 @@ class Derive(unittest.TestCase):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text('<!DOCTYPE html>')
 
+    def assertNotListed(self, why):
+        listed, skipped = countries.derive(self.db, self.site)
+        self.assertEqual(listed, [])
+        self.assertEqual(dict(skipped)['IN'], why)
+
     def test_a_nation_with_a_published_result_and_a_page_is_listed_from_its_latest_election(self):
         database(self.db).close()
         self.page('india')
         listed, skipped = countries.derive(self.db, self.site)
-        self.assertEqual(skipped, [])
+        self.assertNotIn('IN', dict(skipped))
         self.assertEqual([c['code'] for c in listed], ['IN'])
         india = listed[0]
         self.assertEqual((india['name'], india['slug']), ('India', 'india'))
@@ -209,9 +234,7 @@ class Derive(unittest.TestCase):
 
     def test_without_its_country_page_a_nation_is_not_listed(self):
         database(self.db).close()
-        listed, skipped = countries.derive(self.db, self.site)
-        self.assertEqual(listed, [])
-        self.assertEqual(skipped, [('IN', 'no country page at /elections/india/')])
+        self.assertNotListed('no country page at /elections/india/')
 
     def test_a_region_rollup_is_the_headline_when_no_constituency_file_exists(self):
         database(self.db, pc=False).close()
@@ -228,14 +251,14 @@ class Derive(unittest.TestCase):
     def test_a_nation_without_a_published_national_result_is_not_listed(self):
         database(self.db, pc=False, rollup=False).close()
         self.page('india')
-        self.assertEqual(countries.derive(self.db, self.site), ([], [('IN', 'no published national result in D1')]))
+        self.assertNotListed('no published national result in D1')
 
     def test_states_are_never_countries(self):
         # no national house: India's states and their pages list nothing, India included
         database(self.db, nation=False).close()
         for slug in ('india', 'andhra-pradesh', 'jammu-and-kashmir'):
             self.page(slug)
-        self.assertEqual(countries.derive(self.db, self.site), ([], [('IN', 'no published national result in D1')]))
+        self.assertNotListed('no published national result in D1')
 
     def test_a_house_that_is_not_national_is_never_a_countrys_card(self):
         con = database(self.db)
@@ -243,7 +266,7 @@ class Derive(unittest.TestCase):
         con.commit()
         con.close()
         self.page('india')
-        self.assertEqual(countries.derive(self.db, self.site), ([], [('IN', 'no published national result in D1')]))
+        self.assertNotListed('no published national result in D1')
 
     def test_a_declared_result_waits_for_certification(self):
         con = database(self.db)
@@ -272,7 +295,7 @@ class Derive(unittest.TestCase):
         for slug in ('india', 'united-kingdom'):
             self.page(slug)
         listed, skipped = countries.derive(self.db, self.site)
-        self.assertEqual(skipped, [])
+        self.assertTrue({'IN', 'GB'}.isdisjoint(dict(skipped)))
         self.assertEqual([c['code'] for c in listed], ['IN', 'GB'])       # A to Z by name
         uk = listed[1]
         self.assertEqual((uk['name'], uk['slug']), ('United Kingdom', 'united-kingdom'))
@@ -294,13 +317,25 @@ class Derive(unittest.TestCase):
         con.close()
         self.page('united-states')
         (us,), skipped = countries.derive(self.db, self.site)
-        self.assertEqual(skipped, [('IN', 'no country page at /elections/india/')])
+        self.assertEqual(dict(skipped)['IN'], 'no country page at /elections/india/')
         e = us['election']
         self.assertEqual((e['year'], e['house'], e['unit'], e['total']), (2024, 'President', 'electoral votes', 6))
         self.assertEqual([(t['code'], t['seats'], t['votes']) for t in e['top']],
                          [('US:R', 3, 192633 + 119395), ('US:D', 3, 69527 + 235791)])
         self.assertEqual(e['source'], {'publisher': 'Federal Election Commission', 'url': SRC_US[2]})
         self.assertIsNone(us['seats'])
+
+    def test_two_ballots_a_voter_show_seats_and_no_votes(self):
+        con = database(self.db)
+        add_two_ballots(con)
+        con.close()
+        self.page('two-ballots')
+        (card,), _ = countries.derive(self.db, self.site)
+        e = card['election']
+        self.assertEqual((e['total'], e['votesPolled']), (2, None))
+        # one seat each: A leads by code, though B has more votes over the two ballots
+        self.assertEqual([(t['code'], t['seats'], t['votes'], t['share']) for t in e['top']],
+                         [('ZZ:A', 1, None, None), ('ZZ:B', 1, None, None)])
 
     def test_an_allocated_contest_is_counted_once_when_its_members_are_held_too(self):
         # Aruku returned one member, YSRCP's: stated as an allocation as well, it is still one seat
@@ -340,10 +375,8 @@ class IndiasCardFromTheImport(unittest.TestCase):
             page = Path(site) / 'elections' / 'india' / 'index.html'
             page.parent.mkdir(parents=True)
             page.write_text('<!DOCTYPE html>')
-            listed, skipped = countries.derive(ATLAS_D1, site)
-        self.assertEqual(skipped, [])
-        self.assertEqual([c['code'] for c in listed], ['IN'])
-        india = listed[0]
+            listed, _skipped = countries.derive(ATLAS_D1, site)
+        (india,) = [c for c in listed if c['code'] == 'IN']
         self.assertEqual((india['name'], india['slug']), ('India', 'india'))
         self.assertEqual(india['election'], {
             'year': 2024, 'label': '18th Lok Sabha', 'house': 'Lok Sabha', 'unit': 'seats',
