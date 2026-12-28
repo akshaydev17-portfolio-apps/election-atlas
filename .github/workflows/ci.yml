@@ -184,11 +184,12 @@ jobs:
 
       # The MP page sweep (frontend/sweep/mp-pages.mjs) over the assembled site:
       # all 36 state pages, each of the 543 seat links they give opened and
-      # drawing its own seat, and in every state an address that names no seat
-      # saying so and listing the state's seats. Then the sweep against broken
-      # stand-ins (it must fail on each) and a stand-in sign-in gate (the
-      # service token must reach the base URL's host and no other). The same
-      # sweep is run by hand against a deployed host (README, "The MP page sweep").
+      # drawing its own seat, in every state an address that names no seat
+      # saying so and listing the state's seats, and each renamed address
+      # opening its seat. Then the sweep against broken stand-ins (it must fail
+      # on each) and a stand-in sign-in gate (the service token must reach the
+      # base URL's host and no other). deploy.yml runs the same sweep against
+      # pre-prod after every deploy there (README, "The MP page sweep").
       - name: Frontend — MP page sweep over the assembled site, and the sweep's own tests
         working-directory: frontend
         env:

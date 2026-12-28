@@ -100,6 +100,9 @@ export default function MpView() {
     let live = true;
     const q = parseQuery(location.search);
     setQuery(q);
+    // An address that was renamed (lib/mp.ts RENAMED_SEATS) opens the seat it
+    // was renamed to, and the address bar then shows that seat's own address.
+    if (q.text && fold(q.text) !== q.C) history.replaceState(null, '', pageURL('mp', { s: q.S, c: q.C }));
     loadMp(q).then(p => { if (live) setPage(p); });
     return () => { live = false; };
   }, []);

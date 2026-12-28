@@ -62,16 +62,28 @@ export type AcTopo = TopoWith<'acs', AcGeomProps>;
 /* ── the query ────────────────────────────────────────────────────────── */
 export const DEFAULT_SEAT = 'gorakhpur';
 
+/* Addresses the atlas itself gave a seat's page before the seat's files took
+   the map's spelling: each still opens that seat's page (parseQuery reads `from`
+   as `to`). Only an address that was renamed belongs here. A spelling the atlas
+   never linked is no seat, and the page says so; nothing is matched by likeness. */
+export const RENAMED_SEATS: readonly { state: string; from: string; to: string }[] = [
+  // the fund portal's spelling of Bathinda, which its two files were named by
+  { state: 'IN-PB', from: 'bhatinda', to: 'bathinda' },
+];
+
 /* ?s=IN-WB&c=krishnanagar. `text` is the seat as the address spells it and `C`
    that text folded into a seat key, so "Cooch Behar" and "coochbehar" name one
-   seat. The page's bare address shows Gorakhpur, Uttar Pradesh; an address that
-   names a state and no seat names no seat. */
+   seat; a renamed address gives the key it was renamed to. The page's bare
+   address shows Gorakhpur, Uttar Pradesh; an address that names a state and no
+   seat names no seat. */
 export function parseQuery(search: string): { S: string; C: string; text: string } {
   const qs = new URLSearchParams(search);
   const text = (qs.get('c') || '').trim();
+  const S = (qs.get('s') || DEFAULT_STATE).toUpperCase();
+  const key = fold(text);
   return {
-    S: (qs.get('s') || DEFAULT_STATE).toUpperCase(),
-    C: text ? fold(text) : qs.get('s') ? '' : DEFAULT_SEAT,
+    S,
+    C: text ? RENAMED_SEATS.find(r => r.state === S && r.from === key)?.to ?? key : qs.get('s') ? '' : DEFAULT_SEAT,
     text,
   };
 }

@@ -2,13 +2,19 @@
 // Sweep every state page and every MP page of a deployed atlas, in a real browser.
 //
 //   npm --prefix frontend run sweep -- https://preprod.akshayprabhakant.com --out sweep.json
-//   npm --prefix frontend run sweep -- https://akshayprabhakant.com --expect named=542,fund=82,record=2,assembly=256,news=0
+//   npm --prefix frontend run sweep -- https://akshayprabhakant.com --expect states=36,links=543,opened=543
 //   npm --prefix frontend run sweep -- http://127.0.0.1:8788 --states IN-WB,IN-PB
+//
+// (node --experimental-strip-types sweep/mp-pages.mjs …: it reads the renamed
+// addresses from lib/mp.ts.)
 //
 //   <base>             the deployment's origin; the atlas is read at <base>/elections/india/
 //   --out <file>       write the full result as JSON (a relative path is taken from
 //                      the directory the command was typed in)
-//   --expect a=n,...   totals the sweep must find, any of: named, fund, record, assembly, news
+//   --summary <file>   append the counts, as a Markdown table, to this file (a
+//                      workflow gives $GITHUB_STEP_SUMMARY)
+//   --expect a=n,...   totals the sweep must find, any of: states, links, opened,
+//                      named, party, fund, record, assembly, news
 //   --states a,b       sweep these states only (totals and --expect then cover them alone)
 //   --concurrency <n>  pages open at once (default 4)
 //   CHROME_PATH        a Chrome or Chromium binary (default: the usual install paths)
@@ -18,24 +24,45 @@
 // What it does, in order:
 //
 //  1. The seats to expect come from this checkout's Lok Sabha maps (data/regions.json
-//     and data/geo/ls/{state}.json: 36 states and territories, 543 seats), never from
-//     the deployment under test.
+//     and data/geo/ls/{state}.json: 36 states and territories, 543 seats), and the
+//     assembly seats each is made of from its assembly maps (data/geo/ac), never
+//     from the deployment under test.
 //  2. Each state page is opened and its Lok Sabha map's links are read. The links must
 //     be exactly that state's seats: one per seat, none missing, none extra.
 //  3. Each link is opened at the address the state page gives it. The page must draw
 //     that seat (it says which seat it drew, by the map's id) and fetch nothing of the
-//     atlas's that fails. What each section shows is recorded, one record per seat, in
-//     the shape of the hand-run sweep of 2026-12-28: S, c, uid, name, ready, head,
-//     hero, fund, rec, ac, news, mlaLinks, len; and beside those what the record's
-//     text amounts to: named, hasFund, hasRec, hasNews.
+//     atlas's that fails, and list as many assembly seats as the assembly map gives
+//     the seat. What each section shows is recorded, one record per seat, in the shape
+//     of the hand-run sweep of 2026-12-28: S, c, uid, name, ready, head, hero, fund,
+//     rec, ac, news, mlaLinks, len; and beside those what the record's text amounts
+//     to: named, hasParty, hasFund, hasRec, hasNews.
 //  4. For each state one address that names no seat is opened (and, for West Bengal,
 //     ?c=krishnagar, which the map spells Krishnanagar). The page must say there is no
 //     such seat in that state, list the state's seats as the same links the state page
 //     gives, and draw no member and no other section.
+//  5. Each address that was renamed (lib/mp.ts RENAMED_SEATS: ?s=IN-PB&c=bhatinda) is
+//     opened. The page must draw the seat it was renamed to.
 //
-// It prints one row per state and the totals, then every failure. It exits 0 when
-// there is none, 1 when there is any, and 2 when it could not run (bad arguments, no
+// It prints one row per state and the totals, counted over the whole run: seat links
+// found, pages opened, and how many pages show a member's name, a party, the
+// development fund, the Parliament record, assembly seats and news. Then how long
+// the run took and how many requests reached the host, then every failure. A seat
+// with no fund record, Parliament record or news is counted and is no failure:
+// those sections are empty until their data is collected. It exits 0 when nothing
+// failed, 1 when anything did, and 2 when it could not run (bad arguments, no
 // browser, or the sign-in gate refused it).
+//
+// It needs a browser. The pages are a static export: every MP address is answered
+// with the same HTML, and the page's script then reads the address, fetches the
+// data and draws. A plain request would get a 200 and that same empty frame for a
+// real seat, for a seat with nothing collected and for a seat that does not exist,
+// and it would see no seat link at all, since the state page draws its map in
+// script too.
+//
+// It reads our own host, at most --concurrency pages at a time (4 unless told
+// otherwise), in one browser profile, so a file many pages share is downloaded
+// once and after that revalidated (a 304) where the host allows it. The README's
+// "The MP page sweep" gives what a run was measured to cost.
 //
 // The pre-prod host is behind one Cloudflare Access app. With both token values set,
 // every request the browser makes to the base URL's own origin carries them as the
@@ -44,16 +71,17 @@
 // redirect's next hop included, so they cannot leave the host. Without them a gated
 // host redirects to its sign-in page, which the sweep reports as such and stops on.
 // It only reads pages: no form, no click that changes anything, no POST.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { RENAMED_SEATS } from '../lib/mp.ts';
 
 export const ATLAS = '/elections/india/';
 const DATA_DIR = fileURLToPath(new URL('../../data/', import.meta.url));
 const ACCESS_HEADERS = { CF_ACCESS_CLIENT_ID: 'cf-access-client-id', CF_ACCESS_CLIENT_SECRET: 'cf-access-client-secret' };
 const CHROME_PATHS = ['/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'];
-const TOTALS = ['named', 'fund', 'record', 'assembly', 'news'];
+const TOTALS = ['states', 'links', 'opened', 'named', 'party', 'fund', 'record', 'assembly', 'news'];
 // An address no seat is called, in any state.
 export const NO_SUCH_SEAT = 'zz-no-such-seat';
 // The owner's own example of a name the map spells another way (Krishnanagar).
@@ -77,16 +105,32 @@ export function headersFor(url, headers, origin, gate) {
   return same ? { ...out, ...gate } : out;
 }
 
-/** Every state and its Lok Sabha seats, from the committed maps: [{ S, state, seats: [{ uid, code, name }] }]. */
+/**
+ * Every state and its Lok Sabha seats, from the committed maps:
+ * [{ S, state, seats: [{ uid, code, name, acs }] }]. `acs` is how many assembly
+ * seats the state's assembly map puts in the seat, by the seat's number; 0 in a
+ * state with no assembly map (geo/ac/coverage.json lists the states that have one).
+ */
 export function expectedStates(dataDir = DATA_DIR) {
   const read = (rel) => JSON.parse(readFileSync(`${dataDir}/${rel}`, 'utf8'));
-  return read('regions.json').regions.map((r) => ({
-    S: r.code,
-    state: r.name,
-    seats: read(`geo/ls/${r.code}.json`).objects.pcs.geometries.map((g) => ({
-      uid: g.properties.unique_id, code: String(g.properties.ls_seat_code), name: g.properties.ls_seat_name,
-    })),
-  }));
+  const mapped = read('geo/ac/coverage.json').checked ?? {};
+  return read('regions.json').regions.map((r) => {
+    const within = new Map();
+    if (mapped[r.code]) {
+      for (const g of read(`geo/ac/${r.code}.json`).objects.acs.geometries) {
+        const code = String(g.properties.pcno);
+        within.set(code, (within.get(code) ?? 0) + 1);
+      }
+    }
+    return {
+      S: r.code,
+      state: r.name,
+      seats: read(`geo/ls/${r.code}.json`).objects.pcs.geometries.map((g) => ({
+        uid: g.properties.unique_id, code: String(g.properties.ls_seat_code), name: g.properties.ls_seat_name,
+        acs: within.get(String(g.properties.ls_seat_code)) ?? 0,
+      })),
+    };
+  });
 }
 
 /* ── what a page shows, read inside the page ──────────────────────────── */
@@ -123,6 +167,7 @@ const readSeatPage = (clip) => {
     mlaLinks: document.querySelectorAll('#ac-cross a').length,
     len: document.body.innerText.length,
     named: !!el('#p-face')?.firstElementChild,
+    hasParty: !!flat(el('#p-party')),
     hasFund: document.querySelectorAll('#fund .fstep').length > 0,
     hasRec: document.querySelectorAll('#ls-stats .ls-stat').length > 0,
     hasNews: !!news && !news.querySelector('.void'),
@@ -154,6 +199,7 @@ async function visit(run, url, ready, read, arg) {
         });
       }
       page.on('response', (r) => {
+        if (r.url().startsWith(`${run.origin}/`)) run.requests[r.fromCache() ? 'cached' : 'sent']++;
         if (r.status() >= 400 && r.url().startsWith(run.origin + ATLAS)) failed.push(`${r.status()} ${r.url().slice(run.origin.length)}`);
       });
       const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: run.timeout });
@@ -195,8 +241,11 @@ async function pool(items, n, task) {
 /* ── the sweep ────────────────────────────────────────────────────────── */
 
 /**
- * Sweep the atlas at `base`. Returns { base, at, states, seats, unknown, totals,
- * failures }; throws CannotRun when the gate refuses the browser.
+ * Sweep the atlas at `base`. Returns { base, at, states, seats, unknown, renamed,
+ * totals, run, failures }; throws CannotRun when the gate refuses the browser.
+ * `run` is what the sweep cost: { ms, pages, concurrency, requests: { sent, cached } },
+ * the requests being the answers the host's own origin gave, over the network or
+ * from the browser's cache.
  */
 export async function sweep({ base, browser, gate = {}, states = null, concurrency = 4, timeout = 30000, dataDir = DATA_DIR, log = () => {} }) {
   const origin = new URL(base).origin;
@@ -212,7 +261,8 @@ export async function sweep({ base, browser, gate = {}, states = null, concurren
   }
 
   const context = await browser.createBrowserContext();
-  const run = { origin, context, gate, timeout };
+  const run = { origin, context, gate, timeout, requests: { sent: 0, cached: 0 } };
+  const started = Date.now();
   try {
     // 2. the state pages, and the seat links each gives
     log(`state pages: ${expected.length}`);
@@ -246,13 +296,14 @@ export async function sweep({ base, browser, gate = {}, states = null, concurren
       if (!seen.ready) fail(where, `the page did not draw${seen.error ? ` (${seen.error})` : ''}`);
       else if (seen.loaded !== 'seat') fail(where, `the page drew no seat: ${seen.message || seen.title}`);
       else if (seen.seat !== s.uid) fail(where, `the page drew seat ${seen.seat}, not ${s.uid}`);
+      else if (seen.mlaLinks !== s.acs) fail(where, `the page lists ${seen.mlaLinks} assembly seats; the assembly map puts ${s.acs} in this seat`);
       for (const f of seen.failed ?? []) fail(where, `request failed: ${f}`);
       if (++done % 50 === 0) log(`  ${done} of ${linked.length}`);
       return {
         S: e.S, c, uid: s.uid, name: s.name, ready: !!seen.ready, opened,
         head: seen.head ?? '', hero: seen.hero ?? '', fund: seen.fund ?? '', rec: seen.rec ?? '', ac: seen.ac ?? '', news: seen.news ?? '',
         mlaLinks: seen.mlaLinks ?? 0, len: seen.len ?? 0,
-        named: !!seen.named, hasFund: !!seen.hasFund, hasRec: !!seen.hasRec, hasNews: !!seen.hasNews,
+        named: !!seen.named, hasParty: !!seen.hasParty, hasFund: !!seen.hasFund, hasRec: !!seen.hasRec, hasNews: !!seen.hasNews,
       };
     });
 
@@ -282,17 +333,39 @@ export async function sweep({ base, browser, gate = {}, states = null, concurren
       return { S, c, ready: !!seen.ready, message: seen.message ?? '', links: seen.seatLinks?.length ?? 0 };
     });
 
+    // 5. each renamed address, which must open the seat it was renamed to
+    const olds = RENAMED_SEATS.filter((r) => expected.some((e) => e.S === r.state));
+    log(`renamed addresses: ${olds.length}`);
+    const renamed = await pool(olds, concurrency, async ({ state: S, from, to }) => {
+      const i = expected.findIndex((x) => x.S === S);
+      const where = `renamed address ${S} ${from}`;
+      const link = [...statePages[i].byCode.values()].find((l) => new URL(l.href).searchParams.get('c') === to);
+      const seat = link && expected[i].seats.find((s) => s.code === link.code);
+      const seen = await visit(run, pageURL('mp', { s: S, c: from }), '.page[data-loaded]', readSeatPage, CLIP);
+      const opened = !!seat && seen.ready && seen.loaded === 'seat' && seen.seat === seat.uid;
+      if (!seat) fail(where, `the state page links no seat as "${to}", which this address was renamed to`);
+      else if (!seen.ready) fail(where, `the page did not draw${seen.error ? ` (${seen.error})` : ''}`);
+      else if (seen.loaded !== 'seat') fail(where, `the page drew no seat: ${seen.message || seen.title}`);
+      else if (seen.seat !== seat.uid) fail(where, `the page drew seat ${seen.seat}, not ${seat.uid} (${seat.name})`);
+      for (const f of seen.failed ?? []) fail(where, `request failed: ${f}`);
+      return { S, from, to, uid: seat?.uid ?? null, name: seat?.name ?? null, ready: !!seen.ready, opened };
+    });
+
     const count = (rows, key) => rows.filter((r) => r[key]).length;
     const tally = (rows) => ({
-      opened: count(rows, 'opened'), named: count(rows, 'named'), fund: count(rows, 'hasFund'), record: count(rows, 'hasRec'),
-      assembly: rows.filter((r) => r.mlaLinks > 0).length, news: count(rows, 'hasNews'),
+      opened: count(rows, 'opened'), named: count(rows, 'named'), party: count(rows, 'hasParty'), fund: count(rows, 'hasFund'),
+      record: count(rows, 'hasRec'), assembly: rows.filter((r) => r.mlaLinks > 0).length, news: count(rows, 'hasNews'),
     });
     const stateRows = statePages.map(({ byCode, ...st }) => ({ ...st, ...tally(seats.filter((r) => r.S === st.S)) }));
     const totals = {
       states: stateRows.length, stateSeats: stateRows.reduce((n, st) => n + st.seats, 0), links: stateRows.reduce((n, st) => n + st.links, 0),
       ...tally(seats),
     };
-    return { base: origin, at: new Date().toISOString(), states: stateRows, seats, unknown, totals, failures };
+    const cost = {
+      ms: Date.now() - started, pages: statePages.length + seats.length + unknown.length + renamed.length, concurrency,
+      requests: { ...run.requests },
+    };
+    return { base: origin, at: new Date().toISOString(), states: stateRows, seats, unknown, renamed, totals, run: cost, failures };
   } finally {
     await context.close().catch(() => {});
   }
@@ -303,36 +376,75 @@ export function unmet(totals, expect) {
   return Object.entries(expect).filter(([k, v]) => totals[k] !== v).map(([k, v]) => `total: ${k} is ${totals[k]}, expected ${v}`);
 }
 
-/** The printed report: one row per state, the totals, then every failure. */
-export function report(result, failures = result.failures) {
-  const cols = [['State or territory', 'state'], ['Seats', 'seats'], ['Links', 'links'], ['Opened', 'opened'], ['Names a member', 'named'],
-    ['Fund', 'fund'], ['Parliament record', 'record'], ['Assembly seats', 'assembly'], ['News', 'news']];
+/* The counts' columns: seat links found per state, pages opened, and what the opened pages show. */
+const COLUMNS = [['State or territory', 'state'], ['Seats', 'seats'], ['Seat links', 'links'], ['Pages opened', 'opened'],
+  ['Member name', 'named'], ['Party', 'party'], ['Development fund', 'fund'], ['Parliament record', 'record'],
+  ['Assembly seats', 'assembly'], ['News', 'news']];
+
+const countRows = (result) => {
   const t = result.totals;
-  const rows = [
-    ...result.states,
-    { state: 'All', seats: t.stateSeats, links: t.links, opened: t.opened, named: t.named, fund: t.fund, record: t.record, assembly: t.assembly, news: t.news },
-  ];
-  const widths = cols.map(([head, key]) => Math.max(head.length, ...rows.map((r) => String(r[key]).length)));
-  const line = (cells) => cells.map((c, i) => (i ? String(c).padStart(widths[i]) : String(c).padEnd(widths[i]))).join('  ');
+  return [...result.states, { ...t, state: 'All', seats: t.stateSeats }];
+};
+
+/* What the whole run found and cost, a line each. */
+function closing(result) {
+  const t = result.totals, cost = result.run;
   const said = result.unknown.filter((u) => /no Lok Sabha seat called/.test(u.message)).length;
+  const reopened = result.renamed.filter((r) => r.opened).length;
+  return [
+    `${t.states} state pages, ${t.links} seat links of ${t.stateSeats} seats, ${t.opened} opening their seat's page`,
+    `${said} of ${result.unknown.length} addresses that name no seat say so and list the state's seats`,
+    `${reopened} of ${result.renamed.length} renamed addresses open the seat they were renamed to`,
+    `${cost.pages} pages in ${(cost.ms / 1000).toFixed(1)} s, at most ${cost.concurrency} at a time; `
+      + `${cost.requests.sent} requests reached the host and ${cost.requests.cached} more were answered from the browser's cache`,
+  ];
+}
+
+/** The printed report: one row per state, the totals, what the run cost, then every failure. */
+export function report(result, failures = result.failures) {
+  const rows = countRows(result);
+  const widths = COLUMNS.map(([head, key]) => Math.max(head.length, ...rows.map((r) => String(r[key]).length)));
+  const line = (cells) => cells.map((c, i) => (i ? String(c).padStart(widths[i]) : String(c).padEnd(widths[i]))).join('  ');
   return [
     `sweep of ${result.base}${ATLAS} at ${result.at}`,
     '',
-    line(cols.map(([head]) => head)),
-    ...rows.map((r) => line(cols.map(([, key]) => r[key]))),
+    line(COLUMNS.map(([head]) => head)),
+    ...rows.map((r) => line(COLUMNS.map(([, key]) => r[key]))),
     '',
-    `${t.states} state pages, ${t.links} seat links of ${t.stateSeats} seats, ${t.opened} opening their seat's page`,
-    `${said} of ${result.unknown.length} addresses that name no seat say so and list the state's seats`,
+    ...closing(result),
     '',
     failures.length ? `${failures.length} failure${failures.length === 1 ? '' : 's'}:` : 'no failures',
     ...failures.map((f) => `  ${f}`),
   ].join('\n');
 }
 
+/** The same, as Markdown for a workflow's job summary. */
+export function summary(result, failures = result.failures) {
+  const cell = (v) => String(v).replace(/\|/g, '\\|');
+  const row = (cells) => `| ${cells.map(cell).join(' | ')} |`;
+  const rows = countRows(result);
+  return [
+    '### MP page sweep',
+    '',
+    `\`${result.base}${ATLAS}\` at ${result.at}: ${failures.length ? `**${failures.length} failure${failures.length === 1 ? '' : 's'}**` : 'no failures'}.`,
+    '',
+    ...closing(result).map((l) => `- ${l}`),
+    '',
+    'Counted over every page of the run. The last six columns are how many of a state\'s MP pages show that section; '
+      + 'a section with nothing collected yet is counted here and is not a failure.',
+    '',
+    row(COLUMNS.map(([head]) => head)),
+    `|${COLUMNS.map((_, i) => (i ? ' ---: ' : ' --- ')).join('|')}|`,
+    ...rows.map((r) => row(COLUMNS.map(([, key]) => (r.state === 'All' ? `**${r[key]}**` : r[key])))),
+    ...(failures.length ? ['', 'Failures:', '', ...failures.map((f) => `- ${cell(f)}`)] : []),
+    '',
+  ].join('\n');
+}
+
 /* ── the command line ─────────────────────────────────────────────────── */
 
 export function parseArgs(argv) {
-  const opts = { base: null, out: null, expect: {}, states: null, concurrency: 4 };
+  const opts = { base: null, out: null, summary: null, expect: {}, states: null, concurrency: 4 };
   const args = [...argv];
   while (args.length) {
     const a = args.shift();
@@ -341,6 +453,7 @@ export function parseArgs(argv) {
       return args.shift();
     };
     if (a === '--out') opts.out = value();
+    else if (a === '--summary') opts.summary = value();
     else if (a === '--states') opts.states = value().split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
     else if (a === '--concurrency') {
       opts.concurrency = Number(value());
@@ -357,7 +470,7 @@ export function parseArgs(argv) {
   }
   let url = null;
   try { url = new URL(opts.base ?? ''); } catch { /* reported below */ }
-  if (!url || !/^https?:$/.test(url.protocol)) throw new CannotRun('usage: mp-pages.mjs <base URL> [--out file] [--expect name=n,...] [--states a,b] [--concurrency n]');
+  if (!url || !/^https?:$/.test(url.protocol)) throw new CannotRun('usage: mp-pages.mjs <base URL> [--out file] [--summary file] [--expect name=n,...] [--states a,b] [--concurrency n]');
   return opts;
 }
 
@@ -372,7 +485,9 @@ async function main(argv, env) {
     const result = await sweep({ base: opts.base, browser, gate, states: opts.states, concurrency: opts.concurrency, log: (m) => console.log(m) });
     const failures = [...result.failures, ...unmet(result.totals, opts.expect)];
     // under `npm --prefix frontend run`, the directory the command was typed in is INIT_CWD
-    if (opts.out) writeFileSync(resolve(env.INIT_CWD ?? process.cwd(), opts.out), JSON.stringify({ ...result, expect: opts.expect, failures }, null, 1) + '\n');
+    const at = (file) => resolve(env.INIT_CWD ?? process.cwd(), file);
+    if (opts.out) writeFileSync(at(opts.out), JSON.stringify({ ...result, expect: opts.expect, failures }, null, 1) + '\n');
+    if (opts.summary) appendFileSync(at(opts.summary), summary(result, failures));
     console.log(`\n${report(result, failures)}`);
     return failures.length ? 1 : 0;
   } finally {

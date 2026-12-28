@@ -135,29 +135,75 @@ pre-prod host needs the Access service token in `CF_ACCESS_CLIENT_ID` and
 Every Lok Sabha seat on a state page is a link to its MP page, made from the state's Lok Sabha map
 (`data/geo/ls/{state}.json`), so a seat opens whether or not a fund or Lok Sabha record has been
 added for it. An MP address that names no seat of that map (`?s=IN-WB&c=krishnagar`; the map
-spells the seat Krishnanagar) says so and lists the state's seats. `frontend/sweep/mp-pages.mjs`
-checks all of it on a deployment, in a real browser:
+spells the seat Krishnanagar) says so and lists the state's seats. An address the atlas itself
+gave a seat before the seat's files were renamed still opens that seat: the list is
+`RENAMED_SEATS` in `frontend/lib/mp.ts`, today `?s=IN-PB&c=bhatinda` for Bathinda. It holds
+renamed addresses only; nothing is matched by likeness.
+
+`frontend/sweep/mp-pages.mjs` checks all of it on a deployment, in a browser. It takes the seats
+to expect from the checkout's maps (36 states and territories, 543 seats), and then:
+
+1. opens each state page and reads its seat links, which must be exactly the state's seats;
+2. opens each link: the page must draw that seat, fetch nothing of the atlas's that fails, and
+   list as many assembly seats as the assembly map (`data/geo/ac`) puts in the seat;
+3. opens, in each state, one address that names no seat: the page must say so, list the state's
+   seats, and draw no member and no section;
+4. opens each renamed address: the page must draw the seat it was renamed to.
+
+It prints one row per state and the totals, counted over the whole run: seats, seat links found,
+pages opened, and how many pages show a member's name, a party, the development fund, the
+Parliament record, assembly seats and news; then how long the run took and how many requests
+reached the host; then every failure. A section with nothing collected yet (no fund record, no
+Parliament record, no news) is counted and fails nothing. It exits 0 only when nothing failed
+and every `--expect` total holds. `--out` writes one record per seat, `--summary` appends the
+counts as a Markdown table, `--states IN-WB,IN-PB` keeps it to some states.
+
+**It runs after every pre-prod deploy**, as the last step of `deploy.yml`'s job, with the
+service token of the `preprod` environment (the token never leaves GitHub), held to
+`states=36,links=543,opened=543`, and writes the counts to the job summary. When it fails, the
+job fails, so GitHub's `preprod` deployment record of the commit ends in `failure` and the
+release gate, which passes only on a newest record that ended in `success`, refuses the commit.
+A commit is released only after a pre-prod deploy of it whose sweep passed. Both halves were
+read, not assumed: the gate's rule in the tool at the commit `v1` names
+(`githubGate` in `portfolio-app`'s `lib/deploys.mjs`), and GitHub's record of a pre-prod job
+that failed in a step after the Worker was deployed (run 52370744122, first attempt: record
+8912615936 ended in `failure`; the second attempt's record ended in `success`). A re-run of the
+pre-prod deploy that passes makes a newer record and opens the gate again. A commit older than
+this step was deployed without a sweep, and the gate does not know the difference.
+
+It needs a browser. The pages are a static export: every MP address is answered with the same
+HTML and the page's script then reads the address, fetches the data and draws. A plain request
+gets a 200 and the same empty frame for a real seat, a seat with nothing collected and a seat
+that does not exist, and no seat link at all from a state page, whose map is drawn in script.
+
+What a run costs our own host: 617 pages, at most 4 open at a time, in one browser profile,
+reading only (no form, no POST). Run through the Worker and site-shell in local workerd it took
+20 s and made 11,933 requests, about 19 a page. Only the 617 page requests run the Worker; the
+chunks and data files are answered as static assets (`backend/wrangler.jsonc`,
+`run_worker_first`). Over the network the time is the network's: 40 MP pages of the live site,
+4 at a time from a laptop in India, took 22 s, with 666 of their 876 answers a `304` for a file
+already held; at that rate the whole sweep is about 6 minutes. On a GitHub runner it has not
+been timed yet: the first pre-prod deploy's job summary will say. The step is stopped at 20
+minutes.
+
+By hand, from a checkout of the commit that is deployed:
 
 ```sh
 npm --prefix frontend ci
-# pre-prod, with the service token "preprod-checks"; the totals are the ones this commit must show
+# pre-prod, with the service token "preprod-checks", as the deploy runs it
 CF_ACCESS_CLIENT_ID=<id> CF_ACCESS_CLIENT_SECRET=<secret> npm --prefix frontend run sweep -- \
-  https://preprod.akshayprabhakant.com --expect named=542,fund=82,record=2,assembly=256,news=0 --out /tmp/sweep-preprod.json
+  https://preprod.akshayprabhakant.com --expect states=36,links=543,opened=543 --out /tmp/sweep-preprod.json
 # the live site, after a release
 npm --prefix frontend run sweep -- https://akshayprabhakant.com \
-  --expect named=542,fund=82,record=2,assembly=256,news=0 --out /tmp/sweep-live.json
+  --expect states=36,links=543,opened=543 --out /tmp/sweep-live.json
 ```
 
-It takes the seats to expect from this checkout's maps (36 states and territories, 543 seats),
-opens each state page and reads its seat links (they must be exactly the state's seats), opens
-each link (the page must draw that seat, and fetch nothing of the atlas's that fails), and in
-each state opens one address that names no seat (the page must say so, list the state's seats,
-and draw no member and no section). It prints one row per state (seats, links, pages opened, and
-how many name a member, show the fund, show the Lok Sabha record, list assembly seats, show news)
-and every failure; `--out` writes one record per seat. It exits 0 only when nothing failed and
-every `--expect` total holds. `--states IN-WB,IN-PB` keeps it to some states. It only reads
-pages. The service token goes to the base URL's own host only, as with `smoke.py`; today its two
-values are held by the `preprod` GitHub environment, for `deploy.yml`'s pre-prod job.
+Add `named=542,party=542,fund=82,record=2,assembly=256,news=0` to `--expect` to hold a run to
+what the data gives today: every seat but Surat names a member, 82 seats have a fund record and
+2 a Parliament record, and the 256 seats of the 8 states with an assembly map list their
+assembly seats. Those numbers move as data is collected, which is why the deploy does not ask
+for them. The service token goes to the base URL's own host only, as with `smoke.py`; its two
+values are held by the `preprod` GitHub environment.
 
 `npm --prefix frontend run test:sweep` runs the same sweep over the assembled site in `dist/`,
 then against broken stand-ins and a stand-in sign-in gate; CI runs it on every pull request.
@@ -169,7 +215,7 @@ then against broken stand-ins and a stand-in sign-in gate; CI runs it on every p
 | `ci.yml` | pull request, push | gate tests, Worker tests, `check-env` over the Worker config and the config as wrangler resolves it for each environment, the deploy helpers' tests (the smoke check against a stand-in deployment, which files the site publishes, and what the workflows may do to each database), the full JSON → D1 → JSON round trip in a local SQLite, migration 0003 and every later one over a copy of the import as D1 held it before (India's export, byte for byte, before and after), India's card from that import against its pinned figures, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site, and the MP page sweep over it: every state page and all 543 seat links), the Worker with `akshaydev17-portfolio-apps/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, the pre-prod twin with the pre-prod site-shell, then the browser smoke again through it), and a dry-run bundle of both environments; the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below for `preprod`, with the merge commit, and for nothing else |
 | `r2-upload.yml` | manual, `environment` = `preprod` or `production` | uploads every manifest-listed PDF of the pinned commit to that environment's bucket, verifying sha256 before and after |
 | `d1-import.yml` | manual, `environment` = `preprod` or `production`, `day` = 1 or 2 | writes that environment's database, and is the only workflow that writes the live one: prints the Time Travel bookmark to restore to, applies outstanding migrations (the tool's `migrate` step; for `preprod`, on a fresh copy of the live database when one is pending), then imports one day (1: assembly, cabinets, by-elections; 2: Lok Sabha), printing D1's rows written, and has D1 check its own foreign keys. With every document already in D1 it applies the migrations and imports nothing. `preprod` runs from main only, and what it imports is lost at the next pre-prod deploy. With `production`, a run that would apply a migration must first pass the release gate (below), so it is refused from a branch and from main until pre-prod is running the commit |
-| `deploy.yml` | for `preprod`: automatically after a passing push to main, and by hand on main (the only environment a manual run offers). For `production`: only when `release.yml` calls it | checks out the one commit it was given. For `production` only, first asks the release gate, before any file of that commit is run. For `preprod` only, replaces `election-atlas-preprod` with a copy of the live database (the tool's `seed` step), then applies the migrations that copy does not have (`migrate`). Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py`: the pages, the old address's redirect, the country list, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read from the environment's database in D1's own numbers (`backend/d1/rows_read.py`; the copy's read of the live database is not in them). It reads the live database and never writes it. Both run from main only; `preprod` takes only the commit the run was started on, and refuses to start without the Access service token its smoke check needs |
+| `deploy.yml` | for `preprod`: automatically after a passing push to main, and by hand on main (the only environment a manual run offers). For `production`: only when `release.yml` calls it | checks out the one commit it was given. For `production` only, first asks the release gate, before any file of that commit is run. For `preprod` only, replaces `election-atlas-preprod` with a copy of the live database (the tool's `seed` step), then applies the migrations that copy does not have (`migrate`). Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py`: the pages, the old address's redirect, the country list, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read from the environment's database in D1's own numbers (`backend/d1/rows_read.py`; the copy's read of the live database is not in them). For `preprod` only, it then sweeps every state page and every MP page of the deployment in a browser (`frontend/sweep/mp-pages.mjs`, above) and writes what the pages show to the job summary; a failed sweep fails the job, and the release gate then refuses the commit. It reads the live database and never writes it. Both run from main only; `preprod` takes only the commit the run was started on, and refuses to start without the Access service token its smoke check and sweep need |
 | `release.yml` | manual, `sha` = the full commit pre-prod is running | calls `deploy.yml` with `production` and that commit: the release gate, then the live deploy of exactly that commit. See [Releases](#releases) |
 
 The manual inputs of `d1-import.yml` and `r2-upload.yml` default to `preprod`. Their jobs run in
@@ -247,7 +293,8 @@ What the run checks, in this order, stopping at the first that fails:
    any file of the commit is run. All three must hold, each read at that moment: the commit is on `main`;
    GitHub's newest `preprod` deployment of that commit succeeded; Cloudflare says
    `election-atlas-preprod` is running that commit now. A commit pre-prod is not running is
-   refused, and so is one whose pre-prod deploy failed.
+   refused, and so is one whose pre-prod deploy failed, which includes one whose MP page sweep
+   failed: the sweep is the last step of that job.
 3. **The config** (`check-env`), then the build from that commit over the live database, which
    is read and never written: the export must match the pinned data, every results and cabinet
    file must be present, and the provenance gate must pass over the export and over D1.

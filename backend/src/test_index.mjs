@@ -429,8 +429,11 @@ test("crumbs follow the pages' own defaults and fallbacks", async () => {
   assert.deepEqual(await tailSent("/elections/india/mp/?s=IN-UP&c=nowhere"),
     [INDIA, { label: "Uttar Pradesh", href: "/elections/india/state/?s=IN-UP" }, { label: "No such seat" }]);
   // nor is a name the map spells another way, nor a state named with no seat
-  assert.deepEqual(await tailSent("/elections/india/mp/?s=IN-PB&c=bhatinda"),
+  assert.deepEqual(await tailSent("/elections/india/mp/?s=IN-PB&c=batinda"),
     [INDIA, { label: "Punjab", href: "/elections/india/state/?s=IN-PB" }, { label: "No such seat" }]);
+  // an address that was renamed is the seat it was renamed to, read from that seat's file
+  assert.deepEqual(await tailSent("/elections/india/mp/?s=IN-PB&c=bhatinda"),
+    [INDIA, { label: "Punjab", href: "/elections/india/state/?s=IN-PB" }, { label: "Bathinda (as recorded)" }]);
   assert.deepEqual(await tailSent("/elections/india/mp/?s=IN-PB"),
     [INDIA, { label: "Punjab", href: "/elections/india/state/?s=IN-PB" }, { label: "No such seat" }]);
   // a state regions.json does not know is no state, as on the page

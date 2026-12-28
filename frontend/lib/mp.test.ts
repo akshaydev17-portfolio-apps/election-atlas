@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fold, notAvailable, seatFold } from './atlas.ts';
 import {
-  MPLADS_MISSING, RECORD_MISSING, ageFrom, answerOf, assemblySeats, caveatText, constituencyOf, filterQuestions, filterWorks,
+  MPLADS_MISSING, RECORD_MISSING, RENAMED_SEATS, ageFrom, answerOf, assemblySeats, caveatText, constituencyOf, filterQuestions, filterWorks,
   findSeat, fmtDate, fundModel, noSeatText, noStateText, pageOf, parseQuery, recordModel, resolveMember, seatKey,
   seatsHeading, splitReply, stageKey, stageLabel, stateSeats, tile, winnerOf,
   type AcTopo, type DetailDoc, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcTopo,
@@ -138,6 +138,53 @@ test('a seat\'s fund and Lok Sabha files are named by the key the map gives the 
   // Bathinda, which the fund portal spells BHATINDA
   assert.ok(avail.mplads?.['IN-PB']?.includes('bathinda'));
   assert.deepEqual(avail.parliament?.['IN-PB'], ['bathinda']);
+});
+
+/* The seat an address opens: the page reads its query, then looks the key up in the state's map. */
+const seatAt = (search: string) => {
+  const { S, C } = parseQuery(search);
+  return findSeat(pcsOf(S), S, C);
+};
+
+test('an address the atlas gave a seat before its files were renamed still opens that seat', () => {
+  // Bathinda's fund and Lok Sabha files were named by the fund portal's spelling
+  assert.deepEqual(parseQuery('?s=IN-PB&c=bhatinda'), { S: 'IN-PB', C: 'bathinda', text: 'bhatinda' });
+  assert.deepEqual(parseQuery('?s=in-pb&c=BHATINDA'), { S: 'IN-PB', C: 'bathinda', text: 'BHATINDA' });
+  assert.equal(seatAt('?s=IN-PB&c=bhatinda')?.unique_id, 'S19_11');
+  assert.ok(avail.mplads?.['IN-PB']?.includes(parseQuery('?s=IN-PB&c=bhatinda').C), 'its fund file is found under the key the address now gives');
+  // the old name is that one state's: elsewhere it is a seat nobody has
+  assert.equal(parseQuery('?s=IN-UP&c=bhatinda').C, 'bhatinda');
+  assert.equal(seatAt('?s=IN-UP&c=bhatinda'), null);
+  // and nothing is matched by likeness: one letter off the old name is no seat
+  assert.equal(seatAt('?s=IN-PB&c=bhatindaa'), null);
+  assert.equal(seatAt('?s=IN-PB&c=batinda'), null);
+
+  // the list holds renamed addresses only: each names a seat of the map, from a key that is no seat itself
+  for (const { state, from, to } of RENAMED_SEATS) {
+    const pcs = pcsOf(state);
+    assert.match(from, /^[a-z0-9]+$/);
+    assert.equal(findSeat(pcs, state, from), null, `${state} ${from} is a seat's own key`);
+    assert.equal(seatKey(findSeat(pcs, state, to)!, state), to, `${state} ${to} is no seat`);
+  }
+  assert.equal(new Set(RENAMED_SEATS.map(r => `${r.state} ${r.from}`)).size, RENAMED_SEATS.length);
+});
+
+/* Before every seat was a link, a state page linked the seats of its fund
+   directory, by the directory's own keys (data/mplads/{state}/index.json). Those
+   are the MP addresses that were in use; each must still open a seat. */
+test('every address the fund directories gave a seat still opens that seat', () => {
+  type Index = { mps: { constituency_key: string; constituency: string }[] };
+  let addresses = 0;
+  for (const state of Object.keys(avail.mplads ?? {})) {
+    for (const mp of readData<Index>(`mplads/${state}/index.json`).mps) {
+      const seat = seatAt(`?s=${state}&c=${mp.constituency_key}`);
+      assert.ok(seat, `${state} ${mp.constituency_key} (${mp.constituency}) opens no seat`);
+      assert.ok(avail.mplads?.[state]?.includes(seatKey(seat, state)), `${state} ${mp.constituency_key}: no fund file under the seat's key`);
+      addresses++;
+    }
+  }
+  assert.ok(addresses >= 82, `${addresses} addresses read from the fund directories`);
+  assert.equal(seatAt('?s=IN-PB&c=bhatinda')?.ls_seat_name, 'Bathinda');
 });
 
 test('with the Sansad record the page names the sitting member and their age', () => {

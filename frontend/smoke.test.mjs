@@ -299,10 +299,30 @@ test('MP page: an address that names no seat says so, lists the state\'s seats a
   assert.deepEqual([seat.loaded, seat.seat, seat.title, seat.name], ['seat', 'S25_12', 'Krishnanagar', 'Mahua Moitra']);
 });
 
-test('MP page: the old spelling, a state with no seat named, and a state the atlas does not have each say what is wrong; a seat spelled as the map does resolves', async () => {
+/* Bathinda's page was at ?c=bhatinda while its files were named by the fund
+   portal's spelling. That address still opens the page, through the short list
+   of renamed addresses (lib/mp.ts RENAMED_SEATS), and the address bar then
+   shows the seat's own address. */
+test('MP page: the address Bathinda had before its files were renamed opens Bathinda, and becomes the seat\'s own address', async () => {
+  for (const old of ['/elections/india/mp/?s=IN-PB&c=bhatinda', '/elections/india/mp/?s=in-pb&c=BHATINDA']) {
+    const { page, problems } = await openPage(old, '.page[data-loaded]');
+    const seen = await readMp(page);
+    const history = await page.evaluate(() => window.history.length);
+    await page.close();
+    assert.deepEqual(problems, [], old);
+    assert.deepEqual([seen.loaded, seen.seat, seen.title, seen.name], ['seat', 'S19_11', 'Bathinda', 'Harsimrat Kaur Badal'], old);
+    assert.deepEqual([seen.hasFund, seen.hasRecord, seen.assembly.length], [5, 3, 9], old);
+    assert.equal(seen.address, '/elections/india/mp/?s=IN-PB&c=bathinda', old);
+    assert.equal(history, 2, 'the old address is replaced, not left behind the new one (a new tab starts with one entry)');
+  }
+});
+
+test('MP page: a spelling the atlas never used, a state with no seat named, and a state the atlas does not have each say what is wrong; a seat spelled as the map does resolves', async () => {
   for (const [path, expected] of [
-    // the fund portal's spelling of Bathinda is not the map's
-    ['/elections/india/mp/?s=IN-PB&c=bhatinda', { loaded: 'none', title: 'No such seat', message: 'There is no Lok Sabha seat called “bhatinda” in Punjab.', links: 13 }],
+    // one letter off the renamed address is no seat: nothing is matched by likeness
+    ['/elections/india/mp/?s=IN-PB&c=batinda', { loaded: 'none', title: 'No such seat', message: 'There is no Lok Sabha seat called “batinda” in Punjab.', links: 13 }],
+    // and the renamed address is Punjab's alone
+    ['/elections/india/mp/?s=IN-HR&c=bhatinda', { loaded: 'none', title: 'No such seat', message: 'There is no Lok Sabha seat called “bhatinda” in Haryana.', links: 10 }],
     ['/elections/india/mp/?s=IN-WB', { loaded: 'none', title: 'No such seat', message: 'This address names no Lok Sabha seat in West Bengal.', links: 42 }],
     ['/elections/india/mp/?s=IN-XX&c=nowhere', { loaded: 'none', title: 'No such state', message: 'There is no state or union territory with the code “IN-XX” in the atlas.', links: 0 }],
     // capitals, spaces and the reservation mark are how the map writes a name, not another name

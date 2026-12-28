@@ -18,8 +18,8 @@ name: Deploy
 #  1. Guard: the environment is one of the two; the run is on main; the commit is
 #     a full sha; pre-prod takes only the commit the run was started on, so it
 #     always equals one commit of main; both deploy secrets are set and, for
-#     preprod, both values of the service token that step 10 needs. The commit
-#     is then checked out.
+#     preprod, both values of the service token that steps 10 and 12 need. The
+#     commit is then checked out.
 #  2. production only, the release gate: the commit is on main, GitHub's newest
 #     preprod deployment of it succeeded, and Cloudflare says
 #     election-atlas-preprod is running it now. It runs here, in the job that
@@ -60,6 +60,21 @@ name: Deploy
 # 11. What the run read from this environment's database, in D1's own numbers
 #     (backend/d1/rows_read.py). For preprod that is the twin: step 5's read of
 #     the live database is not in it.
+# 12. preprod only, the MP page sweep (frontend/sweep/mp-pages.mjs) of what was
+#     just deployed, in a browser, with the same service token: all 36 state
+#     pages, each of the 543 seat links they give, an address that names no
+#     seat in every state, and each renamed address. It fails the job when a
+#     seat is not linked, a link does not open its seat's page, a page lists
+#     other assembly seats than the map gives the seat, an address that names
+#     no seat does not say so, or a renamed address no longer opens its seat.
+#     It writes what the pages show, counted over the whole run and per state,
+#     to the job summary; a section still empty (no fund record, no Parliament
+#     record) is counted there and fails nothing.
+#     The job is the one that makes GitHub's preprod deployment record, so a
+#     failed sweep leaves that record at "failure" and the release gate (step 2
+#     of a later release) refuses the commit: the gate passes only on a newest
+#     record that ended in success. A commit is released only after a pre-prod
+#     deploy of it whose sweep passed.
 #
 # Steps 2, 3, 4, 5, 6 and 9 are the portfolio-app tool's actions
 # (akshaydev17-portfolio-apps/my-skills-package), the same for every app.
@@ -265,7 +280,7 @@ jobs:
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       # D1's analytics for the database (the 24-hour figures `wrangler d1 info`
-      # shows), taken before the export below; the last step takes them again. For
+      # shows), taken before the export below; the step "D1 rows read by this deploy" takes them again. For
       # preprod they are the twin's, after the copy and the migrations.
       # A failure here is reported there as a warning and does not stop the deploy.
       - name: D1's analytics before the export
@@ -391,9 +406,9 @@ jobs:
             { echo "base=https://preprod.$DOMAIN"; echo "site=https://preprod.$DOMAIN"; echo "shell=preprod"; } >> "$GITHUB_OUTPUT"
           fi
 
-      # The service token's two values are given to the two steps below, as to the
-      # Guard step, only in the preprod job. Each sends them to the pre-prod host and to no other,
-      # and follows no redirect off it.
+      # The service token's two values are given to the two steps below and to the
+      # sweep at the end, as to the Guard step, only in the preprod job. Each sends
+      # them to the pre-prod host and to no other, and follows no redirect off it.
       - name: Smoke-check the deployment at its own address
         env:
           BASE: ${{ steps.target.outputs.base }}
@@ -429,3 +444,25 @@ jobs:
             || echo "::warning::wrangler d1 info failed; the analytics at the end of the deploy are missing"
           python3 d1/rows_read.py --before ../d1-info-before.json --after ../d1-info-after.json \
             --query "provenance gate=../d1-gate.json"
+
+      # Pre-prod only, and last: every state page and every MP page of what was
+      # just deployed, opened in a browser (the pages draw in script; a plain
+      # request gets the same empty frame for every address). The seats to expect
+      # are the commit's own maps. `--expect` holds the run to all of them: 36
+      # state pages, 543 seat links, 543 pages each drawing its own seat. A
+      # section with nothing collected yet is counted in the job summary and
+      # fails nothing. At most 4 pages are open at a time, in one browser profile.
+      # No `continue-on-error` and nothing after it: when it fails, the job fails,
+      # GitHub's preprod deployment record of this commit ends in "failure", and
+      # the release gate refuses the commit until a later pre-prod deploy of it
+      # passes.
+      - name: Sweep every state page and every MP page of the deployment (preprod)
+        if: env.ENVIRONMENT == 'preprod'
+        working-directory: frontend
+        timeout-minutes: 20
+        env:
+          BASE: ${{ steps.target.outputs.base }}
+          CHROME_PATH: /usr/bin/google-chrome
+          CF_ACCESS_CLIENT_ID: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_ID || '' }}
+          CF_ACCESS_CLIENT_SECRET: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_SECRET || '' }}
+        run: npm run sweep -- "$BASE" --expect states=36,links=543,opened=543 --summary "$GITHUB_STEP_SUMMARY"

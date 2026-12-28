@@ -1,22 +1,24 @@
-// The sweep itself, against stand-in deployments: node --test sweep/mp-pages.test.mjs   (npm run test:sweep)
+// The sweep itself, against stand-in deployments: npm run test:sweep
+// (node --experimental-strip-types --test sweep/mp-pages.test.mjs)
 //
 //   SMOKE_DIST   the assembled static assets (backend/build_site.py --out), default ../dist
 //   CHROME_PATH  a Chrome or Chromium binary (CI: /usr/bin/google-chrome)
 //
 // The first test is the sweep whole, over the assembled site: all 36 state pages,
-// every seat link they give, and an address that names no seat in each state. It
+// every seat link they give, an address that names no seat in each state, and each
+// renamed address. It
 // is the acceptance check for "every seat opens its MP page", run on the pages as
 // built from this commit; the same command against a deployed host (README, "The
 // MP page sweep") checks the pages as served there.
 // The rest hold the sweep to its own word: it must fail on each thing broken, and
 // the Access service token must reach the base URL's origin and no other.
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
-import { CannotRun, NO_SUCH_SEAT, accessHeaders, expectedStates, headersFor, parseArgs, report, sweep, unmet } from './mp-pages.mjs';
+import { CannotRun, NO_SUCH_SEAT, accessHeaders, expectedStates, headersFor, parseArgs, report, summary, sweep, unmet } from './mp-pages.mjs';
 import { otherHost, standIn } from './stand-in.mjs';
 
 const DIST = process.env.SMOKE_DIST ?? fileURLToPath(new URL('../../dist/', import.meta.url));
@@ -46,7 +48,14 @@ test('the seats to expect are the committed maps\': 36 states and territories, 5
   assert.equal(states.length, 36);
   assert.equal(states.reduce((n, s) => n + s.seats.length, 0), 543);
   assert.equal(new Set(states.flatMap((s) => s.seats.map((x) => x.uid))).size, 543);
-  assert.deepEqual(states.find((s) => s.S === 'IN-WB').seats.find((x) => x.uid === 'S25_12'), { uid: 'S25_12', code: '12', name: 'Krishnanagar' });
+  assert.deepEqual(states.find((s) => s.S === 'IN-WB').seats.find((x) => x.uid === 'S25_12'), { uid: 'S25_12', code: '12', name: 'Krishnanagar', acs: 7 });
+  // the assembly seats each is made of, by the seat's number: every seat of the 8 states with an assembly map, and no other
+  const seats = states.flatMap((s) => s.seats.map((x) => ({ ...x, S: s.S })));
+  assert.equal(seats.filter((x) => x.acs > 0).length, 256);
+  assert.equal(seats.reduce((n, x) => n + x.acs, 0), 1618);
+  assert.deepEqual([...new Set(seats.filter((x) => x.acs > 0).map((x) => x.S))].sort(), ['IN-BR', 'IN-CT', 'IN-HR', 'IN-OD', 'IN-PB', 'IN-TN', 'IN-UP', 'IN-WB']);
+  assert.equal(seats.find((x) => x.name === 'Janjgir-Champa').acs, 8);
+  assert.equal(seats.find((x) => x.name === 'Fatehgarh Sahib').acs, 9);
 });
 
 test('the whole sweep over the assembled site: 36 state pages, 543 seat links, each opening its seat\'s page', async () => {
@@ -56,7 +65,7 @@ test('the whole sweep over the assembled site: 36 state pages, 543 seat links, e
   assert.deepEqual(result.totals, {
     states: 36, stateSeats: 543, links: 543, opened: 543,
     // every seat but Surat, whose 2024 result (returned unopposed) the data does not hold yet
-    named: 542,
+    named: 542, party: 542,
     // the fund and Lok Sabha records collected by hand so far: Uttar Pradesh's 80 seats and
     // Gurdaspur and Bathinda in Punjab; Gorakhpur and Bathinda
     fund: 82, record: 2,
@@ -65,14 +74,14 @@ test('the whole sweep over the assembled site: 36 state pages, 543 seat links, e
     news: 0,
   });
   assert.ok(result.states.every((s) => s.ready && s.links === s.seats && s.opened === s.seats && s.shapes === s.seats));
-  assert.deepEqual(unmet(result.totals, { named: 542, fund: 82, record: 2, assembly: 256, news: 0 }), []);
+  assert.deepEqual(unmet(result.totals, { states: 36, links: 543, opened: 543, named: 542, party: 542, fund: 82, record: 2, assembly: 256, news: 0 }), []);
   assert.deepEqual(unmet(result.totals, { fund: 543, assembly: 256 }), ['total: fund is 82, expected 543']);
 
   // one record per seat, in the shape of the hand-run sweep's
   assert.equal(result.seats.length, 543);
   const seat = (S, c) => result.seats.find((r) => r.S === S && r.c === c);
   assert.deepEqual(Object.keys(seat('IN-WB', 'krishnanagar')),
-    ['S', 'c', 'uid', 'name', 'ready', 'opened', 'head', 'hero', 'fund', 'rec', 'ac', 'news', 'mlaLinks', 'len', 'named', 'hasFund', 'hasRec', 'hasNews']);
+    ['S', 'c', 'uid', 'name', 'ready', 'opened', 'head', 'hero', 'fund', 'rec', 'ac', 'news', 'mlaLinks', 'len', 'named', 'hasParty', 'hasFund', 'hasRec', 'hasNews']);
   assert.equal(seat('IN-WB', 'krishnanagar').hero,
     'MM | View official photo on sansad.in ↗ | ALL INDIA TRINAMOOL CONGRESS | Mahua Moitra | WON THE SEAT · 2024 GENERAL ELECTION');
   // a seat with nothing collected says so in both sections
@@ -80,7 +89,7 @@ test('the whole sweep over the assembled site: 36 state pages, 543 seat links, e
   assert.match(ahmednagar.hero, /Nilesh Dnyandev Lanke/);
   assert.match(ahmednagar.fund, /^Not available yet — this member’s MPLADS record has not been added from/);
   assert.match(ahmednagar.rec, /^Not available yet — this member’s Sansad record has not been added from/);
-  assert.deepEqual([ahmednagar.named, ahmednagar.hasFund, ahmednagar.hasRec, ahmednagar.mlaLinks], [true, false, false, 0]);
+  assert.deepEqual([ahmednagar.named, ahmednagar.hasParty, ahmednagar.hasFund, ahmednagar.hasRec, ahmednagar.mlaLinks], [true, true, false, false, 0]);
   // Bathinda's fund and Lok Sabha record, under the map's spelling
   assert.deepEqual([seat('IN-PB', 'bathinda').hasFund, seat('IN-PB', 'bathinda').hasRec], [true, true]);
   // the two seats whose assembly seats a join on the name lost
@@ -96,11 +105,33 @@ test('the whole sweep over the assembled site: 36 state pages, 543 seat links, e
     { S: 'IN-WB', c: 'krishnagar', ready: true, message: 'There is no Lok Sabha seat called “krishnagar” in West Bengal.', links: 42 });
   assert.equal(result.unknown.filter((u) => u.c === NO_SUCH_SEAT).reduce((n, u) => n + u.links, 0), 543);
 
+  // the address Bathinda's page had before its files were renamed
+  assert.deepEqual(result.renamed, [{ S: 'IN-PB', from: 'bhatinda', to: 'bathinda', uid: 'S19_11', name: 'Bathinda', ready: true, opened: true }]);
+
+  // what the run cost: every page opened once, each answer of the host counted
+  assert.deepEqual([result.run.pages, result.run.concurrency], [36 + 543 + 37 + 1, 4]);
+  assert.ok(result.run.ms > 0);
+  assert.equal(result.run.requests.sent, site.seen.length, 'the requests counted are the ones the host answered');
+
   const printed = report(result);
-  assert.match(printed, /^West Bengal +42 +42 +42 +42 +0 +0 +42 +0$/m);
-  assert.match(printed, /^All +543 +543 +543 +542 +82 +2 +256 +0$/m);
+  assert.match(printed, /^State or territory +Seats +Seat links +Pages opened +Member name +Party +Development fund +Parliament record +Assembly seats +News$/m);
+  assert.match(printed, /^West Bengal +42 +42 +42 +42 +42 +0 +0 +42 +0$/m);
+  assert.match(printed, /^Punjab +13 +13 +13 +13 +13 +2 +1 +13 +0$/m);
+  assert.match(printed, /^All +543 +543 +543 +542 +542 +82 +2 +256 +0$/m);
   assert.match(printed, /^36 state pages, 543 seat links of 543 seats, 543 opening their seat's page$/m);
+  assert.match(printed, /^37 of 37 addresses that name no seat say so and list the state's seats$/m);
+  assert.match(printed, /^1 of 1 renamed addresses open the seat they were renamed to$/m);
+  assert.match(printed, /^617 pages in \d+\.\d s, at most 4 at a time; \d+ requests reached the host and \d+ more were answered from the browser's cache$/m);
   assert.match(printed, /^no failures$/m);
+
+  // the same counts as the job summary's table: a header, one row per state, the totals
+  const table = summary(result).split('\n').filter((l) => l.startsWith('|')).map((l) => l.split('|').slice(1, -1).map((c) => c.trim()));
+  assert.equal(table.length, 2 + 36 + 1);
+  assert.deepEqual(table[0], ['State or territory', 'Seats', 'Seat links', 'Pages opened', 'Member name', 'Party', 'Development fund', 'Parliament record', 'Assembly seats', 'News']);
+  assert.deepEqual(table.find((r) => r[0] === 'Gujarat'), ['Gujarat', '26', '26', '26', '25', '25', '0', '0', '0', '0']);
+  assert.deepEqual(table.at(-1), ['**All**', '**543**', '**543**', '**543**', '**542**', '**542**', '**82**', '**2**', '**256**', '**0**']);
+  assert.match(summary(result), /: no failures\.$/m);
+  assert.match(summary(result, ['state IN-GA: 1 of 2 seats not linked: South Goa']), /\*\*1 failure\*\*[\s\S]*^- state IN-GA: 1 of 2 seats not linked: South Goa$/m);
 });
 
 /* ── it fails on each thing broken ────────────────────────────────────── */
@@ -144,6 +175,36 @@ test('a link that does not open its seat is a failure: the page says there is no
   assert.equal(result.totals.opened, 0);
   assert.ok(result.failures.some((f) => /^seat IN-GA North Goa \(\/elections\/india\/mp\/\?s=IN-GA&c=northgoa\): the page drew no seat: There is no Lok Sabha seat called “northgoa” in Goa\.$/.test(f)),
     result.failures.join('\n'));
+});
+
+test('a seat page that lists other assembly seats than the map gives the seat is a failure', async () => {
+  // Chhattisgarh's assembly map as served has lost the seat numbers, so no page can list its seats
+  const acs = JSON.parse(readFileSync(join(DIST, 'elections/india/data/geo/ac/IN-CT.json'), 'utf8'));
+  for (const g of acs.objects.acs.geometries) delete g.properties.pcno;
+  const site = await serving(standIn(DIST, {
+    replace: (path) => (path === '/elections/india/data/geo/ac/IN-CT.json' ? { status: 200, body: JSON.stringify(acs) } : null),
+  }));
+  const result = await sweep({ base: site.origin, browser, states: ['IN-CT'], timeout: 8000 });
+  assert.deepEqual([result.totals.links, result.totals.opened, result.totals.assembly], [11, 11, 0]);
+  assert.equal(result.failures.length, 11, result.failures.join('\n'));
+  assert.ok(result.failures.includes('seat IN-CT Janjgir-Champa (/elections/india/mp/?s=IN-CT&c=janjgirchampa): '
+    + 'the page lists 0 assembly seats; the assembly map puts 8 in this seat'), result.failures.join('\n'));
+});
+
+test('a renamed address that no longer opens its seat is a failure', async () => {
+  // Punjab's map as the MP page reads it spells Bathinda another way, so neither the seat's own link nor its old address opens it
+  let mapReads = 0;
+  const real = JSON.parse(readFileSync(join(DIST, 'elections/india/data/geo/ls/IN-PB.json'), 'utf8'));
+  const respelt = JSON.parse(JSON.stringify(real));
+  for (const g of respelt.objects.pcs.geometries) if (g.properties.ls_seat_name === 'Bathinda') g.properties.ls_seat_name = 'Bhatinda';
+  const site = await serving(standIn(DIST, {
+    replace: (path) => (path !== '/elections/india/data/geo/ls/IN-PB.json' ? null : { status: 200, body: JSON.stringify(mapReads++ ? respelt : real) }),
+  }));
+  const result = await sweep({ base: site.origin, browser, states: ['IN-PB'], concurrency: 1, timeout: 8000 });
+  assert.deepEqual(result.renamed, [{ S: 'IN-PB', from: 'bhatinda', to: 'bathinda', uid: 'S19_11', name: 'Bathinda', ready: true, opened: false }]);
+  assert.ok(result.failures.includes('renamed address IN-PB bhatinda: the page drew no seat: There is no Lok Sabha seat called “bhatinda” in Punjab.'),
+    result.failures.join('\n'));
+  assert.match(report(result), /^0 of 1 renamed addresses open the seat they were renamed to$/m);
 });
 
 test('a page that asks for a file the deployment does not have is a failure', async () => {
@@ -203,10 +264,13 @@ test('a wrong token is redirected to the sign-in page, and never arrives there',
 
 test('arguments: one base URL, the totals to expect, and the states to keep to', () => {
   assert.deepEqual(parseArgs(['https://preprod.example.com', '--expect', 'named=542,fund=82', '--expect', 'assembly=256', '--states', 'in-wb, IN-PB', '--out', 'sweep.json', '--concurrency', '2']),
-    { base: 'https://preprod.example.com', out: 'sweep.json', expect: { named: 542, fund: 82, assembly: 256 }, states: ['IN-WB', 'IN-PB'], concurrency: 2 });
-  assert.deepEqual(parseArgs(['http://127.0.0.1:8788']), { base: 'http://127.0.0.1:8788', out: null, expect: {}, states: null, concurrency: 4 });
+    { base: 'https://preprod.example.com', out: 'sweep.json', summary: null, expect: { named: 542, fund: 82, assembly: 256 }, states: ['IN-WB', 'IN-PB'], concurrency: 2 });
+  assert.deepEqual(parseArgs(['http://127.0.0.1:8788']), { base: 'http://127.0.0.1:8788', out: null, summary: null, expect: {}, states: null, concurrency: 4 });
+  // what a deploy asks for: every state page, every seat's link and every seat's page, and the counts in the job summary
+  assert.deepEqual(parseArgs(['https://preprod.example.com', '--expect', 'states=36,links=543,opened=543', '--summary', '/tmp/summary.md']),
+    { base: 'https://preprod.example.com', out: null, summary: '/tmp/summary.md', expect: { states: 36, links: 543, opened: 543 }, states: null, concurrency: 4 });
   for (const bad of [[], ['preprod.example.com'], ['ftp://x'], ['https://a', 'https://b'], ['https://a', '--expect', 'seats=543'], ['https://a', '--expect', 'fund=many'],
-    ['https://a', '--concurrency', '0'], ['https://a', '--out'], ['https://a', '--yes']]) {
+    ['https://a', '--concurrency', '0'], ['https://a', '--out'], ['https://a', '--summary'], ['https://a', '--yes']]) {
     assert.throws(() => parseArgs(bad), CannotRun, JSON.stringify(bad));
   }
 });
