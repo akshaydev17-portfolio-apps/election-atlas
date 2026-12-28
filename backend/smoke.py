@@ -32,6 +32,7 @@ Exits 0 only when every check passed, 1 otherwise. It only sends GET requests.
 """
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -99,12 +100,13 @@ class Client:
         if _origin(url) == self.origin:
             headers.update(self.gate_headers)
         try:
-            with self.opener.open(urllib.request.Request(url, headers=headers), timeout=self.timeout) as r:
+            try:
+                r = self.opener.open(urllib.request.Request(url, headers=headers), timeout=self.timeout)
+            except urllib.error.HTTPError as e:
+                r = e  # an error status is an answer too, and its body can be cut short like any other
+            with r:
                 return Response(r.status, r.headers, r.read())
-        except urllib.error.HTTPError as e:
-            with e:
-                return Response(e.code, e.headers, e.read())
-        except (urllib.error.URLError, OSError) as e:
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
             return Response(0, {}, str(getattr(e, 'reason', e)).encode())
 
 

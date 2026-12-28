@@ -75,7 +75,8 @@ class Deployment:
                 self.send_response(status)
                 for k, v in headers.items():
                     self.send_header(k, v.replace('{base}', outer.base))
-                self.send_header('content-length', str(len(body)))
+                if 'content-length' not in headers:  # an answer that sets its own is cut short
+                    self.send_header('content-length', str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -247,6 +248,25 @@ class SmokeTest(unittest.TestCase):
         code, out = self.run_smoke(d.base)
         self.assertEqual(code, 1)
         self.assertIn('no answer', out)
+
+    def test_an_answer_cut_short_is_a_failed_check(self):
+        for status in (200, 401):
+            with self.subTest(status):
+                answers = healthy()
+                answers['/elections/india/mp/'] = (status, {'content-length': '100'}, b'cut')
+                code, out = self.run_smoke(self.deployment(answers=answers).base)
+                self.assertEqual(code, 1)
+                self.assertIn('FAIL 0 /elections/india/mp/ — no answer (IncompleteRead', out)
+                self.assertIn('smoke: ', out.splitlines()[-1], 'the other checks still ran')
+
+    def test_a_root_answer_cut_short_is_asked_for_again(self):
+        for status in (200, 401):
+            with self.subTest(status):
+                d = self.deployment(answers={smoke.ATLAS: (status, {'content-length': '100'}, b'cut')})
+                check = smoke.Smoke(smoke.Client(d.base, {}))
+                res = check.wait_for_root(60, sleep=lambda _: d.answers.update(healthy()))
+                self.assertEqual(res.status, 200)
+                self.assertEqual(len(d.seen), 2)
 
     def test_the_base_url_is_an_origin(self):
         for bad in ('preprod.example.com', 'https://preprod.example.com/elections/', 'https://preprod.example.com/?x=1'):
