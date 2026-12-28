@@ -31,8 +31,9 @@
 //     be exactly that state's seats: one per seat, none missing, none extra.
 //  3. Each link is opened at the address the state page gives it. The page must draw
 //     that seat (it says which seat it drew, by the map's id) and fetch nothing of the
-//     atlas's that fails, and list as many assembly seats as the assembly map gives
-//     the seat. What each section shows is recorded, one record per seat, in the shape
+//     atlas's that fails (a page with a failed request, here and in every other step,
+//     is opened once more, and fails only if the second visit has one too), and list as
+//     many assembly seats as the assembly map gives the seat. What each section shows is recorded, one record per seat, in the shape
 //     of the hand-run sweep of 2026-12-28: S, c, uid, name, ready, head, hero, fund,
 //     rec, ac, news, mlaLinks, len; and beside those what the record's text amounts
 //     to: named, hasParty, hasFund, hasRec, hasNews.
@@ -183,7 +184,9 @@ const readSeatPage = (clip) => {
 
 /**
  * Open `url`, wait for `ready` (a selector), and return `read()` run in the page
- * with what went wrong on the way. One more try when the page did not get ready.
+ * with what went wrong on the way. The page is opened once more when it did not get
+ * ready or a request of the atlas's failed (an answer of 400 or above, or no whole
+ * answer), and what the second visit found is what is returned.
  */
 async function visit(run, url, ready, read, arg) {
   let last;
@@ -202,6 +205,9 @@ async function visit(run, url, ready, read, arg) {
         if (r.url().startsWith(`${run.origin}/`)) run.requests[r.fromCache() ? 'cached' : 'sent']++;
         if (r.status() >= 400 && r.url().startsWith(run.origin + ATLAS)) failed.push(`${r.status()} ${r.url().slice(run.origin.length)}`);
       });
+      page.on('requestfailed', (r) => {
+        if (r.url().startsWith(run.origin + ATLAS)) failed.push(`${r.failure()?.errorText} ${r.url().slice(run.origin.length)}`);
+      });
       const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: run.timeout });
       const landed = new URL(page.url());
       if (landed.origin !== run.origin) {
@@ -212,11 +218,12 @@ async function visit(run, url, ready, read, arg) {
         throw new CannotRun(`${url} answered ${res.status()}: the host refused this client or its service token`);
       }
       const isReady = await page.waitForSelector(ready, { timeout: run.timeout }).then(() => true, () => false);
-      last = { ready: isReady, status: res?.status() ?? 0, failed, ...(await page.evaluate(read, arg)) };
-      if (isReady) return last;
+      const shown = await page.evaluate(read, arg);
+      last = { ready: isReady, status: res?.status() ?? 0, ...shown, failed: [...failed] };
+      if (isReady && !last.failed.length) return last;
     } catch (e) {
       if (e instanceof CannotRun) throw e;
-      last = { ready: false, status: 0, failed, error: String(e?.message ?? e).split('\n')[0] };
+      last = { ready: false, status: 0, failed: [...failed], error: String(e?.message ?? e).split('\n')[0] };
     } finally {
       await page.close().catch(() => {});
     }

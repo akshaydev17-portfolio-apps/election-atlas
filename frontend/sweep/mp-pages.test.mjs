@@ -215,6 +215,46 @@ test('a page that asks for a file the deployment does not have is a failure', as
   assert.ok(result.failures.some((f) => f.includes('request failed: 404 /elections/india/data/parties.json')), result.failures.join('\n'));
 });
 
+/* Punjab with one file broken, that only Gurdaspur's page reads, on that page's
+   visits up to `visits`: with one page open at a time, the page last asked for is
+   the one asking for the file. */
+async function gurdaspurBroken(answer, visits) {
+  const file = '/elections/india/data/mplads/IN-PB/gurdaspur.json';
+  let opened = 0;
+  const site = await serving(standIn(DIST, {
+    replace: (path) => {
+      if (path === '/elections/india/mp/') opened = site.seen.filter((r) => r.path === '/elections/india/mp/?s=IN-PB&c=gurdaspur').length;
+      return path === file && opened <= visits ? answer : null;
+    },
+  }));
+  const result = await sweep({ base: site.origin, browser, states: ['IN-PB'], concurrency: 1, timeout: 8000 });
+  return { result, opened };
+}
+
+const BROKEN = [
+  { how: 'answers 503', answer: { status: 503, type: 'text/plain', body: 'Unavailable' }, said: /^503$/ },
+  { how: 'gets no answer', answer: { drop: true }, said: /^net::ERR_\w+$/ },
+];
+
+for (const { how, answer, said } of BROKEN) {
+  test(`a file that ${how} once and then arrives is no failure: the page is opened once more`, async () => {
+    const { result, opened } = await gurdaspurBroken(answer, 1);
+    assert.deepEqual(result.failures, []);
+    assert.equal(opened, 2);
+    assert.equal(result.totals.opened, 13);
+    assert.equal(result.seats.find((r) => r.c === 'gurdaspur').hasFund, true, 'what is recorded is the second visit');
+  });
+
+  test(`a file that ${how} on both visits is a failure, and the page is not opened a third time`, async () => {
+    const { result, opened } = await gurdaspurBroken(answer, 2);
+    assert.equal(opened, 2);
+    assert.equal(result.failures.length, 1, result.failures.join('\n'));
+    const [, error] = result.failures[0].match(
+      /^seat IN-PB Gurdaspur \(\/elections\/india\/mp\/\?s=IN-PB&c=gurdaspur\): request failed: (\S+) \/elections\/india\/data\/mplads\/IN-PB\/gurdaspur\.json$/) ?? [];
+    assert.match(error ?? '', said, result.failures[0]);
+  });
+}
+
 /* ── the sign-in gate ─────────────────────────────────────────────────── */
 
 test('the service token: both values or none, and on the base URL\'s origin only', () => {

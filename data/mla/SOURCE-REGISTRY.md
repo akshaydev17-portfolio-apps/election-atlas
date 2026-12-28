@@ -3841,7 +3841,7 @@ implemented in this repo:
 - **Fund** — `countries/IN/harvest/fetch-mplads.py IN-PB 1` (eSAKSHI / `mplads.mospi.gov.in/digigov/`, house 2 = Lok
   Sabha). Live-run: **13 constituencies**; Bathinda (Harsimrat Kaur Badal) **391 works**, Gurdaspur
   (Sukhjinder Singh Randhawa) **337 works** — per-MP, per-work, with amounts.
-- **Attendance** — `countries/IN/harvest/fetch-sansad-record.py 4433 18 IN-PB bhatinda` (`sansad.in/api_ls/member/getMemberAttendanceByMpsno`).
+- **Attendance** — `countries/IN/harvest/fetch-sansad-record.py 4433 18 IN-PB bathinda` (`sansad.in/api_ls/member/getMemberAttendanceByMpsno`).
   Live-run: **107/156 across 8 sessions**. Same call also returns questions (88 for that MP) and bills.
 - So if the MLA figure is unavailable, the **MP analogue is not** — worth stating explicitly rather than
   letting "Punjab publishes no attendance" stand unqualified.

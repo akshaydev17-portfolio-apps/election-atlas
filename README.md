@@ -150,6 +150,11 @@ to expect from the checkout's maps (36 states and territories, 543 seats), and t
    seats, and draw no member and no section;
 4. opens each renamed address: the page must draw the seat it was renamed to.
 
+A page one of whose atlas requests fails (an answer of 400 or above, or no answer) is opened once
+more, and the failure is reported only if the second visit has one too. A page whose request fails
+on both visits still fails the pre-prod job and blocks the release until the pre-prod deploy is
+run again.
+
 It prints one row per state and the totals, counted over the whole run: seats, seat links found,
 pages opened, and how many pages show a member's name, a party, the development fund, the
 Parliament record, assembly seats and news; then how long the run took and how many requests
