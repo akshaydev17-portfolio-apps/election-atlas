@@ -23,13 +23,12 @@ def run(*args):
 class Names(unittest.TestCase):
     def test_production_is_the_top_level_and_selects_no_wrangler_environment(self):
         self.assertEqual(worker_config.names(CONFIG, 'production'), {
-            'WORKER': 'election-atlas', 'D1_DATABASE': 'election-atlas', 'R2_BUCKET': 'election-atlas-docs', 'WRANGLER_ENV': ''})
+            'D1_DATABASE': 'election-atlas', 'R2_BUCKET': 'election-atlas-docs', 'WRANGLER_ENV': ''})
 
     def test_preprod_is_env_preprod_and_shares_no_name_with_production(self):
         preprod = worker_config.names(CONFIG, 'preprod')
         self.assertEqual(preprod, {
-            'WORKER': 'election-atlas-preprod', 'D1_DATABASE': 'election-atlas-preprod',
-            'R2_BUCKET': 'election-atlas-docs-preprod', 'WRANGLER_ENV': '--env preprod'})
+            'D1_DATABASE': 'election-atlas-preprod', 'R2_BUCKET': 'election-atlas-docs-preprod', 'WRANGLER_ENV': '--env preprod'})
         live = worker_config.names(CONFIG, 'production')
         for key in preprod:
             self.assertNotEqual(preprod[key], live[key], key)
@@ -38,8 +37,7 @@ class Names(unittest.TestCase):
         r = run('preprod')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), [
-            'WORKER=election-atlas-preprod', 'D1_DATABASE=election-atlas-preprod',
-            'R2_BUCKET=election-atlas-docs-preprod', 'WRANGLER_ENV=--env preprod'])
+            'D1_DATABASE=election-atlas-preprod', 'R2_BUCKET=election-atlas-docs-preprod', 'WRANGLER_ENV=--env preprod'])
         self.assertEqual(run('production').stdout.splitlines()[-1], 'WRANGLER_ENV=')
 
     def test_any_other_environment_is_refused_and_prints_no_name(self):

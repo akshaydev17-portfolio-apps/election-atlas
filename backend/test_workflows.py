@@ -182,9 +182,8 @@ class DatabaseNames(unittest.TestCase):
 
     def test_the_names_step_writes_each_environments_own_names_for_the_later_steps(self):
         want = {
-            'preprod': ['WORKER=election-atlas-preprod', 'D1_DATABASE=election-atlas-preprod',
-                        'R2_BUCKET=election-atlas-docs-preprod', 'WRANGLER_ENV=--env preprod'],
-            'production': ['WORKER=election-atlas', 'D1_DATABASE=election-atlas', 'R2_BUCKET=election-atlas-docs', 'WRANGLER_ENV='],
+            'preprod': ['D1_DATABASE=election-atlas-preprod', 'R2_BUCKET=election-atlas-docs-preprod', 'WRANGLER_ENV=--env preprod'],
+            'production': ['D1_DATABASE=election-atlas', 'R2_BUCKET=election-atlas-docs', 'WRANGLER_ENV='],
         }
         for name in ('deploy.yml', 'd1-import.yml', 'r2-upload.yml'):
             job, step = named(name, "The names this environment's steps use, from the Worker config")

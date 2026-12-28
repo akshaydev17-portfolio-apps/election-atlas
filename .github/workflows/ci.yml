@@ -74,8 +74,9 @@ jobs:
       # The deploy's own helpers: the smoke check against a stand-in deployment
       # (it must fail on each thing broken, and never send the sign-in gate's
       # service token to another host), the names each environment's steps use,
-      # and what the workflows may and may not do to each database.
-      - name: Deploy helper tests (smoke check, environment names, the workflows' database rules)
+      # which of the repository's files the site publishes, and what the
+      # workflows may and may not do to each database.
+      - name: Deploy helper tests (smoke check, environment names, published files, the workflows' database rules)
         run: python3 -m unittest discover -s backend -p 'test_*.py' -v
 
       - name: D1 tests (schema CHECKs, ingest refusals, checker over D1, round trip)

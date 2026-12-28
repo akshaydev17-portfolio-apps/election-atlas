@@ -77,9 +77,9 @@ Three facts shape the change:
    which is what the deleted script did.
 
 4. **The workflows never name a database or a bucket.** `backend/worker_config.py <environment>`
-   reads the Worker name, the database name, the bucket name and the wrangler `--env` flag for
-   one environment from the config, and each workflow puts them in the job's environment before
-   any Cloudflare step. Every `wrangler d1` command is written
+   reads the database name, the bucket name and the wrangler `--env` flag for one environment
+   from the config, and each workflow puts them in the job's environment before any Cloudflare
+   step. Every `wrangler d1` command is written
    `"$D1_DATABASE" $WRANGLER_ENV`. The name and the environment therefore always come from the
    same block of the same file, which `check-env` has already checked.
 
@@ -191,12 +191,45 @@ such a check, not this one.
   - Twin: a full rewrite, about 121,000 rows written (estimated, not measured: CI's own estimate
     for the two import days, 62,044 + 59,040, rows x (1 + secondary indexes)). It is then read
     once for its own export.
-  - When a migration is pending, `migrate` copies the database a second time in the same run, so
-    both figures double. That lasts for every pre-prod deploy until the live database has the
-    migration.
-  - The estimate for one copy is above the 100,000 rows written a day of D1's free plan. If the
-    account is on that plan, the copy may be refused, and the merge would then stop at pre-prod.
-    This repository does not record which plan the account is on.
+  - When a migration is pending the database is copied twice in one run, about 242,000 rows
+    written (the same estimate, doubled), on every pre-prod deploy until the live database has
+    the migration. At `v1` the tool's `migrate`, for pre-prod, always copies the live database
+    first when a migration is pending (`migrateConfig` in
+    `packages/portfolio-app/skills/portfolio-app/scripts/lib/data.mjs`), and the action has no
+    input to turn that off, so it cannot reuse the copy `seed` just made. Both steps stay.
+- What that costs, from
+  [Cloudflare's D1 pricing page](https://developers.cloudflare.com/d1/platform/pricing/) (dated
+  2026-10-30, read 2026-12-28):
+  - Workers Paid includes the first 25 billion rows read and the first 50 million rows written a
+    month, then charges $0.001 per million rows read and $1.00 per million rows written. It
+    lists no daily limit. An index adds a written row when a write includes the indexed column.
+  - At the estimated 121,000 rows written per copy, 30 merges a month write about 3.6 million
+    rows, 7% of the 50 million included; 100 merges write about 12.1 million, 24%. The included
+    rows cover about 410 copies a month; beyond that a copy costs about $0.12. The last five
+    merges to main took about a month.
+  - The page does not say whether an export counts as rows read. The one measurement is the live
+    deploy above: D1's own analytics showed about 106,000 rows read for one export plus its gate
+    query.
+- The account behaves as Workers Paid, but the plan name is not confirmed. This was checked on the
+  owner's side, not by this change: on 2026-12-28 the restore-point (Time Travel) check for the
+  live database accepted timestamps 29 and 31 days back and refused 38 days, and Cloudflare
+  documents 7 days on Workers Free and 30 days on Workers Paid; an earlier read found 7 cron
+  triggers and container apps on the account. On Workers Paid the limit of 100,000 rows written a
+  day does not apply. The plan name itself was not readable with the deploy token, and the owner
+  has been asked to confirm it.
+- If that is ever wrong, merges stop at pre-prod. Workers Free allows 5 million rows read and
+  100,000 rows written a day, and "When your account hits the daily read and/or write limits, you
+  will not be able to run queries against D1". The pre-prod copy would fail on the daily write
+  limit, the pre-prod job would go red, and the live deploy would be skipped for that merge. The
+  live database would not be written. An import run by hand the same day could be refused too,
+  because the limit is the account's; it resets at 00:00 UTC.
+- This change alters nothing the live site serves except three files that were already served and
+  that no page links to: `requirements.txt`, `tools/check_provenance.py` and
+  `tools/test_check_provenance.py`. Established on the owner's side by building main (`036f760`)
+  and this change's branch and comparing them: the Worker bundle was byte-identical, and so was
+  every page, page chunk and data file. The comparison also found this record among the served
+  files, because `backend/build_site.py` publishes every tracked file it is not told to leave
+  out. `docs/` is now on that list, so it is kept off the site.
 - A migration still reaches the live database by hand, through `d1-import.yml`, before or
   after the merge. What is new is that the merge rehearses it on a copy of the live data first.
 - The live deploy is now tagged with its commit and confirmed by Cloudflare, and checked for a
@@ -251,6 +284,8 @@ deployed.
   that lets a missing token through; a hosted check made conditional), with the same result. It
   cannot evaluate a GitHub expression (`if:`,
   `${{ … }}`): those are compared as written.
+- `backend/test_build_site.py`: of a repository's tracked files, the site publishes one under
+  `tools/` and not one under `docs/`.
 - `wrangler deploy --dry-run`, for both environments, bundles the Worker and lists the right
   bindings. Nothing is uploaded.
 

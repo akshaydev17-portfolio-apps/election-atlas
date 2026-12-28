@@ -6,7 +6,6 @@
 Prints, for `production` (the top level of backend/wrangler.jsonc) or `preprod`
 (its env.preprod), one NAME=value line each:
 
-    WORKER        the Worker wrangler deploys                election-atlas-preprod
     D1_DATABASE   the database bound as DB                   election-atlas-preprod
     R2_BUCKET     the bucket bound as DOCS                   election-atlas-docs-preprod
     WRANGLER_ENV  what selects the environment in wrangler   --env preprod   (empty for production)
@@ -57,19 +56,17 @@ def _one(entries, binding, field, where):
 
 
 def names(config, environment):
-    """{WORKER, D1_DATABASE, R2_BUCKET, WRANGLER_ENV} for `environment`. Raises ValueError."""
+    """{D1_DATABASE, R2_BUCKET, WRANGLER_ENV} for `environment`. Raises ValueError."""
     if environment not in ENVIRONMENTS:
         raise ValueError(f'the environment is {" or ".join(ENVIRONMENTS)}, not "{environment}"')
     if environment == 'production':
-        part, where, worker, flag = config, 'the top level', config['name'], ''
+        part, where, flag = config, 'the top level', ''
     else:
         part = (config.get('env') or {}).get(environment)
         if not isinstance(part, dict):
             raise ValueError(f'the config has no env.{environment}')
-        # wrangler appends the environment's name to the top-level one
-        where, worker, flag = f'env.{environment}', f'{config["name"]}-{environment}', f'--env {environment}'
+        where, flag = f'env.{environment}', f'--env {environment}'
     return {
-        'WORKER': worker,
         'D1_DATABASE': _one(part.get('d1_databases'), 'DB', 'database_name', where),
         'R2_BUCKET': _one(part.get('r2_buckets'), 'DOCS', 'bucket_name', where),
         'WRANGLER_ENV': flag,
