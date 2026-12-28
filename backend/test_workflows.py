@@ -1,46 +1,165 @@
 #!/usr/bin/env python3
 """What the workflows may and may not do to each environment's database and bucket.
 
-    python3 -m unittest discover -s backend -p 'test_*.py'
+    python3 -m unittest discover -s backend -p 'test_*.py'      (needs requirements.txt: PyYAML)
 
-These read the workflow files as text; nothing is run. They hold the rules that keep
-a pre-prod step off the live database and a merge from writing it:
+Each workflow file is parsed as YAML into its triggers, jobs and steps, and each
+step's script into the commands it runs. The tests then do two things:
 
-  * a step never names a database or a bucket itself: it uses the names
-    backend/worker_config.py read from the Worker config for the job's environment,
-    and every wrangler D1 command selects that environment;
-  * the deploy writes no database but pre-prod's, and only through the tool's
-    migrate step; the live database is written by "Import into D1" alone, by hand;
-  * only deploy.yml's job runs in the GitHub environment `preprod`;
-  * a merge deploys to pre-prod first and to the live site only after it;
-  * the sign-in gate's service token is read only by the pre-prod deploy.
+  * run the steps that decide: each Guard, the step that reads an environment's
+    names from the Worker config, and the deploy's step that picks the address
+    to smoke-check, as bash with a runner's environment variables, and assert
+    what they exit with and write;
+  * assert on the parsed model: which trigger starts what, which GitHub
+    environment a job runs in, the arguments of every wrangler command, the
+    inputs of every action of the portfolio-app tool, and the order of a
+    deploy's steps.
 
-They prove what the files say, not what a run does: see docs/adr/0001.
+They hold the rules that keep a pre-prod step off the live database and a merge
+from writing it. They show what the files say and what those few steps do; what
+a real run does on GitHub and Cloudflare, only a real run shows: see
+docs/adr/0001-pre-prod-twin-on-the-shared-pre-prod-host.md.
 """
+import os
 import re
+import shlex
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
-WORKFLOWS = Path(__file__).resolve().parents[1] / '.github' / 'workflows'
+try:
+    import yaml
+except ImportError as error:  # pragma: no cover
+    raise ImportError('backend/test_workflows.py parses the workflow files with PyYAML: pip install -r requirements.txt') from error
+
+REPO = Path(__file__).resolve().parents[1]
+WORKFLOWS = REPO / '.github' / 'workflows'
+ALL = ('ci.yml', 'd1-import.yml', 'deploy.yml', 'r2-upload.yml')
 TOOL = 'akshaydev17-portfolio-apps/my-skills-package/actions/'
-D1_COMMAND = re.compile(r'\$WRANGLER d1 ([a-z-]+(?: (?:apply|info|restore|list))?)')
-WRITING_SQL = re.compile(r'\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|VACUUM)\b')
-PREPROD_FROM_MAIN = '[ "$ENVIRONMENT" = preprod ] && [ "$GITHUB_REF" != refs/heads/main ]'
+ON_MERGE = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+RESOURCE = re.compile(r'(?<![\w/-])election-atlas(-docs)?(-preprod)?(?![\w/-])')
+WRITING_SQL = re.compile(r'\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|VACUUM)\b', re.I)
+SEPARATORS = ';&|()<>\n'
 
 
-def code(name):
-    """The workflow's lines that are not comments, with shell line continuations joined."""
-    lines = [line for line in (WORKFLOWS / name).read_text(encoding='utf-8').splitlines() if not line.lstrip().startswith('#')]
-    return re.sub(r'\\\n\s*', '', '\n'.join(lines))
+# ---- the parsed model ----
+
+def workflow(name):
+    return yaml.safe_load((WORKFLOWS / name).read_text(encoding='utf-8'))
+
+
+def triggers(name):
+    """The events that start the workflow, each with its settings. YAML 1.1 reads a bare `on` as true."""
+    doc = workflow(name)
+    on = doc['on'] if 'on' in doc else doc[True]
+    return on if isinstance(on, dict) else {event: None for event in ([on] if isinstance(on, str) else on)}
+
+
+def jobs(name):
+    return workflow(name)['jobs']
 
 
 def steps(name):
-    """The workflow's steps, each as its text: a step starts at `- ` under `steps:`."""
-    return [chunk for chunk in re.split(r'\n(?= {6}- )', code(name)) if chunk.startswith('      - ')]
+    """Every step of the workflow's jobs, as (job name, job, step), in order."""
+    return [(job_name, job, step) for job_name, job in jobs(name).items() for step in job.get('steps', [])]
 
 
-def d1_lines(name):
-    return [line.strip() for line in code(name).splitlines() if '$WRANGLER d1 ' in line]
+def tool_action(step):
+    """The portfolio-app action a step uses (`check-env`), or None."""
+    uses = step.get('uses', '')
+    return uses[len(TOOL):].split('@')[0] if uses.startswith(TOOL) else None
+
+
+def commands(script):
+    """A step's script as the commands it runs, each a list of words with the quoting removed.
+
+    Words are split the way a shell splits them; `;`, `|`, `&&`, a redirect, a
+    subshell's brackets and a new line each end a command.
+    """
+    script = re.sub(r'\\\n', ' ', script)
+    script = '\n'.join(line for line in script.splitlines() if not line.lstrip().startswith('#'))
+    lexer = shlex.shlex(script, posix=True, punctuation_chars=SEPARATORS)
+    lexer.whitespace = ' \t\r'
+    lexer.whitespace_split = True
+    lexer.commenters = ''
+    found, words = [], []
+    for token in lexer:
+        if all(char in SEPARATORS for char in token):
+            if words:
+                found.append(words)
+            words = []
+        else:
+            words.append(token)
+    return found + ([words] if words else [])
+
+
+def wrangler(name):
+    """Every wrangler command of the workflow: (step, the words after `wrangler`)."""
+    found = []
+    for _, _, step in steps(name):
+        for words in commands(step.get('run', '')):
+            for i, word in enumerate(words):
+                if word == '$WRANGLER' or word.startswith('wrangler@'):
+                    found.append((step, words[i + 1:]))
+                    break
+    return found
+
+
+def d1(name):
+    """The workflow's `wrangler d1` commands: (step, subcommand, the words after it)."""
+    found = []
+    for step, words in wrangler(name):
+        if words[:1] == ['d1']:
+            rest = words[1:]
+            two = rest[0] in ('migrations', 'time-travel')
+            found.append((step, ' '.join(rest[:2 if two else 1]), rest[2 if two else 1:]))
+    return found
+
+
+def values(node):
+    """Every scalar under a parsed node, as text."""
+    if isinstance(node, dict):
+        return [v for child in node.values() for v in values(child)]
+    if isinstance(node, list):
+        return [v for child in node for v in values(child)]
+    return [] if node is None else [str(node)]
+
+
+def given(name):
+    """Everything a workflow hands a step: every env and `with` value and every word of every script."""
+    doc = workflow(name)
+    found = values(doc.get('env'))
+    for job in doc['jobs'].values():
+        found += values(job.get('env')) + values(job.get('with'))
+        for step in job.get('steps', []):
+            found += values(step.get('env')) + values(step.get('with'))
+            found += [word for words in commands(step.get('run', '')) for word in words]
+    return found
+
+
+def index(name, job_name, wanted):
+    """Where in the job the one step that `wanted` accepts is."""
+    found = [i for i, step in enumerate(jobs(name)[job_name]['steps']) if wanted(step)]
+    assert len(found) == 1, f'{name} {job_name}: {len(found)} steps match'
+    return found[0]
+
+
+def named(name, step_name):
+    found = [(job, step) for _, job, step in steps(name) if step.get('name') == step_name or step.get('id') == step_name]
+    assert len(found) == 1, f'{name}: {len(found)} steps named {step_name!r}'
+    return found[0]
+
+
+def run_step(job, step, env, cwd):
+    """Runs a step's script the way a runner does (`bash -e`), with `env` for its variables."""
+    base = {'PATH': os.environ['PATH'], 'HOME': os.environ.get('HOME', '')}
+    return subprocess.run(['bash', '-e', '-c', step['run']], env={**base, **env}, cwd=cwd, capture_output=True, text=True)
+
+
+def workdir(job, step):
+    """The directory a step's script runs in, in a checkout of this repository."""
+    return REPO / (step.get('working-directory') or job.get('defaults', {}).get('run', {}).get('working-directory') or '.')
 
 
 class DatabaseNames(unittest.TestCase):
@@ -48,145 +167,260 @@ class DatabaseNames(unittest.TestCase):
 
     def test_every_wrangler_d1_command_takes_its_database_and_environment_from_the_config(self):
         seen = 0
-        for name in ('deploy.yml', 'd1-import.yml'):
-            for line in d1_lines(name):
+        for name in ALL:
+            for step, subcommand, args in d1(name):
                 seen += 1
-                with self.subTest(workflow=name, line=line):
-                    self.assertRegex(line, r'\$WRANGLER d1 [a-z-]+(?: [a-z-]+)? "\$D1_DATABASE" \$WRANGLER_ENV( |$)')
+                with self.subTest(workflow=name, step=step.get('name'), command=subcommand):
+                    self.assertEqual(args[:2], ['$D1_DATABASE', '$WRANGLER_ENV'])
         self.assertGreaterEqual(seen, 10, 'the D1 commands were not found: has the way they are written changed?')
 
-    def test_no_step_names_a_database_or_a_bucket(self):
-        for path in sorted(WORKFLOWS.glob('*.yml')):
-            for line in code(path.name).splitlines():
-                if line.lstrip().startswith('description:'):
-                    continue
-                with self.subTest(workflow=path.name, line=line.strip()):
-                    self.assertNotRegex(line, r'election-atlas(-docs)?(-preprod)?(?![\w/-])(?<!work/election-atlas)',
-                                        'a database, bucket or Worker name written in a step')
+    def test_no_step_is_handed_a_database_bucket_or_worker_name(self):
+        for name in ALL:
+            for value in given(name):
+                with self.subTest(workflow=name, value=value[:80]):
+                    self.assertIsNone(RESOURCE.search(value), 'a database, bucket or Worker name written in a step')
 
-    def test_the_names_come_from_the_worker_config_before_any_cloudflare_step(self):
+    def test_the_names_step_writes_each_environments_own_names_for_the_later_steps(self):
+        want = {
+            'preprod': ['WORKER=election-atlas-preprod', 'D1_DATABASE=election-atlas-preprod',
+                        'R2_BUCKET=election-atlas-docs-preprod', 'WRANGLER_ENV=--env preprod'],
+            'production': ['WORKER=election-atlas', 'D1_DATABASE=election-atlas', 'R2_BUCKET=election-atlas-docs', 'WRANGLER_ENV='],
+        }
         for name in ('deploy.yml', 'd1-import.yml', 'r2-upload.yml'):
-            text = code(name)
+            job, step = named(name, "The names this environment's steps use, from the Worker config")
+            self.assertEqual(job['env']['ENVIRONMENT'], '${{ inputs.environment }}', name)
+            for environment in ('preprod', 'production', 'staging', ''):
+                with self.subTest(workflow=name, environment=environment), tempfile.TemporaryDirectory() as tmp:
+                    github_env = Path(tmp) / 'env'
+                    github_env.touch()
+                    done = run_step(job, step, {'ENVIRONMENT': environment, 'GITHUB_ENV': str(github_env)}, workdir(job, step))
+                    if environment in want:
+                        self.assertEqual(done.returncode, 0, done.stderr)
+                        self.assertEqual(github_env.read_text().splitlines(), want[environment])
+                    else:
+                        self.assertNotEqual(done.returncode, 0, 'an unknown environment must stop the job')
+                        self.assertEqual(github_env.read_text(), '')
+
+    def test_the_names_are_read_before_any_step_that_reaches_cloudflare(self):
+        for name, job_name in (('deploy.yml', 'deploy'), ('d1-import.yml', 'import'), ('r2-upload.yml', 'upload')):
+            job_steps = jobs(name)[job_name]['steps']
+            reads = index(name, job_name, lambda s: any(w[-1:] == ['$GITHUB_ENV'] and 'tee' in w for w in commands(s.get('run', ''))))
+            uses = [i for i, step in enumerate(job_steps)
+                    if tool_action(step) or any(word in ('$D1_DATABASE', '$R2_BUCKET', '$WRANGLER_ENV', '$WRANGLER')
+                                                for words in commands(step.get('run', '')) for word in words)]
             with self.subTest(workflow=name):
-                reads = text.index('worker_config.py "$ENVIRONMENT" | tee -a "$GITHUB_ENV"')
-                first_use = min(text.index(marker) for marker in ('$D1_DATABASE', '$R2_BUCKET', TOOL) if marker in text)
-                self.assertLess(reads, first_use)
-                self.assertIn('ENVIRONMENT: ${{ inputs.environment }}', text)
+                self.assertTrue(uses)
+                self.assertLess(reads, min(uses))
 
     def test_the_upload_fills_the_bucket_the_config_names(self):
-        self.assertIn('r2_upload.py --atlas atlas-source/work/election-atlas --bucket "$R2_BUCKET"', code('r2-upload.yml'))
+        uploads = [words for _, _, step in steps('r2-upload.yml') for words in commands(step.get('run', '')) if 'backend/r2_upload.py' in words]
+        self.assertEqual(len(uploads), 1)
+        self.assertEqual(uploads[0][uploads[0].index('--bucket') + 1], '$R2_BUCKET')
 
 
 class TheDeployNeverWritesTheLiveDatabase(unittest.TestCase):
     def test_its_own_d1_commands_only_read(self):
-        commands = sorted({D1_COMMAND.search(line).group(1) for line in d1_lines('deploy.yml')})
-        self.assertEqual(commands, ['execute', 'export', 'info'])
-        for line in d1_lines('deploy.yml'):
-            self.assertNotIn('--file', line)
-        self.assertIsNone(WRITING_SQL.search(code('deploy.yml')), 'a statement that writes, in the deploy')
+        found = d1('deploy.yml')
+        self.assertEqual(sorted({subcommand for _, subcommand, _ in found}), ['execute', 'export', 'info'])
+        for step, subcommand, args in found:
+            with self.subTest(step=step.get('name')):
+                self.assertNotIn('--file', args)
+                if subcommand == 'execute':
+                    sql = args[args.index('--command') + 1]
+                    self.assertRegex(sql.strip(), r'(?i)^SELECT\b')
+                    self.assertIsNone(WRITING_SQL.search(sql), 'a statement that writes, in the deploy')
 
     def test_the_one_step_that_writes_is_the_tools_migrate_and_it_is_pre_prod_only(self):
-        migrating = [s for s in steps('deploy.yml') if f'{TOOL}migrate@' in s]
-        self.assertEqual(len(migrating), 1)
-        self.assertIn("\n        if: env.ENVIRONMENT == 'preprod'\n", migrating[0])
-        self.assertIn('\n          env: preprod\n', migrating[0], 'the environment is written out, not taken from the input')
-        for step in steps('deploy.yml'):
-            if f'{TOOL}seed@' in step or 'migrations apply' in step or 'time-travel restore' in step:
-                self.fail(f'another step that writes a database:\n{step}')
+        actions = [(tool_action(step), step) for _, _, step in steps('deploy.yml') if tool_action(step)]
+        self.assertEqual([action for action, _ in actions], ['check-env', 'check-access', 'migrate', 'verify-deploy'])
+        migrate = dict(actions)['migrate']
+        self.assertEqual(migrate['if'], "env.ENVIRONMENT == 'preprod'")
+        self.assertEqual(migrate['with']['env'], 'preprod', 'the environment is written out, not taken from the input')
+        self.assertEqual(jobs('deploy.yml')['deploy']['env']['ENVIRONMENT'], '${{ inputs.environment }}')
 
-    def test_ci_runs_no_cloudflare_step_but_the_two_deploys(self):
-        text = code('ci.yml')
-        self.assertEqual(re.findall(r'secrets[.:]\s*\S+', text), ['secrets: inherit', 'secrets: inherit'])
-        self.assertNotIn('$WRANGLER', text)
-        self.assertEqual(re.findall(re.escape(TOOL) + r'([a-z-]+)@', text), ['check-env'])
+    def test_ci_reaches_cloudflare_only_through_the_two_deploys(self):
+        for value in given('ci.yml'):
+            self.assertNotIn('secrets.', value)
+        for step, words in wrangler('ci.yml'):
+            self.assertEqual(words[:2], ['deploy', '--dry-run'], step.get('name'))
+        self.assertEqual([tool_action(step) for _, _, step in steps('ci.yml') if tool_action(step)], ['check-env'])
+        self.assertEqual(d1('ci.yml'), [])
+        calls = {job_name: job for job_name, job in jobs('ci.yml').items() if 'uses' in job}
+        self.assertEqual(sorted(calls), ['deploy-preprod', 'deploy-production'])
+        for job in calls.values():
+            self.assertEqual(job['secrets'], 'inherit')
 
     def test_only_the_import_writes_the_live_database_and_only_by_hand(self):
-        text = code('d1-import.yml')
-        self.assertRegex(text, r'\non:\n  workflow_dispatch:\n    inputs:\n      environment:')
-        self.assertNotRegex(text, r'\n  (push|pull_request|schedule|workflow_call|workflow_run):')
-        self.assertIn('options: [preprod, production]\n        default: preprod', text)
-        self.assertEqual(len([s for s in steps('d1-import.yml') if f'{TOOL}migrate@' in s and 'env: ${{ inputs.environment }}' in s]), 1)
+        self.assertEqual(sorted(triggers('d1-import.yml')), ['workflow_dispatch'])
+        environment = triggers('d1-import.yml')['workflow_dispatch']['inputs']['environment']
+        self.assertEqual((environment['type'], environment['options'], environment['default']), ('choice', ['preprod', 'production'], 'preprod'))
+        migrating = [step for _, _, step in steps('d1-import.yml') if tool_action(step) == 'migrate']
+        self.assertEqual(len(migrating), 1)
+        self.assertEqual(migrating[0]['with']['env'], '${{ inputs.environment }}')
         for name in ('r2-upload.yml', 'ci.yml'):
-            self.assertEqual(d1_lines(name), [], f'{name} runs a D1 command')
-            self.assertNotIn(f'{TOOL}migrate@', code(name))
-            self.assertNotIn(f'{TOOL}seed@', code(name))
+            self.assertEqual(d1(name), [], f'{name} runs a D1 command')
+            self.assertFalse({tool_action(step) for _, _, step in steps(name)} & {'migrate', 'seed'}, name)
 
 
 class PreProdIsItsOwnPlace(unittest.TestCase):
     def test_only_the_deploy_job_runs_in_the_github_environment_preprod(self):
-        declared = {path.name: re.findall(r'\n    environment: (.+)', code(path.name)) for path in sorted(WORKFLOWS.glob('*.yml'))}
+        declared = {name: {job_name: job['environment'] for job_name, job in jobs(name).items() if 'environment' in job} for name in ALL}
         self.assertEqual(declared, {
-            'ci.yml': [],
-            'd1-import.yml': ['production'],
-            'deploy.yml': ['${{ inputs.environment }}'],
-            'r2-upload.yml': ['production'],
+            'ci.yml': {},
+            'd1-import.yml': {'import': 'production'},
+            'deploy.yml': {'deploy': '${{ inputs.environment }}'},
+            'r2-upload.yml': {'upload': 'production'},
         })
+        self.assertEqual(sorted(triggers('deploy.yml')), ['workflow_call', 'workflow_dispatch'])
+        manual = triggers('deploy.yml')['workflow_dispatch']['inputs']['environment']
+        self.assertEqual((manual['options'], manual['default']), (['preprod', 'production'], 'preprod'))
+        self.assertTrue(triggers('deploy.yml')['workflow_call']['inputs']['environment']['required'])
 
-    def test_pre_prod_is_deployed_and_imported_from_main_only(self):
-        for name in ('deploy.yml', 'd1-import.yml'):
-            with self.subTest(workflow=name):
-                guard = steps(name)[0]
-                self.assertIn('- name: Guard', guard)
-                self.assertIn(PREPROD_FROM_MAIN, guard)
-                self.assertRegex(guard, r'preprod \| production\) ;;\n\s+\*\) echo "::error[^\n]*; exit 1 ;;')
+    def test_the_guards_let_pre_prod_run_from_main_only_and_refuse_any_other_environment(self):
+        secrets = {'CLOUDFLARE_API_TOKEN': 'token', 'CLOUDFLARE_ACCOUNT_ID': 'account'}
+        cases = [
+            ('preprod', 'refs/heads/main', secrets, True),
+            ('preprod', 'refs/heads/a-branch', secrets, False),
+            ('preprod', 'refs/tags/v1', secrets, False),
+            ('production', 'refs/heads/main', secrets, True),
+            ('production', 'refs/heads/a-branch', secrets, True),
+            ('staging', 'refs/heads/main', secrets, False),
+            ('', 'refs/heads/main', secrets, False),
+        ]
+        for name, job_name in (('deploy.yml', 'deploy'), ('d1-import.yml', 'import')):
+            job = jobs(name)[job_name]
+            guard = job['steps'][0]
+            self.assertEqual(guard['name'], 'Guard', f'{name}: the guard is the first step')
+            for environment, ref, env, passes in cases:
+                with self.subTest(workflow=name, environment=environment, ref=ref), tempfile.TemporaryDirectory() as tmp:
+                    done = run_step(job, guard, {**env, 'ENVIRONMENT': environment, 'GITHUB_REF': ref, 'GITHUB_REPOSITORY': 'owner/repo'}, tmp)
+                    self.assertEqual(done.returncode == 0, passes, done.stdout + done.stderr)
+                    if not passes:
+                        self.assertIn('::error title=', done.stdout)
+
+    def test_the_deploys_guard_refuses_to_start_without_both_deploy_secrets(self):
+        job = jobs('deploy.yml')['deploy']
+        self.assertEqual(job['env']['CLOUDFLARE_API_TOKEN'], '${{ secrets.CLOUDFLARE_API_TOKEN }}')
+        self.assertEqual(job['env']['CLOUDFLARE_ACCOUNT_ID'], '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}')
+        for missing in ('CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID'):
+            env = {'CLOUDFLARE_API_TOKEN': 'token', 'CLOUDFLARE_ACCOUNT_ID': 'account', 'ENVIRONMENT': 'preprod',
+                   'GITHUB_REF': 'refs/heads/main', 'GITHUB_REPOSITORY': 'owner/repo', missing: ''}
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
+                self.assertNotEqual(run_step(job, job['steps'][0], env, tmp).returncode, 0)
 
     def test_each_environment_has_its_own_queue(self):
-        self.assertIn('group: deploy-${{ inputs.environment }}\n      cancel-in-progress: false', code('deploy.yml'))
-        self.assertIn("group: ${{ inputs.environment == 'preprod' && 'deploy-preprod' || 'd1-write' }}\n  cancel-in-progress: false", code('d1-import.yml'))
-        self.assertIn('group: r2-upload-${{ inputs.environment }}\n  cancel-in-progress: false', code('r2-upload.yml'))
+        self.assertEqual(jobs('deploy.yml')['deploy']['concurrency'], {'group': 'deploy-${{ inputs.environment }}', 'cancel-in-progress': False})
+        self.assertEqual(workflow('d1-import.yml')['concurrency'],
+                         {'group': "${{ inputs.environment == 'preprod' && 'deploy-preprod' || 'd1-write' }}", 'cancel-in-progress': False})
+        self.assertEqual(workflow('r2-upload.yml')['concurrency'], {'group': 'r2-upload-${{ inputs.environment }}', 'cancel-in-progress': False})
 
     def test_a_merge_deploys_to_pre_prod_first_and_to_the_live_site_only_after_it(self):
-        text = code('ci.yml')
-        on_merge = "    if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n    uses: ./.github/workflows/deploy.yml\n    with:\n      environment: "
-        self.assertIn(f'  deploy-preprod:\n    needs: test\n{on_merge}preprod\n', text)
-        self.assertIn(f'  deploy-production:\n    needs: deploy-preprod\n{on_merge}production\n', text)
-        self.assertEqual(text.count('uses: ./.github/workflows/deploy.yml'), 2)
+        ci = jobs('ci.yml')
+        for job_name, needs, environment in (('deploy-preprod', 'test', 'preprod'), ('deploy-production', 'deploy-preprod', 'production')):
+            job = ci[job_name]
+            with self.subTest(job=job_name):
+                self.assertEqual(job['needs'], needs)
+                self.assertEqual(job['if'], ON_MERGE)
+                self.assertEqual(job['uses'], './.github/workflows/deploy.yml')
+                self.assertEqual(job['with'], {'environment': environment, 'pending_ok': False})
+        self.assertEqual(sorted(ci), ['deploy-preprod', 'deploy-production', 'test'])
 
     def test_every_workflow_that_reaches_cloudflare_checks_the_config_first(self):
-        for name in ('ci.yml', 'deploy.yml', 'd1-import.yml', 'r2-upload.yml'):
-            checking = [s for s in steps(name) if f'{TOOL}check-env@v1' in s]
+        for name in ALL:
+            checking = [step for _, _, step in steps(name) if tool_action(step) == 'check-env']
             with self.subTest(workflow=name):
                 self.assertEqual(len(checking), 1)
-                self.assertRegex(checking[0], r'path: \|\n\s+/elections\n\s+/work/election-atlas(\n|$)')
-                self.assertNotIn('wrangler:', checking[0], 'left to find every tracked Worker config')
-        text = code('deploy.yml')
-        self.assertLess(text.index(f'{TOOL}check-env@v1'), text.index(f'{TOOL}check-access@v1'))
-        self.assertLess(text.index(f'{TOOL}check-access@v1'), text.index(f'{TOOL}migrate@v1'))
-        self.assertLess(text.index(f'{TOOL}migrate@v1'), text.index('$WRANGLER deploy '))
-        self.assertLess(text.index('$WRANGLER deploy '), text.index(f'{TOOL}verify-deploy@v1'))
-        self.assertLess(text.index(f'{TOOL}verify-deploy@v1'), text.index('backend/smoke.py'))
+                self.assertEqual(checking[0]['with']['path'].split(), ['/elections', '/work/election-atlas'])
+                self.assertNotIn('wrangler', checking[0]['with'], 'left to find every tracked Worker config')
+                self.assertNotIn('if', checking[0])
+
+    def test_a_deploy_checks_migrates_deploys_confirms_and_then_smoke_checks_in_that_order(self):
+        def at(action):
+            return index('deploy.yml', 'deploy', lambda step: tool_action(step) == action)
+        deploys = index('deploy.yml', 'deploy', lambda step: any(w[:1] == ['$WRANGLER'] and w[1:2] == ['deploy'] for w in commands(step.get('run', ''))))
+        smokes = index('deploy.yml', 'deploy', lambda step: any('backend/smoke.py' in w for w in commands(step.get('run', ''))))
+        order = [at('check-env'), at('check-access'), at('migrate'), deploys, at('verify-deploy'), smokes]
+        self.assertEqual(order, sorted(order))
+        first_d1 = min(i for i, step in enumerate(jobs('deploy.yml')['deploy']['steps'])
+                       if any(word == 'd1' for words in commands(step.get('run', '')) for word in words[1:2] if words[0] == '$WRANGLER'))
+        self.assertLess(at('migrate'), first_d1, 'the twin is migrated before it is exported')
+        access = jobs('deploy.yml')['deploy']['steps'][at('check-access')]
+        self.assertEqual((access['if'], access['with']['env']), ("env.ENVIRONMENT == 'preprod'", 'preprod'))
 
     def test_the_tools_actions_are_taken_at_v1(self):
-        for path in sorted(WORKFLOWS.glob('*.yml')):
-            for ref in re.findall(r'uses: (akshaydev17-portfolio-apps/\S+)', code(path.name)):
-                with self.subTest(workflow=path.name, uses=ref):
-                    self.assertRegex(ref, '^' + re.escape(TOOL) + r'(check-env|check-access|migrate|verify-deploy)@v1$')
+        for name in ALL:
+            for _, _, step in steps(name):
+                uses = step.get('uses', '')
+                if uses.startswith('akshaydev17-portfolio-apps/'):
+                    with self.subTest(workflow=name, uses=uses):
+                        self.assertRegex(uses, '^' + re.escape(TOOL) + r'(check-env|check-access|migrate|verify-deploy)@v1$')
 
     def test_the_deploy_carries_the_commit_and_the_environment(self):
-        self.assertIn('$WRANGLER deploy $WRANGLER_ENV --tag "$GITHUB_SHA" --message "$GITHUB_SHA"', code('deploy.yml'))
+        deploys = [words for _, words in wrangler('deploy.yml') if words[:1] == ['deploy']]
+        self.assertEqual(deploys, [['deploy', '$WRANGLER_ENV', '--tag', '$GITHUB_SHA', '--message', '$GITHUB_SHA']])
+        verify = [step for _, _, step in steps('deploy.yml') if tool_action(step) == 'verify-deploy'][0]
+        self.assertEqual((verify['with']['env'], verify['with']['sha']), ('${{ env.ENVIRONMENT }}', '${{ github.sha }}'))
 
 
 class TheServiceToken(unittest.TestCase):
-    def test_only_the_pre_prod_deploy_reads_it(self):
-        for path in sorted(WORKFLOWS.glob('*.yml')):
-            uses = [line.strip() for line in code(path.name).splitlines() if 'secrets.CF_ACCESS_' in line]
-            with self.subTest(workflow=path.name):
-                if path.name != 'deploy.yml':
+    def test_only_the_pre_prod_deploy_is_handed_it(self):
+        for name in ALL:
+            uses = [value for value in given(name) if 'CF_ACCESS_' in value and 'secrets.' in value]
+            with self.subTest(workflow=name):
+                if name != 'deploy.yml':
                     self.assertEqual(uses, [])
                     continue
                 self.assertEqual(len(uses), 5)
-                for line in uses:
-                    self.assertIn("${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_", line)
+                for value in uses:
+                    self.assertTrue(value.startswith("${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_"), value)
 
-    def test_without_it_the_hosted_checks_are_skipped_and_said_to_be(self):
-        text = code('deploy.yml')
-        self.assertIn('::warning title=Pre-prod pages NOT checked::', text)
-        self.assertIn('were SKIPPED, not passed', text)
-        self.assertIn('**Pre-prod pages were NOT checked by this run.**', text)
-        gated = [s for s in steps('deploy.yml') if 'backend/smoke.py "$BASE"' in s or '--remote "$BASE/elections/india/"' in s]
-        self.assertEqual(len(gated), 2)
-        for step in gated:
-            self.assertIn("\n        if: steps.target.outputs.check == 'true'\n", step)
+    def target(self, environment, have_token, log=''):
+        """Runs the deploy's `target` step; returns (the run, its outputs, its job summary)."""
+        job, step = named('deploy.yml', 'target')
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'deploy.log').write_text(log)
+            output, summary = Path(tmp) / 'output', Path(tmp) / 'summary'
+            output.touch()
+            summary.touch()
+            done = run_step(job, step, {
+                'ENVIRONMENT': environment, 'HAVE_TOKEN': have_token, 'DOMAIN': job['env']['DOMAIN'], 'WORKER': 'the-worker',
+                'GITHUB_SHA': 'c0ffee', 'GITHUB_REPOSITORY': 'owner/repo', 'GITHUB_OUTPUT': str(output), 'GITHUB_STEP_SUMMARY': str(summary)}, tmp)
+            return done, dict(line.split('=', 1) for line in output.read_text().splitlines()), summary.read_text()
+
+    def test_production_is_checked_at_the_address_wrangler_printed(self):
+        done, outputs, _ = self.target('production', 'false', 'Deployed the-worker\n  https://the-worker.someone.workers.dev\n')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(outputs, {'base': 'https://the-worker.someone.workers.dev', 'site': 'https://akshayprabhakant.com', 'shell': 'live', 'check': 'true'})
+        self.assertNotEqual(self.target('production', 'false', 'Deployed, with no address\n')[0].returncode, 0)
+
+    def test_pre_prod_is_checked_on_the_pre_prod_host_when_the_token_is_there(self):
+        done, outputs, summary = self.target('preprod', 'true')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(outputs, {'base': 'https://preprod.akshayprabhakant.com', 'site': 'https://preprod.akshayprabhakant.com',
+                                   'shell': 'preprod', 'check': 'true'})
+        self.assertEqual(summary, '')
+
+    def test_without_the_token_the_hosted_checks_are_skipped_and_said_to_be(self):
+        done, outputs, summary = self.target('preprod', 'false')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(outputs, {}, 'no check output, so the two hosted steps do not run')
+        self.assertIn('::warning title=Pre-prod pages NOT checked::', done.stdout)
+        self.assertIn('SKIPPED, not passed', done.stdout)
+        self.assertIn('NOT checked by this run', summary)
+
+    def test_the_hosted_steps_run_only_when_the_target_step_says_so(self):
+        _, target = named('deploy.yml', 'target')
+        self.assertEqual(target['env']['HAVE_TOKEN'],
+                         "${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_ID != '' && secrets.CF_ACCESS_CLIENT_SECRET != '' }}")
+        hosted = [step for _, _, step in steps('deploy.yml')
+                  if any('backend/smoke.py' in words or '--remote' in words for words in commands(step.get('run', '')))
+                  and not any(words[:1] == ['$WRANGLER'] for words in commands(step.get('run', '')))]
+        self.assertEqual(len(hosted), 2)
+        for step in hosted:
+            self.assertEqual(step['if'], "steps.target.outputs.check == 'true'", step['name'])
+            self.assertEqual(step['env']['BASE'], '${{ steps.target.outputs.base }}')
+        smoke = [words for step in hosted for words in commands(step['run']) if 'backend/smoke.py' in words][0]
+        self.assertEqual(smoke[:6], ['python3', 'backend/smoke.py', '$BASE', '--site', '$SITE', '--shell'])
 
 
 if __name__ == '__main__':

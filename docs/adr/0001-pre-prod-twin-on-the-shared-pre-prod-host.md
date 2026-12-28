@@ -220,8 +220,12 @@ deployed.
 - `backend/test_smoke.py`: against stand-in servers, the smoke check passes a healthy
   deployment and fails on each fault it exists for; a signed-out gate fails at once with a
   message that names it; the service token goes to the base host only; no redirect is followed.
-- `backend/test_workflows.py`: the rules in "Which job touches which database", read from the
-  workflow files. 23 ways of breaking them were tried on copies; each failed a test.
+- `backend/test_workflows.py`: the rules in "Which job touches which database". It parses the
+  workflow files into triggers, jobs, steps and each script's commands, and it runs the steps
+  that decide (each Guard, the step that reads an environment's names, the step that picks the
+  address to smoke-check) as bash with a runner's variables. 32 ways of breaking the rules were
+  tried on copies; each failed a test. It cannot evaluate a GitHub expression (`if:`,
+  `${{ … }}`): those are compared as written.
 - `wrangler deploy --dry-run`, for both environments, bundles the Worker and lists the right
   bindings. Nothing is uploaded.
 

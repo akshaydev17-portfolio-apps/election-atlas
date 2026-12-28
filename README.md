@@ -157,7 +157,7 @@ matches the whole URL, query included, and cannot contain a query, so only that 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 python3 -m unittest discover -s backend/d1 -p 'test_*.py'
-python3 -m unittest discover -s backend -p 'test_*.py'   # the smoke check, environment names, workflow rules
+python3 -m unittest discover -s backend -p 'test_*.py'   # the smoke check, environment names, workflow rules (needs PyYAML, from requirements.txt)
 node --experimental-strip-types --test backend/src/test_index.mjs
 python3 tools/check_provenance.py data
 
