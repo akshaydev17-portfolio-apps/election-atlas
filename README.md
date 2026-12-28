@@ -12,9 +12,10 @@ country with its latest national result, A to Z, ten to a page with the page in 
 (`/elections/?page=3`), and a search that runs on the device over one small index of every
 country. **Which countries it lists comes from D1, not from a hand-kept list**
 (`backend/d1/countries.py`): a country whose published national result D1 holds, and whose
-country page (`/elections/<slug>/`) the site has. One query reads every country's latest result
-(the members its national house returned, or the published allocation where seats go to lists
-or to a state's electors); no country, house or electoral system is named in it. Today that is
+country page (`/elections/<slug>/`) the site has. One query shape reads every country's latest
+seats (the members its national house returned, or the published allocation where seats go to
+lists or to a state's electors), and its votes only where each voter casts one ballot; no
+country, house or electoral system is named in it. Today that is
 India. Each card's picture is
 the country's result map where the atlas publishes seat boundaries (India), and otherwise its
 outline (Natural Earth, public domain) filled with its flag (flag-icons, MIT), both generated
