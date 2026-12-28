@@ -15,7 +15,8 @@ const TYPES = {
 /**
  * Serve `root` on 127.0.0.1.
  *
- *   replace(path)  → { status, type, body } to answer that path with instead,
+ *   replace(path)  → { status, type, body, after } to answer that path with instead
+ *                    (`after`: that many milliseconds late),
  *                    { drop: true } to close the connection without an answer, or null
  *   gate           → { headers, login }: a request must carry exactly these headers,
  *                    or it is redirected to `login`, as Access redirects to its sign-in
@@ -35,7 +36,7 @@ export async function standIn(root, { replace = () => null, gate = null } = {}) 
     const swapped = replace(url.pathname);
     if (swapped?.drop) { req.socket.destroy(); return; }
     if (swapped) {
-      res.writeHead(swapped.status, { 'content-type': swapped.type ?? 'application/json' }).end(swapped.body ?? '');
+      setTimeout(() => res.writeHead(swapped.status, { 'content-type': swapped.type ?? 'application/json' }).end(swapped.body ?? ''), swapped.after ?? 0);
       return;
     }
     let file = join(root, normalize(decodeURIComponent(url.pathname)));

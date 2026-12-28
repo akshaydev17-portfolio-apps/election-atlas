@@ -28,7 +28,9 @@
 //     assembly seats each is made of from its assembly maps (data/geo/ac), never
 //     from the deployment under test.
 //  2. Each state page is opened and its Lok Sabha map's links are read. The links must
-//     be exactly that state's seats: one per seat, none missing, none extra.
+//     be exactly that state's seats: one per seat, none missing, none extra. The page
+//     fetches the year's results after its map is drawn, so it is read once its network
+//     is idle.
 //  3. Each link is opened at the address the state page gives it. The page must draw
 //     that seat (it says which seat it drew, by the map's id) and fetch nothing of the
 //     atlas's that fails (a page with a failed request, here and in every other step,
@@ -186,9 +188,11 @@ const readSeatPage = (clip) => {
  * Open `url`, wait for `ready` (a selector), and return `read()` run in the page
  * with what went wrong on the way. The page is opened once more when it did not get
  * ready or a request of the atlas's failed (an answer of 400 or above, or no whole
- * answer), and what the second visit found is what is returned.
+ * answer), and what the second visit found is what is returned. `arg` is handed to
+ * `read`; with `idle`, the page is read only when its network has gone idle, or the
+ * timeout has passed: for a page that goes on fetching once it is ready.
  */
-async function visit(run, url, ready, read, arg) {
+async function visit(run, url, ready, read, { arg, idle = false } = {}) {
   let last;
   for (let attempt = 0; attempt < 2; attempt++) {
     const page = await run.context.newPage();
@@ -218,6 +222,7 @@ async function visit(run, url, ready, read, arg) {
         throw new CannotRun(`${url} answered ${res.status()}: the host refused this client or its service token`);
       }
       const isReady = await page.waitForSelector(ready, { timeout: run.timeout }).then(() => true, () => false);
+      if (isReady && idle) await page.waitForNetworkIdle({ timeout: run.timeout }).catch(() => {});
       const shown = await page.evaluate(read, arg);
       last = { ready: isReady, status: res?.status() ?? 0, ...shown, failed: [...failed] };
       if (isReady && !last.failed.length) return last;
@@ -274,7 +279,7 @@ export async function sweep({ base, browser, gate = {}, states = null, concurren
     // 2. the state pages, and the seat links each gives
     log(`state pages: ${expected.length}`);
     const statePages = await pool(expected, concurrency, async (e) => {
-      const seen = await visit(run, pageURL('state', { s: e.S }), '#map-pc path.pc', readStatePage);
+      const seen = await visit(run, pageURL('state', { s: e.S }), '#map-pc path.pc', readStatePage, { idle: true });
       const links = seen.links ?? [];
       const byCode = new Map(links.map((l) => [l.code, l]));
       const missing = e.seats.filter((s) => !byCode.has(s.code)).map((s) => s.name);
@@ -296,7 +301,7 @@ export async function sweep({ base, browser, gate = {}, states = null, concurren
     log(`seat links: ${linked.length}`);
     let done = 0;
     const seats = await pool(linked, concurrency, async ({ e, s, href }) => {
-      const seen = await visit(run, href, '.page[data-loaded]', readSeatPage, CLIP);
+      const seen = await visit(run, href, '.page[data-loaded]', readSeatPage, { arg: CLIP });
       const c = new URL(href).searchParams.get('c') ?? '';
       const where = `seat ${e.S} ${s.name} (${href.slice(origin.length)})`;
       const opened = seen.ready && seen.loaded === 'seat' && seen.seat === s.uid;
@@ -323,7 +328,7 @@ export async function sweep({ base, browser, gate = {}, states = null, concurren
     const unknown = await pool(probes, concurrency, async ({ S, c }) => {
       const i = expected.findIndex((x) => x.S === S);
       const e = expected[i];
-      const seen = await visit(run, pageURL('mp', { s: S, c }), '.page[data-loaded]', readSeatPage, CLIP);
+      const seen = await visit(run, pageURL('mp', { s: S, c }), '.page[data-loaded]', readSeatPage, { arg: CLIP });
       const where = `no such seat ${S} ${c}`;
       const said = `no Lok Sabha seat called “${c}” in ${e.state}`;
       const given = [...statePages[i].byCode.values()].map((l) => l.href).sort();
@@ -348,7 +353,7 @@ export async function sweep({ base, browser, gate = {}, states = null, concurren
       const where = `renamed address ${S} ${from}`;
       const link = [...statePages[i].byCode.values()].find((l) => new URL(l.href).searchParams.get('c') === to);
       const seat = link && expected[i].seats.find((s) => s.code === link.code);
-      const seen = await visit(run, pageURL('mp', { s: S, c: from }), '.page[data-loaded]', readSeatPage, CLIP);
+      const seen = await visit(run, pageURL('mp', { s: S, c: from }), '.page[data-loaded]', readSeatPage, { arg: CLIP });
       const opened = !!seat && seen.ready && seen.loaded === 'seat' && seen.seat === seat.uid;
       if (!seat) fail(where, `the state page links no seat as "${to}", which this address was renamed to`);
       else if (!seen.ready) fail(where, `the page did not draw${seen.error ? ` (${seen.error})` : ''}`);

@@ -255,6 +255,17 @@ for (const { how, answer, said } of BROKEN) {
   });
 }
 
+test('a file the state page fetches after its map is drawn, failing on both visits, is a failure of that state', async () => {
+  const file = '/elections/india/data/results/ac/IN-HR/2024-detail.json';
+  const site = await serving(standIn(DIST, {
+    replace: (path) => (path === file ? { status: 503, type: 'text/plain', body: 'Unavailable', after: 1000 } : null),
+  }));
+  const result = await sweep({ base: site.origin, browser, states: ['IN-HR'], timeout: 8000 });
+  assert.deepEqual(result.failures, [`state IN-HR: request failed: 503 ${file}`]);
+  assert.equal(site.seen.filter((r) => r.path === '/elections/india/state/?s=IN-HR').length, 2);
+  assert.deepEqual([result.totals.links, result.totals.opened], [10, 10]);
+});
+
 /* ── the sign-in gate ─────────────────────────────────────────────────── */
 
 test('the service token: both values or none, and on the base URL\'s origin only', () => {
