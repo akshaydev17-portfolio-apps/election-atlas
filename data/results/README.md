@@ -82,8 +82,11 @@ Keyed by the `unique_id` carried on the geometry in `data/geo/india-pcs.json`
 
 Both `p` and the keys of `o` are party codes. Where `data/parties.json` covers the
 party, its code is used; otherwise the Election Commission's own abbreviation is
-kept verbatim. **A code not present in `parties.json` renders in the neutral
-fallback grey** — see *Known gaps*.
+kept verbatim. A code not present in `parties.json` renders in the neutral
+fallback grey. **Every party that has won a seat has an entry**, with a colour of
+its own and the page it was taken from: `frontend/lib/parties.test.ts` fails when a
+winner in these files has none, so a new winner is added to `parties.json` (its
+`note_additions` says how) in the change that brings its result.
 
 ### `ls/detail/{year}.json` — candidate level
 

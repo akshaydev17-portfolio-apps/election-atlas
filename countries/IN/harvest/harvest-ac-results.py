@@ -463,6 +463,9 @@ def party_code_map(parties_doc):
     and digits (CPI(ML)(L) -> CPIMLL)."""
     by_norm = {}
     for p in parties_doc["parties"]:
+        if "aliases" not in p:
+            continue        # an entry with no aliases names and colours a code the results already
+                            # carry; no spelling resolves to it, so adding one re-codes nothing
         for key in [p["code"], p["name"], *p.get("aliases", [])]:
             by_norm.setdefault(norm(key), p["code"])
 

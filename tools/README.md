@@ -48,15 +48,15 @@ checks the registry's shape and that both gates read it.
     registered boundary publisher (`boundaries` in a country's `sources.json`), an
     https address on that publisher's host, a sha256 and a fetch time, and has the
     bytes and the seats 1 to N the record says; the publishers' words in
-    `coverage.json` equal the registry's, a source reused on a licence the owner
-    holds carries its published terms and the basis for the reuse, and every
+    `coverage.json` equal the registry's, a source whose `licence` is
+    `owner-held-licence` carries its `published_terms` and `basis`, and every
     assembly result carries the `delimitation` and the seat numbers of the map its
     election was held on
   - with `--db <SQLite copy of D1>`: every fact row is published and names an
     existing source, no other row names a source that does not exist, every source is a registered publisher on one of its https
     hosts with a sha256 and a fetched_at, and D1's own publisher allow-list (the
     `publisher` table) is exactly the registry's publishers, each with the
-    registry's country, name, hosts, licence, licence_url and licence_checked
+    registry's country, name, hosts, `licence`, licence_url and licence_checked
   - run: `python3 tools/check_provenance.py data` (add `--db <SQLite copy of D1>` to check D1 too)
   - negative tests: `python3 -m unittest discover -s tools -p 'test_*.py'`
   - CI: `.github/workflows/ci.yml` on every pull request and push to main, and
@@ -69,9 +69,16 @@ checks the registry's shape and that both gates read it.
   fixture tree (and in a D1 built from the migrations) and asserts the gate fails.
 - `test_validate_records.py`: the per-record gate failing on each kind of bad record.
 - `test_registry.py`: the registry's shape, and that the gates read it.
+- `test_licence_statements.py`: what the repository says on the reuse of Esri
+  India's assembly boundary layer is the fixed set of sentences in
+  `countries/IN/boundary-licence-statements.json`. The test takes those sentences out
+  of ADR 0006, `data/geo/ac/coverage.json`, the layer's entry in `sources.json` and
+  every other listed file that names the layer, and fails if one of the words that
+  file lists is left. It cannot see a sentence that uses none of those words, a
+  test file, or text outside the repository (a pull request, a commit message).
 - `test_boundaries_gate.py`: one violation of the assembly-map record at a time
   (an unrecorded map, an unregistered source, a fetch off the publisher's host,
-  missing terms, a result on the wrong map, …), each failing the gate.
+  missing `published_terms`, a result on the wrong map, …), each failing the gate.
 - `test_topology.py`: `harvest/topology.py`, which builds the assembly maps: a
   shared border is one arc, a seat in pieces is one seat, a small seat keeps its
   area, no ring is simplified away.

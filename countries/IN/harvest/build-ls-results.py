@@ -264,6 +264,9 @@ class PartyIndex:
         self.doc = parties_doc
         self.by_norm = {}
         for p in parties_doc["parties"]:
+            if "aliases" not in p:
+                continue    # an entry with no aliases names and colours a code the results already
+                            # carry; no spelling resolves to it, so adding one re-codes nothing
             for key in [p["code"], p["name"], *p.get("aliases", [])]:
                 self.by_norm[norm(key)] = p["code"]
         self.known_codes = {p["code"] for p in parties_doc["parties"]}

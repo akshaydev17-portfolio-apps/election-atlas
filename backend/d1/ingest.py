@@ -38,6 +38,7 @@ import hashlib
 import json
 import re
 import sys
+import unicodedata
 from collections import OrderedDict
 from pathlib import Path
 
@@ -175,6 +176,30 @@ def validate_all(docs, registry):
 
 # ── the model: every row of every table, tagged with the day that writes it ─────
 
+# The columns that hold a name a page prints: of a state, a seat, a party, a
+# candidate, a member, a minister. A control character in one is a defect of the
+# source (a byte where a hyphen was lost, say), never text, so the import stops
+# and writes nothing rather than carry it to a page.
+NAME_COLUMNS = {
+    'region': ('name',),
+    'party': ('code', 'name'),
+    'house': ('name',),
+    'term': ('label',),
+    'seat': ('name',),
+    'contest': ('label', 'reason'),
+    'candidacy': ('party_code', 'candidate'),
+    'seat_holding': ('member', 'party_code'),
+    'minister_tenure': ('person', 'rank', 'portfolio', 'party_code', 'seat_name'),
+}
+
+
+def refuse_control_characters(table, key, row):
+    for column in NAME_COLUMNS.get(table, ()):
+        value = row.get(column)
+        if isinstance(value, str) and any(unicodedata.category(ch) == 'Cc' for ch in value):
+            raise SystemExit(f'{table} {key}: {column} {value!r} holds a control character')
+
+
 class Model:
     SHARED = ('source', 'region', 'party', 'house', 'term', 'seat')
 
@@ -192,6 +217,7 @@ class Model:
 
     def put(self, table, key, row, day, shared=False):
         """Add a row; a shared row keeps its first values and the earliest day."""
+        refuse_control_characters(table, key, row)
         rows = self.rows[table]
         if key in rows:
             if not shared:

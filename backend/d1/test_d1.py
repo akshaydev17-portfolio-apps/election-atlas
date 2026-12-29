@@ -98,6 +98,70 @@ class RoundTrip(unittest.TestCase):
             self.assertEqual(set(export.compare(files, data).values()), {'bytes'})
 
 
+class NoControlCharacterInAName(unittest.TestCase):
+    """A name the import writes holds no control character: the import stops,
+    names the row, and writes nothing."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.data = self.root / 'data'
+        fixture(self.data)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def refused(self, table, column):
+        r = run_ingest(self.data, self.root / 'all.sql')
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertRegex(r.stderr, rf'{table} .*: {column} .* holds a control character')
+        self.assertFalse((self.root / 'all.sql').exists(), 'nothing is written')
+
+    def edit(self, rel, change):
+        doc = load_json_text(self.data / rel)
+        change(doc)
+        write(self.data, rel, doc)
+
+    def test_the_fixture_as_it_is_imports(self):
+        r = run_ingest(self.data, self.root / 'all.sql')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_seat_name(self):
+        def change(doc):
+            doc['constituencies']['1']['ac'] = 'Bharatpur\x02 Sonhat (ST)'
+        self.edit('results/ac/IN-CT/2023-detail.json', change)
+        self.refused('seat', 'name')
+
+    def test_a_candidate_name(self):
+        def change(doc):
+            doc['constituencies']['2']['c'][0]['n'] += '\x00'
+        self.edit('results/ac/IN-CT/2023-detail.json', change)
+        self.refused('candidacy', 'candidate')
+
+    def test_a_party_name_and_a_party_code(self):
+        def name(doc):
+            doc['parties'][0]['name'] = 'Bharatiya\tJanata Party'
+        self.edit('parties.json', name)
+        self.refused('party', 'name')
+        fixture(self.data)
+
+        def code(doc):
+            for seat in doc['constituencies'].values():
+                for c in seat['c']:
+                    c['p'] = c['p'].replace('INC', 'IN\x1fC')
+        self.edit('results/ac/IN-CT/2023-detail.json', code)
+        self.edit('results/ac/IN-CT/2023.json', lambda doc: doc.update(
+            constituencies={no: ingest.summarize(x['c']) for no, x in
+                            load_json_text(self.data / 'results/ac/IN-CT/2023-detail.json')['constituencies'].items()}))
+        self.refused('party', 'code')
+
+    def test_a_state_name(self):
+        def change(doc):
+            doc['regions'][0]['name'] = 'Chhattis\x7fgarh'
+        self.edit('regions.json', change)
+        self.refused('region', 'name')
+
+
 class SeatsOfTheMapAnElectionWasHeldOn(unittest.TestCase):
     """An assembly document names the delimitation it was held on: its seats are
     that map's, beside the seats of the same numbers on the map in force."""

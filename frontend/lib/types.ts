@@ -21,7 +21,8 @@ export type Manifest = {
 export type Region = { code: string; name: string; type: 'state' | 'ut'; sourceNames: string[]; formedFrom?: string };
 export type RegionsDoc = { regions: Region[] };
 
-export type Party = { code: string; name: string; colour: string; aliases?: string[] };
+export type Party = { code: string; name: string; colour: string; aliases?: string[]; same_as?: string; wikipedia_link?: string;
+  colour_source?: string; colour_at_source?: string };
 export type PartiesDoc = { parties: Party[]; fallback: { code?: string; name: string; colour: string } };
 
 export type SymbolsDoc = { symbols?: Record<string, { file?: string }> };

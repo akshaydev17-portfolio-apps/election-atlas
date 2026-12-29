@@ -36,6 +36,19 @@ class PartyCodes(unittest.TestCase):
         self.assertEqual(code_for("CPI(ML)(L)", TABLE_3), "CPIMLL")
         self.assertEqual(code_for("﻿AIFB", {}), "AIFB")
 
+    def test_an_entry_without_aliases_resolves_no_spelling(self):
+        # the list names and colours every code that has won a seat; such an entry
+        # must not pull another report's spelling of that name onto its code
+        listed = {p["code"]: p for p in json.loads((REPO / "data" / "parties.json").read_text())["parties"]}
+        self.assertEqual(listed["JKD"]["name"], "Jharkhand Party")
+        self.assertNotIn("aliases", listed["JKD"])
+        self.assertEqual(code_for("JKP", {"JKP": "Jharkhand Party"}), "JKP")
+        self.assertEqual(code_for("LJPRV", {"LJPRV": "Lok Janshakti Party (Ram Vilas)"}), "LJSP")
+        doc = {"parties": [{"code": "ONE", "name": "Party One", "aliases": ["P One"]}, {"code": "TWO", "name": "Party Two"}]}
+        made = ac.party_code_map(doc)
+        self.assertEqual(made("P1", {"P1": "Party One"}), "ONE")
+        self.assertEqual(made("P2", {"P2": "Party Two"}), "P2")
+
     def test_abbreviation_never_overrides_its_table_3_name(self):
         self.assertEqual(code_for("TMC", {"TMC": "Thamizhaga Munnetra Congress"}), "TMC")
         self.assertEqual(code_for("TMC", {}), "AITC")

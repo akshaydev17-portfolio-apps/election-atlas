@@ -242,6 +242,1018 @@
       "wikipedia_link": "https://en.wikipedia.org/wiki/Apna_Dal_(Soneylal)"
     },
     {
+      "code": "AD",
+      "name": "Apna Dal",
+      "colour": "#27176D",
+      "colour_at_source": "#27176D",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/A",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Apna_Dal"
+    },
+    {
+      "code": "ADAL",
+      "name": "Apna Dal (Sonelal)",
+      "colour": "#8E24AA",
+      "same_as": "ADS",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Apna_Dal_(Soneylal)"
+    },
+    {
+      "code": "ADC",
+      "name": "Autonomous State Demand Committee",
+      "colour": "#FF0000",
+      "same_as": "ASDC",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Autonomous_State_Demand_Committee"
+    },
+    {
+      "code": "ADK",
+      "name": "All India Anna Dravida Munnetra Kazhagam",
+      "colour": "#2E7D32",
+      "same_as": "AIADMK",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/All_India_Anna_Dravida_Munnetra_Kazhagam"
+    },
+    {
+      "code": "AGP",
+      "name": "Asom Gana Parishad",
+      "colour": "#99CCFF",
+      "colour_at_source": "#99CCFF",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/A",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Asom_Gana_Parishad"
+    },
+    {
+      "code": "AIFB",
+      "name": "All India Forward Bloc",
+      "colour": "#B23008",
+      "colour_at_source": "#ac1313",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/A",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/All_India_Forward_Bloc"
+    },
+    {
+      "code": "AIICT",
+      "name": "All India Indira Congress (Tiwari)",
+      "colour": "#00FFFF",
+      "colour_at_source": "#00FFFF",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/A",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/All_India_Indira_Congress_(Tiwari)"
+    },
+    {
+      "code": "AIMIM",
+      "name": "All India Majlis-e-Ittehadul Muslimeen",
+      "colour": "#1B562A",
+      "colour_at_source": "#0c6b4b",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/A",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/All_India_Majlis-e-Ittehadul_Muslimeen"
+    },
+    {
+      "code": "AINRC",
+      "name": "All India N.R. Congress",
+      "colour": "#89C27A",
+      "colour_at_source": "#89C27A",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/A",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/All_India_N._R._Congress"
+    },
+    {
+      "code": "AISF",
+      "name": "All India Secular Front",
+      "colour": "#0204EF",
+      "colour_at_source": "#0204ef",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/A",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/All_India_Secular_Front"
+    },
+    {
+      "code": "AIUDF",
+      "name": "All India United Democratic Front",
+      "colour": "#348017",
+      "colour_at_source": "#348017",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/A",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/All_India_United_Democratic_Front"
+    },
+    {
+      "code": "AJSUP",
+      "name": "AJSU Party",
+      "colour": "#6827B5",
+      "colour_at_source": "#6827B5",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/A",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/All_Jharkhand_Students_Union"
+    },
+    {
+      "code": "AJUP",
+      "name": "Aam Janata Unnayan Party",
+      "colour": "#8AB800",
+      "colour_at_source": "#8AB800",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/A",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Aam_Janata_Unnayan_Party"
+    },
+    {
+      "code": "AMMKMNKZ",
+      "name": "Amma Makkal Munnettra Kazagam",
+      "colour": "#23643B",
+      "colour_at_source": "#006633",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/A",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Amma_Makkal_Munnetra_Kazhagam"
+    },
+    {
+      "code": "ASDC",
+      "name": "Autonomous State Demand Committee",
+      "colour": "#FF0000",
+      "colour_at_source": "#ff0000",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/A",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Autonomous_State_Demand_Committee"
+    },
+    {
+      "code": "ASPKR",
+      "name": "Azad Samaj Party (Kanshi Ram)",
+      "colour": "#030F89",
+      "colour_at_source": "#030f89",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/A",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Aazad_Samaj_Party_(Kanshi_Ram)"
+    },
+    {
+      "code": "AUDF",
+      "name": "All India United Democratic Front",
+      "colour": "#348017",
+      "same_as": "AIUDF",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/All_India_United_Democratic_Front"
+    },
+    {
+      "code": "BHRTADVSIP",
+      "name": "Bharat Adivasi Party",
+      "colour": "#FF0000",
+      "colour_at_source": "#FF0000",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/B",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Bharat_Adivasi_Party"
+    },
+    {
+      "code": "BLSP",
+      "name": "Rashtriya Lok Samta Party",
+      "colour": "#999966",
+      "colour_at_source": "#999966",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/R",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Rashtriya_Lok_Samta_Party"
+    },
+    {
+      "code": "BNP",
+      "name": "Bharatiya Navshakti Party",
+      "colour": "#FFCC66",
+      "colour_at_source": "#FFCC66",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/B",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Bharatiya_Navshakti_Party"
+    },
+    {
+      "code": "BOPF",
+      "name": "Bodoland People's Front",
+      "colour": "#E57B1F",
+      "colour_at_source": "#FF6600",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/B",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Bodoland_People's_Front"
+    },
+    {
+      "code": "BVA",
+      "name": "Bahujan Vikas Aaghadi",
+      "colour": "#FEFF03",
+      "colour_at_source": "#FEFF03",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/B",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Bahujan_Vikas_Aaghadi"
+    },
+    {
+      "code": "CMPKSC",
+      "name": "Communist Marxist Party (Kerala State Committee)",
+      "colour": "#FF0000",
+      "colour_at_source": "#FF0000",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/C",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Communist_Marxist_Party"
+    },
+    {
+      "code": "CPIMLL",
+      "name": "Communist Party of India (Marxist-Leninist) (Liberation)",
+      "colour": "#C41301",
+      "colour_at_source": "#C41301",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/C",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Communist_Party_of_India_(Marxist–Leninist)_Liberation"
+    },
+    {
+      "code": "DMDK",
+      "name": "Desiya Murpokku Dravida Kazhagam",
+      "colour": "#FFD700",
+      "colour_at_source": "#FFD700",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/D",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Desiya_Murpokku_Dravida_Kazhagam"
+    },
+    {
+      "code": "FBL",
+      "name": "All India Forward Bloc",
+      "colour": "#B23008",
+      "same_as": "AIFB",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/All_India_Forward_Bloc"
+    },
+    {
+      "code": "GFP",
+      "name": "Goa Forward Party",
+      "colour": "#353982",
+      "colour_at_source": "#353982",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/G",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Goa_Forward_Party"
+    },
+    {
+      "code": "GGP",
+      "name": "Gondvana Gantantra Party",
+      "colour": "#800080",
+      "colour_at_source": "purple",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/G",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Gondwana_Ganatantra_Party"
+    },
+    {
+      "code": "GNLF",
+      "name": "Gorkha National Liberation Front",
+      "colour": "#347C17",
+      "colour_at_source": "#347C17",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/G",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Gorkha_National_Liberation_Front"
+    },
+    {
+      "code": "GOJAM",
+      "name": "Gorkha Janmukti Morcha",
+      "colour": "#01761B",
+      "colour_at_source": "#049747",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/G",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Gorkha_Janmukti_Morcha"
+    },
+    {
+      "code": "HaLP",
+      "name": "Haryana Lokhit Party",
+      "colour": "#C4702A",
+      "colour_at_source": "#C4702A",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/H",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Haryana_Lokhit_Party"
+    },
+    {
+      "code": "HJCBL",
+      "name": "Haryana Janhit Congress (BL)",
+      "colour": "#FFFF00",
+      "colour_at_source": "#FFFF00",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/H",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Haryana_Janhit_Congress_(BL)"
+    },
+    {
+      "code": "HMS",
+      "name": "Hindu Mahasabha",
+      "colour": "#FF9933",
+      "colour_at_source": "#FF9933",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/H",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Hindu_Mahasabha"
+    },
+    {
+      "code": "HSPDP",
+      "name": "Hill State People's Democratic Party",
+      "colour": "#0602AF",
+      "colour_at_source": "#0602af",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/H",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Hill_State_People's_Democratic_Party"
+    },
+    {
+      "code": "HVP",
+      "name": "Haryana Vikas Party",
+      "colour": "#CC00CC",
+      "colour_at_source": "#CC00CC",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/H",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Haryana_Vikas_Party"
+    },
+    {
+      "code": "ICJ",
+      "name": "Indian National Congress (Jagjivan)",
+      "colour": "#00CCFF",
+      "colour_at_source": "#00CCFF",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/I",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Indian_National_Congress_(Jagjivan)"
+    },
+    {
+      "code": "ICS",
+      "name": "Indian Congress (Socialist)",
+      "colour": "#00FF00",
+      "colour_at_source": "#00FF00",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/I",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Indian_Congress_(Socialist)"
+    },
+    {
+      "code": "ICSSCS",
+      "name": "Indian Congress (Socialist) – Sarat Chandra Sinha",
+      "colour": "#000000",
+      "colour_at_source": "#000000",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/I",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Indian_Congress_(Socialist)_–_Sarat_Chandra_Sinha"
+    },
+    {
+      "code": "IFDP",
+      "name": "Indian Federal Democratic Party",
+      "colour": "#CC3399",
+      "colour_at_source": "#CC3399",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/I",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Indian_Federal_Democratic_Party"
+    },
+    {
+      "code": "IIP",
+      "name": "Indian Inclusive Party",
+      "colour": "#0259FF",
+      "colour_at_source": "#0259ff",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/I",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Indian_Inclusive_Party"
+    },
+    {
+      "code": "INCU",
+      "name": "Indian National Congress (U)",
+      "colour": "#7777FF",
+      "colour_at_source": "#7777FF",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/I",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Indian_National_Congress_(U)"
+    },
+    {
+      "code": "INLD",
+      "name": "Indian National Lok Dal",
+      "colour": "#005747",
+      "colour_at_source": "#005747",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/I",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Indian_National_Lok_Dal"
+    },
+    {
+      "code": "IPF",
+      "name": "Indian People's Front",
+      "colour": "#E40017",
+      "colour_at_source": "#e40017",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/I",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Indian_People's_Front"
+    },
+    {
+      "code": "IPFT",
+      "name": "Indigenous People's Front of Tripura",
+      "colour": "#07892F",
+      "colour_at_source": "#07892f",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/I",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Indigenous_People's_Front_of_Tripura"
+    },
+    {
+      "code": "IUML",
+      "name": "Indian Union Muslim League",
+      "colour": "#2B5803",
+      "colour_at_source": "#006600",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/I",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Indian_Union_Muslim_League"
+    },
+    {
+      "code": "JD",
+      "name": "Janata Dal",
+      "colour": "#2E8B57",
+      "colour_at_source": "#2E8B57",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/J",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Janata_Dal"
+    },
+    {
+      "code": "JDG",
+      "name": "Janata Dal (Gujarat)",
+      "colour": "#F5D50A",
+      "colour_at_source": "#F5D50A",
+      "colour_source": "https://en.wikipedia.org/wiki/1991_Indian_general_election_in_Gujarat",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/1991_Indian_general_election_in_Gujarat"
+    },
+    {
+      "code": "JDL",
+      "name": "Jansatta Dal (Loktantrik)",
+      "colour": "#FFFF00",
+      "colour_at_source": "Yellow",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/J",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Jansatta_Dal_(Loktantrik)"
+    },
+    {
+      "code": "JKD",
+      "name": "Jharkhand Party",
+      "colour": "#008000",
+      "colour_at_source": "green",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/J",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Jharkhand_Party"
+    },
+    {
+      "code": "JKN",
+      "name": "Jammu & Kashmir National Conference",
+      "colour": "#FF0000",
+      "colour_at_source": "red",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/J",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Jammu_&_Kashmir_National_Conference"
+    },
+    {
+      "code": "JKPDP",
+      "name": "Jammu & Kashmir Peoples Democratic Party",
+      "colour": "#058532",
+      "colour_at_source": "#058532",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/J",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Jammu_and_Kashmir_People's_Democratic_Party"
+    },
+    {
+      "code": "JLKM",
+      "name": "Jharkhand Loktantrik Krantikari Morcha",
+      "colour": "#E3F899",
+      "colour_at_source": "#E3F899",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/J",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Jharkhand_Loktantrik_Krantikari_Morcha"
+    },
+    {
+      "code": "JMM",
+      "name": "Jharkhand Mukti Morcha",
+      "colour": "#337316",
+      "colour_at_source": "#337316",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/J",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Jharkhand_Mukti_Morcha"
+    },
+    {
+      "code": "JNJP",
+      "name": "Jannayak Janta Party",
+      "colour": "#71B218",
+      "colour_at_source": "#71b218",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/J",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Jannayak_Janta_Party"
+    },
+    {
+      "code": "JnP",
+      "name": "Janasena Party",
+      "colour": "#E8232A",
+      "colour_at_source": "#e8232a",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/J",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Janasena_Party"
+    },
+    {
+      "code": "JNPS",
+      "name": "Janata Party (Secular)",
+      "colour": "#06038D",
+      "colour_at_source": "#06038D",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/J",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Janata_Party_(Secular)"
+    },
+    {
+      "code": "JP",
+      "name": "Janata Party",
+      "colour": "#1F75FE",
+      "colour_at_source": "#1F75FE",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/J",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Janata_Party"
+    },
+    {
+      "code": "JPC",
+      "name": "Jammu & Kashmir People's Conference",
+      "colour": "#264F7A",
+      "colour_at_source": "#005085",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/J",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Jammu_and_Kashmir_People's_Conference"
+    },
+    {
+      "code": "JSS",
+      "name": "Jan Surajya Shakti",
+      "colour": "#EC0090",
+      "colour_at_source": "#EC0090",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/J",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Jan_Surajya_Shakti"
+    },
+    {
+      "code": "JVM",
+      "name": "Jharkhand Vikas Morcha (Prajatantrik)",
+      "colour": "#EDFB06",
+      "colour_at_source": "#EDFB06",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/J",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Jharkhand_Vikas_Morcha_(Prajatantrik)"
+    },
+    {
+      "code": "KCJ",
+      "name": "Kerala Congress (Joseph)",
+      "colour": "#809FFF",
+      "colour_at_source": "#809fff",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/K",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Kerala_Congress_(Joseph)"
+    },
+    {
+      "code": "KCM",
+      "name": "Kerala Congress (M)",
+      "colour": "#89BADF",
+      "same_as": "KECM",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Kerala_Congress_(M)"
+    },
+    {
+      "code": "KCP",
+      "name": "Karnataka Congress Party",
+      "colour": "#65CB9B",
+      "colour_at_source": "#65CB9B",
+      "colour_source": "https://en.wikipedia.org/wiki/1994_Karnataka_Legislative_Assembly_election",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/1994_Karnataka_Legislative_Assembly_election"
+    },
+    {
+      "code": "KEC",
+      "name": "Kerala Congress",
+      "colour": "#809FFF",
+      "colour_at_source": "#809fff",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/K",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Kerala_Congress"
+    },
+    {
+      "code": "KECJ",
+      "name": "Kerala Congress (Jacob)",
+      "colour": "#BFCFFF",
+      "colour_at_source": "#bfcfff",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/K",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Kerala_Congress_(Jacob)"
+    },
+    {
+      "code": "KECM",
+      "name": "Kerala Congress (M)",
+      "colour": "#89BADF",
+      "colour_at_source": "#89badf",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/K",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Kerala_Congress_(M)"
+    },
+    {
+      "code": "KPA",
+      "name": "Kuki People's Alliance",
+      "colour": "#1E2E3D",
+      "colour_at_source": "#1E2E3D",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/K",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Kuki_People's_Alliance"
+    },
+    {
+      "code": "KRPP",
+      "name": "Kalyana Rajya Pragathi Paksha",
+      "colour": "#0000FF",
+      "colour_at_source": "#0000FF",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/K",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Kalyana_Rajya_Pragathi_Paksha"
+    },
+    {
+      "code": "LIP",
+      "name": "Lok Insaaf Party",
+      "colour": "#800000",
+      "colour_at_source": "Maroon",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/L",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Lok_Insaaf_Party"
+    },
+    {
+      "code": "LJK",
+      "name": "Latchiya Jananayaka Katchi",
+      "colour": "#002395",
+      "colour_at_source": "#002395",
+      "colour_source": "https://en.wikipedia.org/wiki/Latchiya_Jananayaka_Katchi",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Latchiya_Jananayaka_Katchi"
+    },
+    {
+      "code": "LJNSP",
+      "name": "Lok Jan Shakti Party",
+      "colour": "#598CDD",
+      "same_as": "LJP",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Lok_Janshakti_Party"
+    },
+    {
+      "code": "LJP",
+      "name": "Lok Jan Shakti Party",
+      "colour": "#598CDD",
+      "colour_at_source": "#0093DD",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/L",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Lok_Janshakti_Party"
+    },
+    {
+      "code": "LJPRV",
+      "name": "Lok Janshakti Party (Ram Vilas)",
+      "colour": "#455A64",
+      "same_as": "LJSP",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Lok_Janshakti_Party_(Ram_Vilas)"
+    },
+    {
+      "code": "LKD",
+      "name": "Lok Dal",
+      "colour": "#00FF66",
+      "colour_at_source": "#00FF66",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/L",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Lokdal"
+    },
+    {
+      "code": "MAG",
+      "name": "Maharashtrawadi Gomantak Party",
+      "colour": "#AF7050",
+      "colour_at_source": "#AF7050",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/M",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Maharashtrawadi_Gomantak_Party"
+    },
+    {
+      "code": "MCOR",
+      "name": "Marxist Co-ordination Committee",
+      "colour": "#D05663",
+      "colour_at_source": "#c24e4e",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/M",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Marxist_Co-ordination_Committee"
+    },
+    {
+      "code": "MDMK",
+      "name": "Marumalarchi Dravida Munnetra Kazhagam",
+      "colour": "#FC0000",
+      "colour_at_source": "#FC0000",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/M",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Marumalarchi_Dravida_Munnetra_Kazhagam"
+    },
+    {
+      "code": "MIM",
+      "name": "All India Majlis-e-Ittehadul Muslimeen",
+      "colour": "#1B562A",
+      "same_as": "AIMIM",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/All_India_Majlis-e-Ittehadul_Muslimeen"
+    },
+    {
+      "code": "MNF",
+      "name": "Mizo National Front",
+      "colour": "#2E5694",
+      "colour_at_source": "#2E5694",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/M",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Mizo_National_Front"
+    },
+    {
+      "code": "MPVC",
+      "name": "Madhya Pradesh Vikas Congress",
+      "colour": "#008000",
+      "colour_at_source": "#008000",
+      "colour_source": "https://en.wikipedia.org/wiki/1996_Indian_general_election_in_Madhya_Pradesh",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/1996_Indian_general_election_in_Madhya_Pradesh"
+    },
+    {
+      "code": "MRP",
+      "name": "Manipur People's Party",
+      "colour": "#99CC99",
+      "colour_at_source": "#99CC99",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/M",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Manipur_People's_Party"
+    },
+    {
+      "code": "MUL",
+      "name": "Indian Union Muslim League",
+      "colour": "#2B5803",
+      "same_as": "IUML",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Indian_Union_Muslim_League"
+    },
+    {
+      "code": "NCPSP",
+      "name": "Nationalist Congress Party (Sharadchandra Pawar)",
+      "colour": "#0029B0",
+      "colour_at_source": "#0029B0",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/N",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Nationalist_Congress_Party_–_Sharadchandra_Pawar"
+    },
+    {
+      "code": "NDPP",
+      "name": "Nationalist Democratic Progressive Party",
+      "colour": "#ED1B24",
+      "colour_at_source": "#ED1B24",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/N",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Nationalist_Democratic_Progressive_Party"
+    },
+    {
+      "code": "NINSHAD",
+      "name": "NISHAD Party",
+      "colour": "#920F08",
+      "colour_at_source": "#BA0005",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/N",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/NISHAD"
+    },
+    {
+      "code": "NLP",
+      "name": "National Loktantrik Party",
+      "colour": "#3333FF",
+      "colour_at_source": "#3333FF",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/N",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/National_Loktantrik_Party"
+    },
+    {
+      "code": "NPC",
+      "name": "Nagaland People's Council",
+      "colour": "#1717CC",
+      "colour_at_source": "#1717CC",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/N",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Naga_People's_Front"
+    },
+    {
+      "code": "NPEP",
+      "name": "National People's Party",
+      "colour": "#F5AD00",
+      "colour_at_source": "#f5ad00",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/N",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/National_People's_Party_(India)"
+    },
+    {
+      "code": "NPF",
+      "name": "Naga People's Front",
+      "colour": "#1717CC",
+      "colour_at_source": "#1717CC",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/N",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Naga_People's_Front"
+    },
+    {
+      "code": "NYMK",
+      "name": "Neyam Makkal Kazhagam",
+      "colour": "#FFFF00",
+      "colour_at_source": "#FFFF00",
+      "colour_source": "https://en.wikipedia.org/wiki/2026_Puducherry_Legislative_Assembly_election",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/2026_Puducherry_Legislative_Assembly_election"
+    },
+    {
+      "code": "PDF",
+      "name": "People's Democratic Front",
+      "colour": "#FFFF34",
+      "colour_at_source": "#FFFF34",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/P",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/People's_Democratic_Front_(Meghalaya)"
+    },
+    {
+      "code": "PMK",
+      "name": "Pattali Makkal Katchi",
+      "colour": "#FFFF00",
+      "colour_at_source": "#FFFF00",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/P",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Pattali_Makkal_Katchi"
+    },
+    {
+      "code": "PPA",
+      "name": "People's Party of Arunachal",
+      "colour": "#008000",
+      "colour_at_source": "green",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/P",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/People's_Party_of_Arunachal"
+    },
+    {
+      "code": "PWP",
+      "name": "Peasants and Workers Party of India",
+      "colour": "#E77373",
+      "same_as": "PWPI",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Peasants_and_Workers_Party_of_India"
+    },
+    {
+      "code": "PWPI",
+      "name": "Peasants and Workers Party of India",
+      "colour": "#E77373",
+      "colour_at_source": "#e77373",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/P",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Peasants_and_Workers_Party_of_India"
+    },
+    {
+      "code": "RJRD",
+      "name": "Raijor Dal",
+      "colour": "#FEE502",
+      "colour_at_source": "#FEE502",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/R",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Raijor_Dal"
+    },
+    {
+      "code": "RLTP",
+      "name": "Rashtriya Loktantrik Party",
+      "colour": "#FFD42A",
+      "colour_at_source": "#FFD42A",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/R",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Rashtriya_Loktantrik_Party"
+    },
+    {
+      "code": "RMPOI",
+      "name": "Revolutionary Marxist Party of India",
+      "colour": "#D1230F",
+      "colour_at_source": "red",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/R",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Revolutionary_Marxist_Party_of_India"
+    },
+    {
+      "code": "RSHTLKM",
+      "name": "Rashtriya Lok Morcha",
+      "colour": "#100CA4",
+      "colour_at_source": "#100CA4",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/R",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Rashtriya_Lok_Morcha"
+    },
+    {
+      "code": "RSHYVSWBHM",
+      "name": "Rashtriya Yuva Swabhiman Party",
+      "colour": "#1A34FF",
+      "colour_at_source": "#1a34ff",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/R",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/2024_Maharashtra_Legislative_Assembly_election"
+    },
+    {
+      "code": "RSP",
+      "name": "Revolutionary Socialist Party",
+      "colour": "#DA2B39",
+      "colour_at_source": "#d84c4c",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/R",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Revolutionary_Socialist_Party_(India)"
+    },
+    {
+      "code": "RSPS",
+      "name": "Rashtriya Samaj Paksha",
+      "colour": "#FFFF00",
+      "colour_at_source": "yellow",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/R",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Rashtriya_Samaj_Paksha"
+    },
+    {
+      "code": "RSSCMJP",
+      "name": "Rashtriya Secular Majlis Party",
+      "colour": "#008000",
+      "colour_at_source": "Green",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/R",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/All_India_Secular_Front"
+    },
+    {
+      "code": "RSVA",
+      "name": "Rajarshi Shahu Vikas Aghadi",
+      "colour": "#FD9C7E",
+      "colour_at_source": "#F58E7D",
+      "colour_source": "https://en.wikipedia.org/wiki/2024_Maharashtra_Legislative_Assembly_election",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/2024_Maharashtra_Legislative_Assembly_election"
+    },
+    {
+      "code": "RVLTGONP",
+      "name": "Revolutionary Goans Party",
+      "colour": "#E3C773",
+      "colour_at_source": "#E3C773",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/R",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Revolutionary_Goans_Party"
+    },
+    {
+      "code": "SAD",
+      "name": "Shiromani Akali Dal",
+      "colour": "#0F204A",
+      "colour_at_source": "#0F204A",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/S",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Shiromani_Akali_Dal"
+    },
+    {
+      "code": "SAD(M)",
+      "name": "Shiromani Akali Dal (Simranjit Singh Mann)",
+      "colour": "#FFCF00",
+      "same_as": "SADM",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Shiromani_Akali_Dal_(Amritsar)"
+    },
+    {
+      "code": "SADM",
+      "name": "Shiromani Akali Dal (Simranjit Singh Mann)",
+      "colour": "#FFCF00",
+      "colour_at_source": "#FFCF00",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/S",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Shiromani_Akali_Dal_(Amritsar)"
+    },
+    {
+      "code": "SAP",
+      "name": "Samata Party",
+      "colour": "#F48218",
+      "colour_at_source": "#F26F21",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/S",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Samata_Party"
+    },
+    {
+      "code": "SBSP",
+      "name": "Suheldev Bharatiya Samaj Party",
+      "colour": "#F5D50A",
+      "colour_at_source": "#f5d50a",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/S",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Suheldev_Bharatiya_Samaj_Party"
+    },
+    {
+      "code": "SDF",
+      "name": "Sikkim Democratic Front",
+      "colour": "#FBEC5D",
+      "colour_at_source": "#FBEC5D",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/S",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Sikkim_Democratic_Front"
+    },
+    {
+      "code": "SHSUBT",
+      "name": "Shiv Sena (Uddhav Balasaheb Thackeray)",
+      "colour": "#EF8642",
+      "colour_at_source": "#FD7D24",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/S",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Shiv_Sena_(UBT)"
+    },
+    {
+      "code": "SJP",
+      "name": "Sikkim Janata Parishad",
+      "colour": "#5BB30E",
+      "colour_at_source": "#5bb30e",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/S",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Sikkim_Janata_Parishad"
+    },
+    {
+      "code": "SJPR",
+      "name": "Samajwadi Janata Party (Rashtriya)",
+      "colour": "#7FCE6F",
+      "colour_at_source": "#74C365",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/S",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Samajwadi_Janata_Party_(Rashtriya)"
+    },
+    {
+      "code": "SKM",
+      "name": "Sikkim Krantikari Morcha",
+      "colour": "#ED1E26",
+      "colour_at_source": "#ED1E26",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/S",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Sikkim_Krantikari_Morcha"
+    },
+    {
+      "code": "SKP",
+      "name": "Sarvodaya Karnataka Paksha",
+      "colour": "#FFFF00",
+      "colour_at_source": "#FFFF00",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/S",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Sarvodaya_Karnataka_Paksha"
+    },
+    {
+      "code": "SSP",
+      "name": "Sikkim Sangram Parishad",
+      "colour": "#663300",
+      "colour_at_source": "#663300",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/S",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Sikkim_Sangram_Parishad"
+    },
+    {
+      "code": "SWP",
+      "name": "Swabhimani Paksha",
+      "colour": "#D06767",
+      "colour_at_source": "#D06767",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/S",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Swabhimani_Paksha"
+    },
+    {
+      "code": "TMCM",
+      "name": "Tamil Maanila Congress (Moopanar)",
+      "colour": "#F37424",
+      "colour_at_source": "#F37424",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/T",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Tamil_Maanila_Congress_(Moopanar)"
+    },
+    {
+      "code": "TMP",
+      "name": "Tipra Motha Party",
+      "colour": "#FFDD00",
+      "colour_at_source": "#FFDD00",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/T",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Tipra_Motha_Party"
+    },
+    {
+      "code": "TVK",
+      "name": "Tamilaga Vettri Kazhagam",
+      "colour": "#932413",
+      "colour_at_source": "#A00000",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/T",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Tamilaga_Vettri_Kazhagam"
+    },
+    {
+      "code": "UDP",
+      "name": "United Democratic Party",
+      "colour": "#FE0002",
+      "colour_at_source": "#FE0002",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/U",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/United_Democratic_Party_(Meghalaya)"
+    },
+    {
+      "code": "UGDP",
+      "name": "United Goans Democratic Party",
+      "colour": "#5BB30E",
+      "colour_at_source": "#5bb30e",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/U",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/United_Goans_Democratic_Party"
+    },
+    {
+      "code": "UPPL",
+      "name": "United People's Party Liberal",
+      "colour": "#FAED09",
+      "colour_at_source": "#FAED09",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/U",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/United_People's_Party_Liberal"
+    },
+    {
+      "code": "VCK",
+      "name": "Viduthalai Chiruthaigal Katchi",
+      "colour": "#1E90FF",
+      "colour_at_source": "#1E90FF",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/V",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Viduthalai_Chiruthaigal_Katchi"
+    },
+    {
+      "code": "VOTPP",
+      "name": "Voice of the People Party",
+      "colour": "#0044FF",
+      "colour_at_source": "#0044FF",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/V",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Voice_of_the_People_Party_(Meghalaya)"
+    },
+    {
+      "code": "VSIP",
+      "name": "Vikassheel Insaan Party",
+      "colour": "#3569A4",
+      "colour_at_source": "#1e74bf",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/V",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Vikassheel_Insaan_Party"
+    },
+    {
+      "code": "ZPM",
+      "name": "Zoram People's Movement",
+      "colour": "#FFF700",
+      "colour_at_source": "#FFF700",
+      "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/Z",
+      "wikipedia_link": "https://en.wikipedia.org/wiki/Zoram_People's_Movement"
+    },
+    {
       "code": "IND",
       "name": "Independent",
       "colour": "#78909C",
@@ -267,5 +1279,6 @@
     "name": "Other",
     "colour": "#B0BEC5"
   },
-  "note_colour": "Colours are display colours, tuned for the map rather than copied from party flags: each party keeps its real-world hue family, but lightness and hue are pulled apart where two parties that actually border each other on the map would otherwise read as one fill. Tuned against the derived map adjacency graph and scored with CIE Lab deltaE. Where a pair cannot be separated without destroying a party's identity (BJP saffron vs DMK red on the Karnataka-Tamil Nadu border), the page resolves it with the centroid label instead of with colour: colour is never the only channel."
+  "note_colour": "Colours are display colours, tuned for the map rather than copied from party flags: each party keeps its real-world hue family, but lightness and hue are pulled apart where two parties that actually border each other on the map would otherwise read as one fill. Tuned against the derived map adjacency graph and scored with CIE Lab deltaE. Where a pair cannot be separated without destroying a party's identity (BJP saffron vs DMK red on the Karnataka-Tamil Nadu border), the page resolves it with the centroid label instead of with colour: colour is never the only channel.",
+  "note_additions": "Every party that has won a seat in the atlas's results has an entry: the test frontend/lib/parties.test.ts fails otherwise. The 128 entries added on 2026-12-30 carry no aliases: the harvesters resolve a party's spellings only to an entry that lists aliases, so these name and colour the codes the results already carry and re-code nothing. 12 of them are a second code that some results use for a party already listed: `same_as` names that party's entry, and the name, colour and link are its own. Each of the other 116 records where its colour comes from: `colour_source` is the page read on 2026-12-30 and `colour_at_source` the colour that page gives the party, as written there. The source is Wikipedia's own table of party colours (Module:Political party) for 110, and for the 6 parties that table does not hold (JDG, KCP, LJK, MPVC, NYMK, RSVA) a Wikipedia page that shows the party in a colour. No colour was read from a party's own flag, logo or site. `colour` is the colour at the source, except where the party wins seats in the same state and the same election as another party whose colour is closer than CIE Lab deltaE 17.5 (the closest such pair the list held before was CPI and SP, at 17.6), or sits that close to the fallback grey or the grey of independents: there it is moved in lightness and hue by the smallest step that works, which is so for 18 entries, and `colour` then differs from `colour_at_source`. Where a party has no page of its own, `wikipedia_link` is the page that names it."
 }

@@ -1,4 +1,4 @@
-# 6. Assembly maps for every legislature: Esri India's layer for 23, reused on the owner's statement
+# 6. Assembly maps for every legislature: Esri India's layer for 23, reused under a licence held by the owner
 
 Status: Accepted when this change merges
 Date: 2026-12-30
@@ -8,12 +8,10 @@ Date: 2026-12-30
 India has 31 legislative assemblies. The atlas drew the constituencies of 8 (Bihar, Chhattisgarh,
 Haryana, Odisha, Punjab, Tamil Nadu, Uttar Pradesh, West Bengal) from DataMeet's `India_AC`, and
 held assembly results for those 8 only. On the state page of each of the other 23 the assembly
-panel read:
+panel read "There is no map of this state's assembly constituencies here.", followed by a sentence
+on why the only current national boundary set was not drawn from. This change removes both.
 
-> There is no map of this state's assembly constituencies here. The only current national boundary
-> set is licensed for viewing and not for reuse, so drawing from it would not be ours to publish.
-
-The "current national boundary set" is Esri India's "India Legislative Assembly Boundaries"
+That boundary set is Esri India's "India Legislative Assembly Boundaries"
 (`https://www.arcgis.com/home/item.html?id=b3404a82175444a49fdb1ce223ff8b6c`), credited on its own
 page to the Election Commission of India and Esri India. DataMeet's set cannot stand in for it: its
 README says the shapes of Jammu and Kashmir, Jharkhand, Assam, Manipur, Nagaland and Arunachal
@@ -22,26 +20,30 @@ Assam (2023) and Jammu and Kashmir (2022).
 
 ## Decision
 
-**The owner decided, on 2026-12-28, that the maps of all 23 come from Esri India's layer**, reused
-under a licence the owner holds. The owner stated that day that the licence permits the reuse and
-that the licence document cannot be shown.
+**The owner decided on 2026-12-28 that the maps of all 23 come from Esri India's layer.** The owner
+stated on 2026-12-28 that the owner holds a licence that permits the reuse and that the licence
+document cannot be shown.
+
+Every sentence in this record on that subject is one of a fixed set, kept in
+`countries/IN/boundary-licence-statements.json`; `tools/test_licence_statements.py` fails on any
+other.
 
 ### What the layer's own page says, and what this repository holds
 
 This is stated plainly because the two do not agree on their face.
 
-- **The layer's published terms do not permit what this repository does.** Read on 2026-12-30, the
+- **The layer's published terms do not permit export for offline use.** Read on 2026-12-30, the
   item page says: "This work is licensed under the Esri India Master Terms of Use. Important Note:
   This layer is intended to support online visualization and analysis. Users are not permitted to
   export data for offline use."
 - The same page says the item needs an ArcGIS organisational subscription or developer account.
   The service answered the harvester's requests without one. The harvester sends no credential and
   no token, and none is stored anywhere in this repository.
-- **This public repository holds shapes derived from that layer, on the owner's statement** that
-  the owner holds a licence that permits the reuse and that the licence document cannot be shown.
-- **No one who has worked on this repository has seen that licence, and nothing here verifies
-  it.** The record says so wherever the licence is recorded (`licence_note` in
-  `countries/IN/sources.json`). If the statement stops holding, the 23 files and their entries in
+- **This public repository holds shapes derived from the layer on the owner's statements of
+  2026-12-28.**
+- **No one who has worked on this repository has seen the licence, and nothing here verifies
+  it.** The record says so in `licence_note` in `countries/IN/sources.json`. If the statement
+  stops holding, the 23 files and their entries in
   `data/geo/ac/coverage.json` are what to remove: a state with no entry draws no assembly map and
   says "No map of …'s assembly constituencies has been added yet."
 
@@ -56,9 +58,9 @@ The provenance wording is fixed and is not shortened: **publisher, title and add
 was fetched, and "Reused under a licence held by the owner (owner statements 2026-12-28)."** The
 state page prints it under the assembly map, the link going to the layer's own page. The words
 come from one place, `boundaries` in `countries/IN/sources.json`; `coverage.json` carries a copy
-for the pages, and the provenance gate fails if the copy differs by a word, if a source reused on
-an owner-held licence lacks its published terms or its basis, or if a map names a source the
-registry does not hold.
+for the pages, and the provenance gate fails if the copy differs by a word, if a source whose
+`licence` is `owner-held-licence` lacks its `published_terms` or its `basis`, or if a map names a
+source the registry does not hold.
 
 ### How it is fetched
 
@@ -85,7 +87,7 @@ held on:
 | Assam | 2023 redraw, 126 seats, Esri India | 1976 order, 126 seats, DataMeet | 2021 |
 | Jammu and Kashmir | 2022 redraw, 90 seats, Esri India | 1995 order, 87 seats (Ladakh's 4 among them), DataMeet | 2014 |
 
-The earlier maps come from DataMeet's `India_AC`. Its licence was read on 2026-12-30 in the
+The earlier maps come from DataMeet's `India_AC`. DataMeet's licence was read on 2026-12-30 in the
 folder's README: "The dataset is shared under Creative Commons Attribution 2.5 India license."
 Attribution is due and is printed beside each map drawn from it. The same README notes "some shift
 in the data"; these are the same file and the same caveat as the 8 maps the atlas has always drawn.
@@ -151,7 +153,8 @@ page draws that map unfilled and says the result is not available yet.
 ## Consequences
 
 - **This change brings new result documents and no import of its own, and no import is to be run
-  by hand.** The owner's rule is pre-prod first and the live database only on a release. The
+  by hand.** The rule of this repository is pre-prod first and the live database only on a release (ADRs 0001
+  and 0002). The
   import of a data bump, into pre-prod's database when it merges and into the live one inside the
   release, is supplied by a separate change, and this one is merged after that change is on main.
   As the workflows stand at this commit, without it, a pre-prod deploy re-seeds pre-prod's
@@ -172,4 +175,5 @@ page draws that map unfilled and says the result is not available yet.
   other 6 being the union territories with no assembly.
 - A map is only as current as its fetch. A seat renamed or redrawn after 2026-12-29 is not picked
   up until the harvester is run again, and the page prints the fetch day so a reader can tell.
-- Reuse rests on the owner's statement alone, as said above.
+- This public repository holds shapes derived from the layer on the owner's statements of
+  2026-12-28. Nothing else here supports the reuse.

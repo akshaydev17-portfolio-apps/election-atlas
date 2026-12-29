@@ -16,9 +16,9 @@ Two sources (countries/IN/sources.json, `boundaries`):
   esri-india  Esri India's Living Atlas layer "India Legislative Assembly
               Boundaries": the current map of a legislature. One request a state,
               through harvest/politefetch.py: one request at a time, 1.5 s apart,
-              under the atlas's own client string. Its published terms say the
-              data is not to be exported for offline use; the atlas reuses it
-              under a licence held by its owner (docs/adr/0006).
+              under the atlas's own client string. The layer's published terms
+              do not permit export for offline use. Reused under a licence held
+              by the owner (owner statements 2026-12-28). See docs/adr/0006.
   datameet    DataMeet's India_AC shapefile (CC BY 2.5 India): the maps Assam and
               Jammu and Kashmir voted on before they were redrawn in 2023 and 2022.
 
