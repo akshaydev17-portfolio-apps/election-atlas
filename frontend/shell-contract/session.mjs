@@ -1,7 +1,8 @@
 // `wrangler dev` sessions over the assembled site, in local workerd (no
 // Cloudflare account): the atlas Worker (backend/wrangler.jsonc, which serves
-// ../dist) alone or together with a site-shell. Used by contract.test.mjs and,
-// when SITE_THEMES_DIR is set, by smoke.test.mjs.
+// ../dist) alone or together with a site-shell. Used by contract.test.mjs,
+// flags.test.mjs and rollout.test.mjs and, when SITE_THEMES_DIR is set, by
+// smoke.test.mjs.
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -97,6 +98,21 @@ export const unboundConfig = () => variantConfig('unbound', (config) => delete c
  */
 export const proofConfig = () => variantConfig('flags-proof', (config) => (config.main = PROOF_WORKER));
 
+/**
+ * The deployed config as one deployed version of the Worker: `tag` is what
+ * `wrangler deploy --tag` gave the version, the commit. Local workerd's own
+ * version binding has an empty tag, so VERSION is given here as a value of the
+ * binding's shape, in both environments; `change` is whatever else this
+ * version differs in (its assets, its rules).
+ */
+export const versionConfig = (name, tag, change = () => {}) => variantConfig(name, (config) => {
+  for (const part of [config, ...Object.values(config.env ?? {})]) {
+    delete part.version_metadata;
+    part.vars = { ...part.vars, VERSION: { id: `local-${name}`, tag, timestamp: '2026-12-29T15:04:47.000Z' } };
+  }
+  change(config);
+});
+
 /** `wrangler dev` arguments that run every config's pre-prod environment (env.preprod). */
 export const PREPROD = ['--env', 'preprod'];
 
@@ -116,6 +132,17 @@ export function storeLocally(config, values, extra = []) {
       { cwd: backend, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' }, encoding: 'utf8' });
     if (run.status !== 0) throw new Error(`could not write ${key} to the local switch store:\n${run.stdout}${run.stderr}`);
   }
+}
+
+/**
+ * Puts `file` under `key` into the local bucket named `bucket`, one `config`
+ * binds in the environment `extra` selects, for the sessions of this run.
+ * Local workerd only, like storeLocally.
+ */
+export function putLocally(config, bucket, key, file, extra = []) {
+  const run = spawnSync(wrangler, ['r2', 'object', 'put', `${bucket}/${key}`, '--file', file, '--local', '--persist-to', STATE, '-c', config, ...extra],
+    { cwd: backend, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' }, encoding: 'utf8' });
+  if (run.status !== 0) throw new Error(`could not put ${key} into the local bucket ${bucket}:\n${run.stdout}${run.stderr}`);
 }
 
 /**

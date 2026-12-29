@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Smoke-check a deployed Election Atlas at a base URL.
 
-    python3 backend/smoke.py https://preprod.akshayprabhakant.com --shell preprod
+    python3 backend/smoke.py https://preprod.akshayprabhakant.com --shell preprod --commit <sha>
     python3 backend/smoke.py https://election-atlas.<subdomain>.workers.dev \\
         --site https://akshayprabhakant.com --shell live
 
 The same requests against either deployment. Each line is one of them:
 
+  0. with --commit, the deploy's own commit is the one answering (see below);
   1. the atlas root answers 200 (waited for, as a new deploy takes a moment);
   2. the four pages and three data files answer 200;
   3. the old address answers 308 to the same path under /elections/india/, query kept;
@@ -23,6 +24,32 @@ The same requests against either deployment. Each line is one of them:
      base URL), where that path is site-shell's;
   8. one bill PDF, the smallest the committed bill manifests list, comes back from the
      R2 bucket byte for byte (its sha256 is the manifest's).
+
+Which version answered. A deploy takes a few seconds to reach every machine of
+Cloudflare's, and until it has, a request can be answered by the version before it: a
+page the deploy adds is a 404 there, and a page it changes is the old page (CI run
+52544794878 failed on exactly that, within 4 seconds of its deploy). The API saying the
+new version is deployed does not say it is the one answering. The Worker does: every
+answer it gives names the commit it was deployed from, in the x-atlas-commit header
+(backend/src/version.js). With --commit <sha>, as deploy.yml runs this:
+
+  - no page is checked before the atlas root has been answered by that commit three
+    times in a row, each on a new connection; waited for up to --wait seconds, asking
+    every 5, and failed with who answered instead when it never comes;
+  - after that, an answer of the Worker's that names another commit, or none, is not the
+    deploy's answer: the path is asked again, every 5 seconds for up to --wait seconds
+    more over the whole run. It then fails as "answered by …", whatever its status.
+    An answer the deploy's own commit gave is judged at once and never asked twice,
+    a 404 included: no check passes by being repeated;
+  - a path that came late is named in a "late" line, with who answered first (its commit
+    and Cloudflare's cf-ray, which names the location that answered).
+
+Each line is printed as its answer comes, so a run's log times every one of them.
+
+The three data files and the search index are served by the assets without running the
+Worker, and the picker script by site-shell: those answers name no commit and are judged
+as they come. Without --commit nothing is waited for but the root's first 200, and any
+version's answer is taken: for a look at a deployment by hand, never for a deploy.
 
 The pre-prod host is behind one Cloudflare Access app. With CF_ACCESS_CLIENT_ID and
 CF_ACCESS_CLIENT_SECRET set (the service token "preprod-checks"), every request to the
@@ -61,6 +88,12 @@ NOTES_PLACE = re.compile(r'<(?:ol class="notes"|p class="none") data-release-not
 # What site-shell-preprod adds to every page it composes (site-themes, shell/preprod.ts).
 RIBBON = re.compile(r'<style data-site-shell>[^<]*PRE-PROD')
 PICKER = re.compile(r'"(/_site/[0-9a-f]{12}/site\.js)"')
+# Where each answer of the Worker names the commit it was deployed from (backend/src/version.js).
+COMMIT_HEADER = 'x-atlas-commit'
+# With --commit: answers in a row from that commit before a page is checked, and the
+# seconds between two askings while another version answers.
+IN_A_ROW = 3
+ASK_EVERY = 5
 ACCESS_HEADERS = {'CF_ACCESS_CLIENT_ID': 'CF-Access-Client-Id', 'CF_ACCESS_CLIENT_SECRET': 'CF-Access-Client-Secret'}
 USER_AGENT = 'election-atlas-smoke/1'
 
@@ -83,6 +116,11 @@ class Response:
     @property
     def location(self):
         return self.headers.get('location') or ''
+
+    @property
+    def commit(self):
+        """The commit the Worker says it was deployed from; '' when the answer names none."""
+        return (self.headers.get(COMMIT_HEADER) or '').strip()
 
 
 def access_headers(environ):
@@ -152,9 +190,17 @@ def smallest_pdf(data_dir):
     return best
 
 
+def short(commit):
+    return commit[:12] if re.fullmatch(r'[0-9a-f]{40}', commit) else commit
+
+
 class Smoke:
-    def __init__(self, client, out=print):
+    """The checks. `commit` is the commit this deploy made the version of; None takes any version's answer."""
+
+    def __init__(self, client, out=print, commit=None, sleep=time.sleep, clock=time.monotonic):
         self.client, self.out, self.failures = client, out, 0
+        self.commit, self.sleep, self.clock = commit, sleep, clock
+        self.until = 0  # with a commit: the clock time after which another version's answer is not asked for again
 
     def check(self, ok, line, why=''):
         self.out(f'{"ok  " if ok else "FAIL"} {line}{"" if ok or not why else " — " + why}')
@@ -162,15 +208,72 @@ class Smoke:
             self.failures += 1
         return ok
 
-    def expect_status(self, path, want=200):
+    def who(self, res):
+        """Which version gave an answer, in words."""
+        if res.status == 0:
+            return 'no answer at all'
+        ray = res.headers.get('cf-ray')
+        return (f'commit {short(res.commit)}' if res.commit else 'a version that names no commit') + (f' (cf-ray {ray})' if ray else '')
+
+    def other(self, res):
+        """Why an answer of the Worker's is not this deploy's, or None when it is (or no commit was given)."""
+        if not self.commit or res.commit == self.commit:
+            return None
+        return f'answered by {self.who(res)}, not by this deploy\'s commit {short(self.commit)}'
+
+    def wait_for_commit(self, seconds):
+        """Asks the atlas root until this deploy's commit has answered IN_A_ROW times in a row, each on a
+        connection of its own. True when it has. False, with the failure printed, when the answer is a
+        refusal or `seconds` have passed with another version still answering."""
+        started = self.clock()
+        row, others, last = 0, 0, None
+        while True:
+            res = self.client.get(ATLAS)
+            why = refusal(res)
+            if why and res.status != 0:
+                return self.check(False, f'{res.status} {ATLAS}', why)
+            if res.status != 0 and res.commit == self.commit:
+                row += 1
+                if row == IN_A_ROW:
+                    waited = self.clock() - started
+                    return self.check(True, f'commit {short(self.commit)} answers {ATLAS}: {IN_A_ROW} answers in a row'
+                                      + (f', after {others} from another version over {waited:.0f} s, the last of them {self.who(last)}'
+                                         if others else ''))
+                continue
+            row, others, last = 0, others + 1, res
+            waited = self.clock() - started
+            if waited >= seconds:
+                return self.check(False, f'{res.status} {ATLAS}', why or (
+                    f'{self.other(res)}, {waited:.0f} s after this check began: the deploy has not reached the '
+                    'machine that answered, or the Worker names another commit than the one deployed. No page was checked'))
+            self.sleep(ASK_EVERY)
+
+    def ask(self, path):
+        """An answer of the Worker's own to `path`. With a commit, one that another version gave is asked
+        for again every ASK_EVERY seconds until this deploy's commit answers or the time is up; the last
+        answer is returned either way, and other() says which it is."""
         res = self.client.get(path)
-        self.check(res.status == want, f'{res.status} {path}', refusal(res) or f'expected {want}')
+        first, started, asked = res, self.clock(), 1
+        while self.other(res) and not refusal(res) and self.clock() < self.until:
+            self.sleep(ASK_EVERY)
+            res, asked = self.client.get(path), asked + 1
+        if asked > 1 and not self.other(res):
+            self.out(f'late {path} — first answered {first.status} by {self.who(first)}; this deploy\'s commit answered '
+                     f'at asking {asked}, {self.clock() - started:.0f} s later')
+        return res
+
+    def expect_status(self, path, want=200, worker=True):
+        """`worker`: the path is answered by the Worker's script, so the answer names its commit."""
+        res = self.ask(path) if worker else self.client.get(path)
+        other = self.other(res) if worker else None
+        self.check(res.status == want and not other, f'{res.status} {path}', refusal(res) or other or f'expected {want}')
         return res
 
     def expect_redirect(self, path, to):
-        res = self.client.get(path)
-        self.check(res.status == 308 and res.location == to, f'{res.status} {path} -> {res.location or "(no location)"}',
-                   refusal(res) or f'expected 308 to {to}')
+        res = self.ask(path)
+        other = self.other(res)
+        self.check(res.status == 308 and res.location == to and not other, f'{res.status} {path} -> {res.location or "(no location)"}',
+                   refusal(res) or other or f'expected 308 to {to}')
 
     def wait_for_root(self, seconds, sleep=time.sleep):
         """A new deploy can take a moment to answer: wait for the atlas root, unless the answer is a refusal."""
@@ -183,13 +286,20 @@ class Smoke:
 
     def run(self, *, site, shell, pending_ok, data_dir, wait):
         base = self.client.base
-        root = self.wait_for_root(wait)
-        if not self.check(root.status == 200, f'{root.status} {ATLAS}', refusal(root) or 'the atlas root does not answer 200'):
+        if self.commit:
+            if not self.wait_for_commit(wait):
+                return self.failures
+            self.until = self.clock() + wait
+            root = self.ask(ATLAS)
+        else:
+            root = self.wait_for_root(wait)
+        if not self.check(root.status == 200 and not self.other(root), f'{root.status} {ATLAS}',
+                          refusal(root) or self.other(root) or 'the atlas root does not answer 200'):
             return self.failures
 
         pages = {ATLAS: root}
         for rel in FILES[1:]:
-            res = self.expect_status(ATLAS + rel)
+            res = self.expect_status(ATLAS + rel, worker=rel in PAGES)
             if rel in PAGES:
                 pages[ATLAS + rel] = res
         self.expect_redirect(f'{OLD}state/?s=IN-UP&y=2024', f'{base}{ATLAS}state/?s=IN-UP&y=2024')
@@ -197,22 +307,22 @@ class Smoke:
 
         listing = self.expect_status(LIST)
         pages[LIST] = listing
-        if listing.status == 200:
+        if listing.status == 200 and not self.other(listing):
             html = listing.text
             pending = pending_ok and 'Not available yet' in html and '<article' not in html
             self.check(OPEN_INDIA in html or pending, f'{LIST} lists India' if OPEN_INDIA in html else f'{LIST} lists no country yet',
                        'the country list has no "Open India" card')
             self.check(NOTES_LINK in html, f'{LIST} links the release notes', f'the country list has no link to {NOTES}')
-        self.expect_status(f'{LIST}index.json')
+        self.expect_status(f'{LIST}index.json', worker=False)
 
         notes = self.expect_status(NOTES)
         pages[NOTES] = notes
-        if notes.status == 200:
+        if notes.status == 200 and not self.other(notes):
             places = len(NOTES_PLACE.findall(notes.text))
             self.check(places == 1, f'{NOTES} has one place for its notes', f'the page has {places}')
 
         for path, res in pages.items():
-            if res.status != 200:
+            if res.status != 200 or self.other(res):
                 continue
             composed = res.headers.get('x-site-shell')
             self.check(bool(composed), f'x-site-shell: {composed or "(none)"} {path}', 'the page was not composed by site-shell')
@@ -224,16 +334,18 @@ class Smoke:
 
         last = pages.get(ATLAS + PAGES[-1])
         picker = PICKER.search(last.text) if last is not None and last.status == 200 else None
-        if self.check(picker is not None, f'{ATLAS + PAGES[-1]} links the picker script under /_site/', 'no /_site/<build>/site.js in the page'):
+        # A page another version answered has failed above as that; what it links says nothing of this deploy.
+        if not (last is not None and self.other(last)) and self.check(
+                picker is not None, f'{ATLAS + PAGES[-1]} links the picker script under /_site/', 'no /_site/<build>/site.js in the page'):
             res = self.client.get(site.rstrip('/') + picker.group(1))
             self.check(res.status == 200, f'{res.status} {site.rstrip("/")}{picker.group(1)}', refusal(res) or 'expected 200')
 
         pdf = smallest_pdf(data_dir)
         if self.check(pdf is not None, f'a bill PDF to ask for, from the manifests under {data_dir}', 'no bill manifest lists a fetched PDF'):
             rel, sha256, size = pdf
-            res = self.client.get(ATLAS + rel)
-            if self.check(res.status == 200, f'{res.status} {ATLAS}{rel}',
-                          refusal(res) or ('not in the R2 bucket: run "Upload bill PDFs to R2" for this environment'
+            res = self.ask(ATLAS + rel)
+            if self.check(res.status == 200 and not self.other(res), f'{res.status} {ATLAS}{rel}',
+                          refusal(res) or self.other(res) or ('not in the R2 bucket: run "Upload bill PDFs to R2" for this environment'
                                            if res.status == 404 else 'expected 200')):
                 got = hashlib.sha256(res.body).hexdigest()
                 self.check(got == sha256 and len(res.body) == size, f'{len(res.body)} B, sha256 {got[:12]}… is the manifest\'s',
@@ -249,18 +361,25 @@ def main(argv=None, environ=os.environ, out=print):
     ap.add_argument('--pending-ok', action='store_true', help='the country list may list no country yet')
     ap.add_argument('--data', default=str(Path(__file__).resolve().parent.parent / 'data'),
                     help='the data directory whose bill manifests name the PDF to ask for (default: this checkout\'s data/)')
-    ap.add_argument('--wait', type=int, default=120, help='seconds to wait for the atlas root (default 120)')
+    ap.add_argument('--wait', type=int, default=120,
+                    help='seconds to wait for the atlas root, and with --commit for that commit to answer it; then as long '
+                         'again, over the whole run, for a path another version answered (default 120)')
+    ap.add_argument('--commit', help='the commit this deployment was made from (`wrangler deploy --tag`): no page is checked '
+                                     'before the Worker names it in x-atlas-commit, and no answer naming another is taken')
     args = ap.parse_args(argv)
+    if args.commit is not None and not re.fullmatch(r'[\x21-\x7e]+', args.commit):
+        ap.error('--commit is the commit\'s sha, as the deploy tagged the version with it')
     u = urlparse(args.base)
     if u.scheme not in ('http', 'https') or not u.netloc or u.path not in ('', '/') or u.query or u.fragment:
         ap.error('the base URL is an origin: https://<host>, with no path')
     gate = access_headers(environ)
-    out(f'smoke: {args.base.rstrip("/")} ({"with" if gate else "without"} the Access service token)')
-    failures = Smoke(Client(args.base, gate), out).run(
+    out(f'smoke: {args.base.rstrip("/")} ({"with" if gate else "without"} the Access service token)'
+        + (f', for commit {args.commit}' if args.commit else ', for whichever version answers'))
+    failures = Smoke(Client(args.base, gate), out, commit=args.commit).run(
         site=args.site or args.base, shell=args.shell, pending_ok=args.pending_ok, data_dir=args.data, wait=args.wait)
     out(f'smoke: {failures} failure(s)')
     return 1 if failures else 0
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(main(out=lambda line: print(line, flush=True)))

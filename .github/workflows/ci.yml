@@ -262,6 +262,20 @@ jobs:
           SITE_THEMES_DIR: ${{ github.workspace }}/site-themes
         run: npm run test:flags
 
+      # A deploy that has not reached every machine yet, in the same local
+      # workerd: two versions of the Worker behind one address, the version
+      # before (without the release-notes page) and the new one, each naming its
+      # commit, and the deploy's own smoke check run against that address. It
+      # must wait for the commit it is told, ask again a page the version before
+      # answered, fail within its wait when that commit never answers, and never
+      # repeat an answer the new version gave (CI run 52544794878, in
+      # frontend/shell-contract/rollout.test.mjs).
+      - name: Frontend — the smoke check while a deploy is still arriving, in local workerd
+        working-directory: frontend
+        env:
+          SITE_THEMES_DIR: ${{ github.workspace }}/site-themes
+        run: npm run test:rollout
+
       - name: Frontend — browser smoke through the Worker and site-shell
         working-directory: frontend
         env:

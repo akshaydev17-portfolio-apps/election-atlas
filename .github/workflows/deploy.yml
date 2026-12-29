@@ -51,7 +51,16 @@ name: Deploy
 #  8. wrangler deploy, with the commit as the version's tag and message.
 #  9. verify-deploy: Cloudflare must say the Worker is running this commit.
 # 10. The smoke check at the deployment's own address (backend/smoke.py <base
-#     URL>), then the provenance gate over what that address serves; a file
+#     URL> --commit <the commit>). Step 9 is Cloudflare's API saying the version
+#     is deployed; for a few seconds after that a request can still be answered
+#     by the version before it. So the check asks the Worker itself: every
+#     answer of the Worker's names the commit it was deployed from
+#     (x-atlas-commit, from the tag step 8 gave the version), and no page is
+#     checked before the atlas root has been answered by this commit three times
+#     in a row. An answer that names another commit afterwards is asked for
+#     again; one from this commit is judged at once. Both waits are bounded and
+#     fail naming who answered.
+#     Then the provenance gate over what that address serves; a file
 #     answered 404 is asked for again for up to three minutes, since a new
 #     deployment has answered 404 for a file in its first seconds.
 #     production: the live Worker's workers.dev address.
@@ -436,6 +445,14 @@ jobs:
       # The service token's two values are given to the two steps below and to the
       # sweep at the end, as to the Guard step, only in the preprod job. Each sends
       # them to the pre-prod host and to no other, and follows no redirect off it.
+      #
+      # --commit: the step above asked Cloudflare's API, which says a version is
+      # deployed before every machine answers with it. In CI run 52544794878 this
+      # check began 0.8 s after the deploy and the version before it answered a
+      # page only the new one has, with a 404. The Worker names its commit in
+      # every answer (x-atlas-commit, the tag the deploy step set), so the check
+      # waits for this commit to answer before it checks a page, for a bounded
+      # time, and takes no answer that names another (backend/smoke.py).
       - name: Smoke-check the deployment at its own address
         env:
           BASE: ${{ steps.target.outputs.base }}
@@ -446,7 +463,7 @@ jobs:
           CF_ACCESS_CLIENT_SECRET: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_SECRET || '' }}
         run: |
           # shellcheck disable=SC2086
-          python3 backend/smoke.py "$BASE" --site "$SITE" --shell "$SHELL_KIND" $PENDING_OK
+          python3 backend/smoke.py "$BASE" --site "$SITE" --shell "$SHELL_KIND" --commit "$SHA" $PENDING_OK
 
       # Every data file, page and page chunk, fetched from the deployment and
       # checked as served. A deployment has answered 404 for a file in its first
