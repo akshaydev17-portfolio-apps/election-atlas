@@ -182,7 +182,11 @@ such a check, not this one.
   of this change, and the database's id is committed in `env.preprod`. With the tool's
   placeholder there instead, `check-env` refuses the config (rule C5) and so does CI.
 - The first pre-prod deploy needs the bill PDFs in `election-atlas-docs-preprod` first: run
-  `r2-upload.yml` with `preprod`, which is allowed from this change's branch before it merges.
+  `r2-upload.yml` with `preprod`, from main.
+  (Corrected on 2026-12-29. This line first read "run `r2-upload.yml` with `preprod`, which is
+  allowed from this change's branch before it merges". An `r2-upload.yml` run, for either bucket,
+  starts from main only, because both GitHub environments, `preprod` and `production`, take jobs
+  from main only.)
   Otherwise the merge's pre-prod job is red at the PDF check and the live deploy of that merge
   waits until the upload has run and the job is run again. The twin's database needs no such
   step: every pre-prod deploy copies the live database into it.
