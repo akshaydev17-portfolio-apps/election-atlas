@@ -1,0 +1,59 @@
+name: Harvest probe
+
+# Can a GitHub-hosted runner reach the two official hosts the MP-record
+# Harvesters will read: sansad.in and mplads.mospi.gov.in?
+#
+#   gh workflow run harvest-probe.yml --ref main
+#
+# Started by hand, and by nothing else: no schedule, no push, no pull request.
+# It runs harvest/probe.py, which makes twelve requests, six to each host, one at
+# a time per host and 1.5 s apart, under the client string of harvest/config.json
+# (harvest/politefetch.py), and one more to Cloudflare's trace page for the
+# country the runner's requests leave from. For each of the twelve the log has
+# the status, the size, the time taken and whether the fields a Harvester reads
+# are there; it ends with one table of all twelve, the same rows in the same
+# order on every run. A 200 with an empty list is reported as "reached, nothing
+# published for this yet" and fails nothing. The job fails when a request fails,
+# answers without its fields or is not attempted because of a failure, and its
+# last lines name the host and the status of each.
+#
+# It holds no secret and runs in no GitHub environment (the deploy environments
+# are restricted to main and hold secrets this has no use for). It writes
+# nothing: no commit, no artifact, no issue, no deployment record. Its token can
+# read this repository and do nothing else.
+#
+# One run at a time. A request that got no complete answer, or 408, 429 or 5xx,
+# is retried 3 times, 30, 60 and 120 s apart or later if the host asks for it:
+# those can pass. A refusal (403, 404, 400 and any other status) is not retried:
+# asking again would only press a host that said no, and the refusal is what the
+# probe is there to find. Five failed requests in a row and the host is left
+# alone. The run ends itself after 35 minutes (RUN_LIMIT in harvest/probe.py),
+# reporting what is left as not attempted, so the table and the result are
+# printed before the job's time limit below, whatever the hosts do.
+# The tests of the probe and of the fetcher (tools/test_harvest_probe.py,
+# tools/test_politefetch.py) run in CI against a stand-in server on the runner
+# and send nothing to either host.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harvest-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Twelve requests to sansad.in and the fund portal, and one table of the answers
+        run: python3 harvest/probe.py

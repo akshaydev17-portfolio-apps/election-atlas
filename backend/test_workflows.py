@@ -28,6 +28,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,8 +39,11 @@ except ImportError as error:  # pragma: no cover
     raise ImportError('backend/test_workflows.py parses the workflow files with PyYAML: pip install -r requirements.txt') from error
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+from harvest.probe import RUN_LIMIT  # noqa: E402
+
 WORKFLOWS = REPO / '.github' / 'workflows'
-ALL = ('ci.yml', 'd1-import.yml', 'deploy.yml', 'r2-upload.yml', 'release.yml')
+ALL = ('ci.yml', 'd1-import.yml', 'deploy.yml', 'harvest-probe.yml', 'r2-upload.yml', 'release.yml')
 # Every job of release.yml and the deploy job of ci.yml call deploy.yml: its steps are theirs.
 WITH_STEPS = ('ci.yml', 'd1-import.yml', 'deploy.yml', 'r2-upload.yml')
 DEPLOY = './.github/workflows/deploy.yml'
@@ -281,6 +285,7 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
             'ci.yml': {},
             'd1-import.yml': {'import': 'production'},
             'deploy.yml': {'deploy': '${{ inputs.environment }}'},
+            'harvest-probe.yml': {},
             'r2-upload.yml': {'upload': 'production'},
             'release.yml': {},
         })
@@ -823,6 +828,61 @@ class TheSweepDecidesWhetherAPreProdDeploySucceeded(unittest.TestCase):
         self.assertEqual(at, len(job['steps']) - 1, 'the last step: nothing after it could run on its failure and end the job another way')
         self.assertIn('timeout-minutes', step, 'a sweep that hangs ends as a failure, not as a deploy queue held for six hours')
         self.assertEqual(len(commands(step['run'])), 1, 'one command, so its exit code is the step\'s: piped or chained, a failure could be lost')
+
+
+class TheHarvestProbeIsStartedByHandAndWritesNothing(unittest.TestCase):
+    """harvest-probe.yml sends twelve requests to two government hosts from a runner. They are
+    sent when a person starts it and at no other time, by a job that holds no secret, runs in
+    no GitHub environment and leaves nothing behind but its log."""
+
+    NAME = 'harvest-probe.yml'
+    PROBE = ['python3', 'harvest/probe.py']
+
+    def test_every_workflow_file_is_one_these_tests_read(self):
+        self.assertEqual(sorted(p.name for p in WORKFLOWS.iterdir()), sorted(ALL))
+
+    def test_only_a_person_starts_it_and_with_nothing_to_fill_in(self):
+        self.assertEqual(triggers(self.NAME), {'workflow_dispatch': None})
+
+    def test_no_other_workflow_runs_the_probe_or_calls_this_one(self):
+        for name in ALL:
+            if name == self.NAME:
+                continue
+            with self.subTest(workflow=name):
+                called = [job.get('uses', '') for job in jobs(name).values()] + [step.get('uses', '') for _, _, step in steps(name)]
+                for word in given(name) + called:
+                    for probe in ('harvest/probe.py', 'harvest.probe', self.NAME):
+                        self.assertNotIn(probe, word)
+
+    def test_it_holds_no_secret_and_runs_in_no_environment(self):
+        for job in jobs(self.NAME).values():
+            self.assertNotIn('environment', job)
+            self.assertNotIn('uses', job, 'it calls no other workflow')
+        self.assertEqual([word for word in given(self.NAME) if '${{' in word], [])
+
+    def test_its_token_can_read_the_repository_and_nothing_else(self):
+        self.assertEqual(workflow(self.NAME)['permissions'], {'contents': 'read'})
+        for job in jobs(self.NAME).values():
+            self.assertNotIn('permissions', job)
+        checkout = [step for _, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/checkout@')]
+        self.assertEqual([step['with'] for step in checkout], [{'persist-credentials': False}], 'the token is not left in the checkout')
+
+    def test_it_does_nothing_but_check_out_set_up_python_and_run_the_probe(self):
+        found = steps(self.NAME)
+        self.assertEqual(sorted(jobs(self.NAME)), ['probe'])
+        self.assertEqual([step.get('uses', '').split('@')[0] for _, _, step in found], ['actions/checkout', 'actions/setup-python', ''])
+        self.assertEqual(commands(found[-1][2]['run']), [self.PROBE], 'one command: its exit code is the job\'s, and nothing is piped, uploaded or committed')
+        for _, job, step in found:
+            self.assertNotIn('continue-on-error', step)
+            self.assertNotIn('env', step)
+            self.assertNotIn('if', step)
+        self.assertNotIn('env', workflow(self.NAME))
+
+    def test_one_run_at_a_time_and_the_probe_ends_itself_before_the_job_is_cancelled(self):
+        self.assertEqual(workflow(self.NAME)['concurrency'], {'group': 'harvest-probe', 'cancel-in-progress': False})
+        minutes = jobs(self.NAME)['probe']['timeout-minutes']
+        self.assertLessEqual(minutes, 60)
+        self.assertGreaterEqual(minutes * 60 - RUN_LIMIT, 5 * 60, 'time left for the setup steps and for printing the table')
 
 
 if __name__ == '__main__':
