@@ -481,10 +481,10 @@ The two `--out` files of one deployment must hold the same `states`, `seats`, `u
 few characters in the `len` (the page's text length) of a seat with a fund record: the fund's two
 dials count their percentages up from `0.0%` after the page is ready, and `len` is read as they do.
 
-Add `named=542,party=542,fund=82,record=2,assembly=256,news=0` to `--expect` to hold a run to
+Add `named=542,party=542,fund=82,record=2,assembly=537,news=0` to `--expect` to hold a run to
 what the data gives today: every seat but Surat names a member, 82 seats have a fund record and
-2 a Parliament record, and the 256 seats of the 8 states with an assembly map list their
-assembly seats. Those numbers move as data is collected, which is why the deploy does not ask
+2 a Parliament record, and 537 seats list their assembly seats: every seat but the six of the
+union territories that have no assembly. Those numbers move as data is collected, which is why the deploy does not ask
 for them. The service token goes to the base URL's own host only, as with `smoke.py`; its two
 values are held by the `preprod` GitHub environment.
 

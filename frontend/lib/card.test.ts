@@ -3,7 +3,7 @@
 // Kendrapara must show Patkura's own card, never Kendrapara's numbers.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { NO_RESULT_NOTE, VACANT_NOTE, cardModel, type Candidate, type CardSeat } from './card.ts';
+import { NO_RESULT_NOTE, UNOPPOSED_NOTE, VACANT_NOTE, cardModel, type Candidate, type CardSeat } from './card.ts';
 import { readData } from './testData.ts';
 
 type AcYear = { no_result?: Record<string, string> };
@@ -102,4 +102,17 @@ test('a vacant seat as it stands says it is vacant', () => {
   const m = cardModel(seat({ r, tense: 'stands' }));
   assert.ok(m.show);
   assert.deepEqual(m.foot, { kind: 'vacant', note: VACANT_NOTE });
+});
+
+test('a seat returned unopposed says so, in place of a count of votes nobody cast', () => {
+  const ar = readData<AcDetail & { uncontested?: Record<string, string> }>('results/ac/IN-AR/2024-detail.json');
+  assert.ok(ar.uncontested && '3' in ar.uncontested);
+  const model = cardModel(seat({ which: 'ac', key: '3', name: 'Mukto', cands: ar.constituencies['3'].c, unopposed: true }));
+  assert.ok(model.show && model.head.kind === 'result');
+  assert.equal(model.show && model.head.kind === 'result' && model.head.unopposed, true);
+  assert.equal(model.show && model.head.kind === 'result' && model.head.candidates, 1);
+  assert.equal(model.show && model.head.kind === 'result' && model.head.polled, 0);
+  assert.equal(UNOPPOSED_NOTE, 'Returned unopposed: no poll was held');
+  const polled = cardModel(seat({ which: 'ac', key: '1', name: 'Lumla', cands: ar.constituencies['1'].c }));
+  assert.equal(polled.show && polled.head.kind === 'result' && polled.head.unopposed, false);
 });

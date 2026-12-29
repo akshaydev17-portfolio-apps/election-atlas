@@ -8,7 +8,7 @@
    cycles. */
 import { geoMercator, geoPath } from 'd3-geo';
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
-import { feature } from 'topojson-client';
+import { feature, merge } from 'topojson-client';
 import type { Topology } from 'topojson-specification';
 import {
   memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
@@ -19,15 +19,16 @@ import {
   lsStateAvailable, membersAvailable, nf, notAvailable, parentsOf, partOfText, pc1, seatFold, shownState, stateRoster, titleCase,
 } from '@/lib/atlas';
 import { DATA, pageURL } from '@/lib/base';
-import { cardModel, type Candidate, type CardFoot, type CardHead, type SeatResolved } from '@/lib/card';
+import { UNOPPOSED_NOTE, cardModel, type Candidate, type CardFoot, type CardHead, type SeatResolved } from '@/lib/card';
 import { memberMatches, regionLeader, seatLabel, sortMinisters, type Sort, type SortKey, type Tense } from '@/lib/national';
 import {
-  DEFAULT_SORT, MEMBER_YEAR, PAGE_SIZE, acCardRows, aggregateFrom, aggregateStateLevel, beltAsOf, beltVoidText,
-  cabinetPublisher, cycleAvailable, firstLsYear, latestCycle, lsVoid, lsYearKind, missingCaption,
+  DEFAULT_SORT, MEMBER_YEAR, PAGE_SIZE, acCardRows, acMapFor, acMapNotes, aggregateFrom, aggregateStateLevel, beltAsOf,
+  beltVoidText, boundaryCredit, cabinetPublisher, cycleAvailable, firstLsYear, latestCycle, lsVoid, lsYearKind,
+  missingCaption, noAcMapText,
   pageCountOf, pcCaption, pcCardRows, resolvePcSeats, seatPaint, seatsByParty, standsAvailable,
   tableRows, tenseAfterLoad, unknownSeatsText,
   type AcRow, type AcYearDoc, type Coverage, type Cycle, type DetailDoc, type MembersDoc,
-  type StateAgg, type TableRow,
+  type ShownAcMap, type StateAgg, type StateCoverage, type TableRow,
 } from '@/lib/state';
 import type {
   Availability, ByeDoc, ByeSeat, CabinetDoc, Manifest, Minister, PartiesDoc, Party, PcRow, PcYearDoc, Region,
@@ -59,7 +60,10 @@ type Core = {
   stateFeature: GeoFeature;
   aspect: number;
   pcShapes: Shape[];
-  acShapes: Shape[] | null;   // null: the state's assembly boundaries are not mapped
+  acShapes: Shape[] | null;   // the current assembly map; null: the assembly is not mapped
+  acOutline: GeoFeature | null;
+  coverage: Coverage;
+  cover: StateCoverage | null; // the legislature's maps, and which each election was held on
   uidToSeat: Map<string, string>;
   seatToUid: Map<string, string>;
   acNums: Set<string>;
@@ -76,8 +80,12 @@ type PcData =
 type AcData = {
   year: number | null;
   missing: boolean;
+  /* The map this election was held on, when it is not the current one: its own
+     shapes and seat numbers. Absent: the current map (core.acShapes). */
+  earlier?: { shapes: Shape[]; nums: Set<string>; outline: GeoFeature };
   acRows: Record<string, AcRow>;
   noResult: Record<string, string>;
+  uncontested: Record<string, string>;
   agg: StateAgg | null;
   cardRows: Map<string, Candidate[]>;
   cabinet: Cabinet;
@@ -85,6 +93,33 @@ type AcData = {
 type PerPanel<T> = { ac: T; pc: T };
 
 const EMPTY: ReadonlySet<string> = new Set();
+const NONE: Record<string, string> = {};
+
+/* An assembly map's shapes, and every seat number it carries. A seat with no
+   territory has a number and a name and no shape: it is a seat, and is not drawn. */
+function acShapesOf(topo: Topology): { shapes: Shape[]; nums: Set<string>; outline: GeoFeature } {
+  const fc = feature(topo, topo.objects.acs) as unknown as GeoFC;
+  return {
+    shapes: fc.features.filter(f => f.geometry)
+      .map(f => ({ key: String(f.properties.no), f, label: `${f.properties.ac}, assembly constituency` })),
+    nums: new Set(fc.features.map(f => String(f.properties.no))),
+    outline: acOutlineOf(topo),
+  };
+}
+
+/* The outline of a whole assembly map: its seats merged into one shape. An assembly
+   map is drawn inside its own outline, so its edge is its seats' edge: the state's
+   outline comes from another source and runs a little apart from it, and an earlier
+   map need not cover the state of today at all (Jammu and Kashmir's 87 seats of 2014
+   include Ladakh's four). Only the outer rings: a ring inside is a sliver the source
+   left between two seats, not a border. */
+function acOutlineOf(topo: Topology): GeoFeature {
+  const acs = topo.objects.acs as unknown as { geometries: { type: string | null }[] };
+  const drawn = acs.geometries.filter(g => g.type) as unknown as Parameters<typeof merge>[1];
+  const whole = merge(topo, drawn);
+  const geometry = { type: 'MultiPolygon', coordinates: whole.coordinates.map(rings => rings.slice(0, 1)) };
+  return { type: 'Feature', properties: {}, geometry } as unknown as GeoFeature;
+}
 const NO_CABINET: Cabinet = { elected: null, stands: null };
 const NO_RESOLVED = { resolved: new Map<string, SeatResolved>(), stands: null };
 
@@ -100,7 +135,7 @@ async function loadCore(search: string): Promise<{ core: Core } | { fatal: strin
     fetchOptional<Coverage>(DATA + 'geo/ac/coverage.json'), loadAvailability(DATA),
     fetchOptional<SymbolsDoc>(DATA + 'parties-symbols.json'),
   ]);
-  const coverage = coverageRes.ok ? coverageRes.doc : { checked: {} };
+  const coverage: Coverage = coverageRes.ok ? coverageRes.doc : { checked: {} };
   const regionByCode = new Map(regionsDoc.regions.map(r => [r.code, r]));
   const regionBySource = new Map<string, string>();
   for (const r of regionsDoc.regions) for (const s of r.sourceNames) regionBySource.set(s, r.code);
@@ -108,15 +143,17 @@ async function loadCore(search: string): Promise<{ core: Core } | { fatal: strin
   const stateCode = shownState(regionsDoc.regions, (new URLSearchParams(search).get('s') || '').toUpperCase());
   const region = regionByCode.get(stateCode)!;
 
+  const cover = coverage.checked[stateCode] ?? null;
+  const currentMap = acMapFor(cover, null);
   const [pcRes, acRes, membersDoc] = await Promise.all([
     fetchOptional<Topology>(`${DATA}geo/ls/${stateCode}.json`),
-    coverage.checked[stateCode] ? fetchOptional<Topology>(`${DATA}geo/ac/${stateCode}.json`) : Promise.resolve(null),
+    currentMap ? fetchOptional<Topology>(DATA + currentMap.map.file) : Promise.resolve(null),
     getListed<MembersDoc>(membersAvailable(avail, String(MEMBER_YEAR)), `${DATA}members/ls/${MEMBER_YEAR}.json`),
   ]);
   if (!pcRes.ok) return { fatal: 'the Lok Sabha map could not be loaded', region };
 
   const pcs = feature(pcRes.doc, pcRes.doc.objects.pcs) as unknown as GeoFC;
-  const acs = acRes?.ok ? feature(acRes.doc, acRes.doc.objects.acs) as unknown as GeoFC : null;
+  const acs = acRes?.ok ? acShapesOf(acRes.doc) : null;
   const states = feature(statesTopo, statesTopo.objects.states) as unknown as GeoFC;
   const stateFeature = states.features.find(f => regionBySource.get(String(f.properties.state_ut_name)) === stateCode);
   if (!stateFeature) return { fatal: 'the Lok Sabha map could not be loaded', region };
@@ -141,9 +178,11 @@ async function loadCore(search: string): Promise<{ core: Core } | { fatal: strin
         key: String(f.properties.ls_seat_code), f, label: `${f.properties.ls_seat_name}, Lok Sabha constituency`,
         href: pageURL('mp', { s: stateCode, c: seatFold(String(f.properties.ls_seat_name), stateCode) }),
       })),
-      acShapes: acs ? acs.features.map(f => ({ key: String(f.properties.no), f, label: `${f.properties.ac}, assembly constituency` })) : null,
+      acShapes: acs ? acs.shapes : null,
+      acOutline: acs ? acs.outline : null,
+      coverage, cover,
       uidToSeat, seatToUid,
-      acNums: new Set(acs ? acs.features.map(f => String(f.properties.no)) : []),
+      acNums: acs ? acs.nums : new Set(),
       lsMembers: membersDoc?.members ?? {},
       cycles: acCycles(avail, stateCode),
     },
@@ -192,7 +231,17 @@ async function loadLA(c: Core, y: number): Promise<AcData> {
     getListed<CabinetDoc>(roster.as_it_stands, `${DATA}cabinet/state/${c.stateCode}/${y}.json`),
   ]);
   const cabinet = { elected, stands };
-  const missing: AcData = { year: y, missing: true, acRows: {}, noResult: {}, agg: null, cardRows: new Map(), cabinet };
+  /* An election held on a map since redrawn is drawn on that map. If that map
+     cannot be read the cycle is missing: its results are never painted onto the
+     current seats, which are other seats under the same numbers. */
+  const shown = acMapFor(c.cover, y);
+  let earlier: AcData['earlier'];
+  if (shown && !shown.current) {
+    const topo = await fetchOptional<Topology>(DATA + shown.map.file);
+    if (!topo.ok) return { year: y, missing: true, acRows: {}, noResult: NONE, uncontested: NONE, agg: null, cardRows: new Map(), cabinet };
+    earlier = acShapesOf(topo.doc);
+  }
+  const missing: AcData = { year: y, missing: true, earlier, acRows: {}, noResult: NONE, uncontested: NONE, agg: null, cardRows: new Map(), cabinet };
   if (!cycleAvailable(c.cycles, y)) return missing;
   const [res, det] = await Promise.all([
     fetchOptional<AcYearDoc>(`${DATA}results/ac/${c.stateCode}/${y}.json`),
@@ -200,8 +249,10 @@ async function loadLA(c: Core, y: number): Promise<AcData> {
   ]);
   if (!res.ok) return missing;
   return {
-    year: y, missing: false, acRows: res.doc.constituencies, noResult: res.doc.no_result || {},
-    agg: aggregateFrom(res.doc.constituencies), cardRows: acCardRows(det.ok ? det.doc : null, c.acNums), cabinet,
+    year: y, missing: false, earlier, acRows: res.doc.constituencies, noResult: res.doc.no_result || NONE,
+    uncontested: res.doc.uncontested || NONE,
+    agg: aggregateFrom(res.doc.constituencies),
+    cardRows: acCardRows(det.ok ? det.doc : null, earlier ? earlier.nums : c.acNums), cabinet,
   };
 }
 
@@ -254,7 +305,7 @@ export default function StateView() {
     focusPanel('ac', EMPTY);
     card.current?.hide();
     const data = await loadLA(c, y).catch((): AcData =>
-      ({ year: y, missing: true, acRows: {}, noResult: {}, agg: null, cardRows: new Map(), cabinet: NO_CABINET }));
+      ({ year: y, missing: true, acRows: {}, noResult: NONE, uncontested: NONE, agg: null, cardRows: new Map(), cabinet: NO_CABINET }));
     if (id !== acReq.current) return;
     setAcData(data);
     setSel(s => ({ ...s, ac: EMPTY }));
@@ -283,7 +334,7 @@ export default function StateView() {
       if (c.acShapes && latest !== undefined) selectLA(c, latest);
       /* A mapped state with no assembly cycle listed: the boundaries unfilled, and
          the results not available. */
-      else if (c.acShapes) setAcData({ year: null, missing: true, acRows: {}, noResult: {}, agg: null, cardRows: new Map(), cabinet: NO_CABINET });
+      else if (c.acShapes) setAcData({ year: null, missing: true, acRows: {}, noResult: NONE, uncontested: NONE, agg: null, cardRows: new Map(), cabinet: NO_CABINET });
     });
     return () => { live = false; };
   }, [selectLS, selectLA]);
@@ -319,8 +370,11 @@ export default function StateView() {
     const r = pcResolved.resolved.get(s.key);
     return [s.key, seatPaint(r?.p, r, effTense, sel.pc, colour)];
   })), [core, pcResolved, effTense, sel.pc, colour]);
-  const acPaint = useMemo(() => new Map((core?.acShapes ?? []).map(s =>
-    [s.key, seatPaint(acData?.acRows[s.key]?.p, null, effTense, sel.ac, colour)])), [core, acData, effTense, sel.ac, colour]);
+  /* The assembly map on the page: the shown election's own map when it was held
+     on an earlier one, else the current map. */
+  const acShown = useMemo(() => (core?.acShapes ? acData?.earlier?.shapes ?? core.acShapes : null), [core, acData]);
+  const acPaint = useMemo(() => new Map((acShown ?? []).map(s =>
+    [s.key, seatPaint(acData?.acRows[s.key]?.p, null, effTense, sel.ac, colour)])), [acShown, acData, effTense, sel.ac, colour]);
 
   const partySeats: PerPanel<Map<string, string[]>> = useMemo(() => ({
     pc: seatsByParty(new Map([...pcResolved.resolved].map(([k, r]) => [k, r.p]))),
@@ -356,7 +410,7 @@ export default function StateView() {
 
   const showCard = useCallback((which: Which, key: string, x: number, y: number) => {
     if (!core) return;
-    const shapes = which === 'ac' ? core.acShapes ?? [] : core.pcShapes;
+    const shapes = which === 'ac' ? acShown ?? [] : core.pcShapes;
     const shape = shapes.find(s => s.key === key);
     const model = cardModel({
       which, key,
@@ -366,12 +420,13 @@ export default function StateView() {
       tense: effTense,
       acMissing: which === 'ac' && !!acData?.missing,
       noResult: which === 'ac' && !!acData && key in acData.noResult,
+      unopposed: which === 'ac' && !!acData && key in acData.uncontested,
     });
     if (!model.show) { card.current?.hide(); return; }
     card.current?.show(
       <SeatCardBody head={model.head} foot={model.foot} colour={colour}
         face={model.head.kind === 'result' ? faceFor(which, key, model.head.winner) : null} />, x, y);
-  }, [core, acData, pcData, pcResolved, effTense, colour, faceFor]);
+  }, [core, acShown, acData, pcData, pcResolved, effTense, colour, faceFor]);
 
   const onShapeOver = useCallback((which: Which, key: string, x: number, y: number) => {
     focusPanel(which, new Set([key]));
@@ -451,13 +506,15 @@ export default function StateView() {
   if (core && !core.acShapes) capAc = 'not mapped';
   else if (core?.acShapes && acData) {
     if (acData.missing) {
-      capAc = missingCaption(core.acShapes.length);
+      capAc = missingCaption((acData.earlier?.nums ?? core.acNums).size);
       acVoid = notAvailable(acData.year != null ? `${name} ${acData.year} assembly results` : `${name} assembly results`, ECI, 'have');
     } else capAc = countOf(Object.keys(acData.acRows).length, 'seat');
   }
 
+  const acMapShown: ShownAcMap | null = core ? acMapFor(core.cover, acData?.earlier ? acData.year : null) : null;
+
   const focusOn = (which: Which) => {
-    const shapes = which === 'ac' ? core?.acShapes : core?.pcShapes;
+    const shapes = which === 'ac' ? acShown : core?.pcShapes;
     return !!shapes && focus[which].size > 0 && shapes.some(s => focus[which].has(s.key));
   };
 
@@ -525,20 +582,23 @@ export default function StateView() {
             </div>
             {core && !core.acShapes ? (
               <div className="void">
-                <p>There is no map of this state’s assembly constituencies here. The only current national boundary set is licensed for viewing and not for reuse, so drawing from it would not be ours to publish. The Lok Sabha map beside this is complete and can be read on its own.</p>
+                <p id="ac-void">{noAcMapText(core.coverage, core.stateCode, name)}</p>
               </div>
             ) : (
+              <>
               <figure>
-                {core?.acShapes ? (
+                {core && acShown ? (
                   <StateMap
                     which="ac" svgId="map-ac" groupClass="acs" label="Legislative assembly constituencies of this state."
-                    stateFeature={core.stateFeature} shapes={core.acShapes} paint={acPaint} wholeFill={null}
+                    stateFeature={acData?.earlier?.outline ?? core.acOutline ?? core.stateFeature} shapes={acShown} paint={acPaint} wholeFill={null}
                     focus={focus.ac} onOver={onShapeOver} onMove={onShapeMove} onLeave={onShapeLeave}
                   />
                 ) : (
                   <svg id="map-ac" role="group" aria-label="Legislative assembly constituencies of this state." />
                 )}
               </figure>
+              {core && acShown && <AcMapCredit coverage={core.coverage} shown={acMapShown} notes={acMapNotes(acMapShown, core.cover, acData?.year ?? null)} />}
+              </>
             )}
             <SeatTable {...tableProps('ac')} tableId="table-ac" resetId="reset-ac" clearId="clear-ac"
               rows={acRows} voidText={acVoid} unknown={0} showDelta={false} />
@@ -717,6 +777,25 @@ const StateMap = memo(function StateMap(props: {
   );
 });
 
+/* Under the assembly map: whose boundaries these are, where they are published,
+   and the licence or basis they are reused on; then anything the map cannot
+   show by itself (a seat with no territory, an earlier map). */
+function AcMapCredit({ coverage, shown, notes }: { coverage: Coverage; shown: ShownAcMap | null; notes: string[] }) {
+  const credit = boundaryCredit(coverage, shown);
+  if (!credit && !notes.length) return null;
+  return (
+    <div className="map-credit" id="ac-credit">
+      {notes.map(n => <p key={n} className="map-note">{n}</p>)}
+      {credit && (
+        <p>
+          Assembly boundaries: <a href={credit.url} rel="noopener">{credit.name}, “{credit.title}”</a>
+          {credit.fetched ? `, fetched ${credit.fetched}` : ''}. {credit.terms}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /* ── the hover card's body ───────────────────────────────────────────── */
 function SeatCardBody({ head, foot, face, colour }: {
   head: CardHead; foot: CardFoot; face: ReactNode; colour: (c: string) => string;
@@ -727,8 +806,9 @@ function SeatCardBody({ head, foot, face, colour }: {
         <div className="who">
           <p className="sub">{head.sub}</p>
           <h3>{head.name}</h3>
-          {head.kind === 'result' && (
-            <p className="meta"><span>{countOf(head.candidates, 'candidate')}</span><span>{nf(head.polled)} votes polled</span></p>
+          {head.kind === 'result' && (head.unopposed
+            ? <p className="meta"><span>{UNOPPOSED_NOTE}</span></p>
+            : <p className="meta"><span>{countOf(head.candidates, 'candidate')}</span><span>{nf(head.polled)} votes polled</span></p>
           )}
           {(head.kind === 'noResult' || head.kind === 'noDetail') && <p className="meta"><span>{head.note}</span></p>}
         </div>

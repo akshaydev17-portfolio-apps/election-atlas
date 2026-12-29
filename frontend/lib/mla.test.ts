@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { acCycles, fold } from './atlas.ts';
 import {
-  findSeat, formatMargin, heroOf, isMapped, parentSeat, partyLook, readQuery, resultMissing, shownCycle,
-  stateNameOf, type AcDetailDoc, type AcTopoDoc, type CoverageDoc,
+  cyclesOnCurrentMap, findSeat, formatMargin, heroOf, isMapped, parentSeat, partyLook, readQuery, resultMissing,
+  seatLink, sharedSeatKeys, shownCycle, stateNameOf, type AcDetailDoc, type AcTopoDoc, type CoverageDoc,
 } from './mla.ts';
 import { findSeat as findLokSabhaSeat, type PcTopo } from './mp.ts';
 import { readData } from './testData.ts';
@@ -19,8 +19,10 @@ const upTopo = readData<AcTopoDoc>('geo/ac/IN-UP.json');
 const upPcs = readData<PcTopo>('geo/ls/IN-UP.json');
 
 test('the query: state upper-cased and defaulting to Uttar Pradesh, seat key lower-cased', () => {
-  assert.deepEqual(readQuery('?s=in-br&c=Agiaon'), { state: 'IN-BR', seat: 'agiaon' });
-  assert.deepEqual(readQuery(''), { state: 'IN-UP', seat: '' });
+  assert.deepEqual(readQuery('?s=in-br&c=Agiaon'), { state: 'IN-BR', seat: 'agiaon', no: '' });
+  assert.deepEqual(readQuery(''), { state: 'IN-UP', seat: '', no: '' });
+  assert.deepEqual(readQuery('?s=IN-GJ&c=mandvi&n=157'), { state: 'IN-GJ', seat: 'mandvi', no: '157' });
+  assert.equal(readQuery('?s=IN-GJ&c=mandvi&n=1e3').no, '', 'a seat number is digits and nothing else');
 });
 
 test('a seat key drops reservation marks and punctuation', () => {
@@ -40,7 +42,8 @@ test('the hero shows the latest cycle whose result has been added', () => {
 
 test('only a state in coverage.json is looked up in assembly geometry', () => {
   assert.equal(isMapped(coverage, 'IN-UP'), true);
-  assert.equal(isMapped(coverage, 'IN-MH'), false);
+  assert.equal(isMapped(coverage, 'IN-MH'), true);
+  assert.equal(isMapped(coverage, 'IN-CH'), false, 'Chandigarh has no legislative assembly');
   assert.equal(isMapped(null, 'IN-UP'), false);
 });
 
@@ -74,8 +77,12 @@ test('every mapped seat in every covered state has a result in its shown cycle',
     assert.ok(year, `${state} has an added cycle`);
     const detail = readData<AcDetailDoc>(`results/ac/${state}/${year}-detail.json`);
     const topo = readData<AcTopoDoc>(`geo/ac/${state}.json`);
+    const shared = sharedSeatKeys(topo);
     for (const g of topo.objects?.acs?.geometries ?? []) {
-      const seat = findSeat(topo, fold(g.properties.ac));
+      // by the address the MP page links the seat with, so a shared name reaches its own seat
+      const link = seatLink(g.properties, shared);
+      const seat = findSeat(topo, link.c, link.n ?? '');
+      assert.equal(seat.no, String(g.properties.no), `${state} ${g.properties.ac}: its link opens it and no other seat`);
       const hero = heroOf({ detail, seatNo: seat.no, shownYear: year, cycles, stateName: state });
       assert.equal(hero.kind, 'result', `${state} ${g.properties.ac}`);
     }
@@ -107,13 +114,13 @@ test('no added cycle at all: the latest listed cycle is named', () => {
 });
 
 test('a state with no assembly cycles on record: the sentence names no year', () => {
-  const name = stateNameOf(regions, 'IN-MH');
-  assert.equal(name, 'Maharashtra');
-  const cycles = acCycles(avail, 'IN-MH');
+  const name = stateNameOf(regions, 'IN-CH');
+  assert.equal(name, 'Chandigarh');
+  const cycles = acCycles(avail, 'IN-CH');
   assert.deepEqual(cycles, []);
   const hero = heroOf({ detail: null, seatNo: '', shownYear: null, cycles, stateName: name });
   assert.equal(hero.kind === 'missing' && hero.message,
-    'Not available yet — the Maharashtra assembly result for this seat has not been added from the Election Commission of India.');
+    'Not available yet — the Chandigarh assembly result for this seat has not been added from the Election Commission of India.');
   assert.equal(resultMissing(null, 'X'), 'Not available yet — the X assembly result for this seat has not been added from the Election Commission of India.');
 });
 
@@ -144,7 +151,7 @@ test('every assembly seat of every mapped state links to a Lok Sabha seat its st
       seats++;
     }
   }
-  assert.equal(seats, 1618);
+  assert.equal(seats, 4123, 'the 1,618 seats of the first eight legislatures and the 2,505 of the other 23');
   const akaltara = findSeat(readData<AcTopoDoc>('geo/ac/IN-CT.json'), 'akaltara');
   assert.deepEqual(parentSeat(akaltara.pcno, readData<PcTopo>('geo/ls/IN-CT.json'), 'IN-CT'), { title: 'Janjgir-Champa', key: 'janjgirchampa' });
 });
@@ -159,4 +166,99 @@ test('a party: registry name and colour, symbol file under the data root; fallba
   assert.equal(sp.symbol, file ? '/d/' + file : null);
   assert.deepEqual(partyLook('ZZZ', parties, symbols, '/d/'), { name: 'ZZZ', colour: parties.fallback.colour, symbol: null });
   assert.deepEqual(partyLook('ZZZ', null, null, '/d/'), { name: 'ZZZ', colour: '#888', symbol: null });
+});
+
+// ── every legislature, and the map each election was held on ─────────────
+
+type Cover = { current: string; maps: Record<string, { file: string; acs: number; no_territory?: Record<string, string> }>; cycles: Record<string, string> };
+const covered = coverage.checked as Record<string, Cover>;
+
+test('all 31 legislatures are mapped, and each map holds seats 1 to N once', () => {
+  assert.equal(Object.keys(covered).length, 31);
+  for (const [state, cover] of Object.entries(covered)) {
+    assert.equal(cover.maps[cover.current].file, `geo/ac/${state}.json`, `${state}: the current map keeps the plain name`);
+    for (const [version, map] of Object.entries(cover.maps)) {
+      const nos = (readData<AcTopoDoc>(map.file).objects?.acs?.geometries ?? []).map(g => Number(g.properties.no));
+      assert.deepEqual([...nos].sort((a, b) => a - b), Array.from({ length: map.acs }, (_, i) => i + 1), `${state} ${version}`);
+    }
+  }
+});
+
+test('every listed cycle with a result joins its map by seat number: no seat of the result is off the map', () => {
+  const failed: string[] = [];
+  let cycles = 0, joined = 0;
+  for (const [state, cover] of Object.entries(covered)) {
+    for (const c of acCycles(avail, state).filter(x => x.ok)) {
+      const map = cover.maps[cover.cycles[String(c.year)] ?? cover.current];
+      const onMap = new Set((readData<AcTopoDoc>(map.file).objects?.acs?.geometries ?? []).map(g => String(g.properties.no)));
+      const doc = readData<AcDetailDoc & { no_result?: Record<string, string> }>(`results/ac/${state}/${c.year}-detail.json`);
+      const got = new Set([...Object.keys(doc.constituencies ?? {}), ...Object.keys(doc.no_result ?? {})]);
+      for (const no of got) (onMap.has(no) ? joined++ : failed.push(`${state} ${c.year} seat ${no}: not on the map`));
+      for (const no of onMap) if (!got.has(no)) failed.push(`${state} ${c.year} seat ${no}: on the map, absent from the result`);
+      cycles++;
+    }
+  }
+  assert.deepEqual(failed, []);
+  assert.ok(cycles >= 40 && joined > 6000, `${cycles} cycles, ${joined} seats joined`);
+});
+
+test('an election held on an earlier map is never read by a current seat\'s number', () => {
+  const assam = acCycles(avail, 'IN-AS');
+  assert.deepEqual(assam.map(c => c.year), [2021, 2026]);
+  assert.deepEqual(cyclesOnCurrentMap(coverage, 'IN-AS', assam).map(c => c.year), [2026]);
+  assert.deepEqual(cyclesOnCurrentMap(coverage, 'IN-JK', acCycles(avail, 'IN-JK')).map(c => c.year), [2024]);
+  assert.deepEqual(cyclesOnCurrentMap(coverage, 'IN-UP', acCycles(avail, 'IN-UP')).map(c => c.year), [2012, 2017, 2022]);
+  // a record that names no maps (an older file, a stub) leaves the cycles as they are
+  assert.deepEqual(cyclesOnCurrentMap({ checked: { 'IN-BR': true } }, 'IN-BR', [{ year: 2020 }]), [{ year: 2020 }]);
+  assert.deepEqual(cyclesOnCurrentMap(null, 'IN-BR', [{ year: 2020 }]), [{ year: 2020 }]);
+});
+
+test('two seats of one state that share a name each open their own page', () => {
+  const gj = readData<AcTopoDoc>('geo/ac/IN-GJ.json');
+  const shared = sharedSeatKeys(gj);
+  assert.ok(shared.has('mandvi') && shared.has('kalol'));
+  const mandvis = (gj.objects?.acs?.geometries ?? []).map(g => g.properties).filter(p => fold(p.ac) === 'mandvi');
+  assert.equal(mandvis.length, 2);
+  const opened = mandvis.map(p => {
+    const link = seatLink(p, shared);
+    assert.deepEqual(link, { c: 'mandvi', n: String(p.no) });
+    return findSeat(gj, link.c, link.n).no;
+  });
+  assert.deepEqual(opened, mandvis.map(p => String(p.no)));
+  assert.notEqual(opened[0], opened[1]);
+  // a name no other seat has needs no number, and a number that matches no such seat is ignored
+  assert.deepEqual(seatLink({ ac: 'Abdasa', no: 1 }, shared), { c: 'abdasa' });
+  assert.equal(findSeat(gj, 'abdasa', '999').no, '1');
+  // in every state, every seat's own link opens that seat
+  for (const state of Object.keys(covered)) {
+    const topo = readData<AcTopoDoc>(`geo/ac/${state}.json`);
+    const keys = sharedSeatKeys(topo);
+    for (const g of topo.objects?.acs?.geometries ?? []) {
+      const link = seatLink(g.properties, keys);
+      assert.equal(findSeat(topo, link.c, link.n).no, String(g.properties.no), `${state} ${g.properties.ac}`);
+    }
+  }
+});
+
+test('a seat returned unopposed shows its member and says no poll was held', () => {
+  const detail = readData<AcDetailDoc>('results/ac/IN-AR/2024-detail.json');
+  assert.equal(Object.keys(detail.uncontested ?? {}).length, 10);
+  const mukto = findSeat(readData<AcTopoDoc>('geo/ac/IN-AR.json'), 'mukto');
+  assert.equal(mukto.no, '3');
+  const hero = heroOf({ detail, seatNo: mukto.no, shownYear: 2024, cycles: acCycles(avail, 'IN-AR'), stateName: 'Arunachal Pradesh' });
+  assert.ok(hero.kind === 'result' && hero.unopposed);
+  assert.equal(hero.kind === 'result' && hero.winner.n, 'PEMA KHANDU');
+  assert.equal(hero.kind === 'result' && hero.winner.v, 0);
+  const lumla = heroOf({ detail, seatNo: '1', shownYear: 2024, cycles: acCycles(avail, 'IN-AR'), stateName: 'Arunachal Pradesh' });
+  assert.ok(lumla.kind === 'result' && !lumla.unopposed && lumla.winner.v > 0);
+});
+
+test('the seat with no territory is a seat: it has a page and a result', () => {
+  const sk = readData<AcTopoDoc & { objects: { acs: { geometries: { type: string | null }[] } } }>('geo/ac/IN-SK.json');
+  assert.deepEqual(covered['IN-SK'].maps['2008'].no_territory, { 32: 'Sangha' });
+  assert.equal(sk.objects.acs.geometries.filter(g => g.type === null).length, 1);
+  const sangha = findSeat(sk, 'sangha');
+  assert.deepEqual(sangha, { name: 'Sangha', no: '32', pcno: '1' });
+  const hero = heroOf({ detail: readData<AcDetailDoc>('results/ac/IN-SK/2024-detail.json'), seatNo: sangha.no, shownYear: 2024, cycles: acCycles(avail, 'IN-SK'), stateName: 'Sikkim' });
+  assert.equal(hero.kind, 'result');
 });

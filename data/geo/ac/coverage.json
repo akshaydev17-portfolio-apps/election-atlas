@@ -1,46 +1,846 @@
 {
-  "note": "Which states have a current assembly-constituency boundary set. Declared rather than guessed at run time: a state listed here has been checked against its actual assembly size and its assembly-to-parliamentary mapping. A state absent must not render a map this page cannot stand behind.",
-  "source": "DataMeet India_AC (MIT), filtered to the states whose segment count matches the current assembly and whose parliamentary names match the parliamentary layer this atlas ships. The rest of that source is pre-2008-delimitation and is excluded.",
-  "checked": {
-    "IN-UP": {
-      "acs": 403,
-      "pcs": 80,
-      "bytes": 119730
-    },
-    "IN-WB": {
-      "acs": 294,
-      "pcs": 42,
-      "bytes": 82830
-    },
-    "IN-BR": {
-      "acs": 243,
-      "pcs": 40,
-      "bytes": 73002
-    },
-    "IN-TN": {
-      "acs": 234,
-      "pcs": 39,
-      "bytes": 69491
-    },
-    "IN-OD": {
-      "acs": 147,
-      "pcs": 21,
-      "bytes": 49297
-    },
-    "IN-PB": {
-      "acs": 117,
-      "pcs": 13,
-      "bytes": 34074
-    },
-    "IN-CT": {
-      "acs": 90,
-      "pcs": 11,
-      "bytes": 29260
-    },
-    "IN-HR": {
-      "acs": 90,
-      "pcs": 10,
-      "bytes": 24678
-    }
+ "note": "The assembly-constituency maps the atlas draws, declared and not guessed at run time. `checked` has one entry a legislature: `maps`, one per delimitation it has voted on, keyed by the delimitation's year; `current`, the one in force, which is the file geo/ac/{region}.json; and `cycles`, the map each general election was held on. A map's entry records its file, seats and bytes, its `source` (a key of `sources`, and of `boundaries` in countries/IN/sources.json), and the address, time and sha256 of what was fetched (`record: checked` marks a map drawn before that record was kept and checked against the source since). `nesting` is the Election Commission table that says which Lok Sabha seat each assembly seat is a segment of. `no_assembly` lists the union territories that have no legislative assembly. Written by countries/IN/harvest/harvest-ac-boundaries.py and checked by tools/check_provenance.py.",
+ "sources": {
+  "datameet": {
+   "name": "DataMeet",
+   "credit": "DataMeet, India_AC",
+   "title": "India_AC, assembly constituency boundaries",
+   "url": "https://github.com/datameet/maps/tree/master/assembly-constituencies",
+   "licence": "CC-BY-2.5-IN",
+   "licence_label": "CC BY 2.5 India",
+   "licence_url": "https://github.com/datameet/maps/blob/master/assembly-constituencies/README.md"
+  },
+  "esri-india": {
+   "name": "Esri India",
+   "credit": "Election Commission of India, Esri India",
+   "title": "India Legislative Assembly Boundaries",
+   "url": "https://www.arcgis.com/home/item.html?id=b3404a82175444a49fdb1ce223ff8b6c",
+   "service": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0",
+   "licence": "owner-held-licence",
+   "licence_label": "Reused under a licence held by the owner",
+   "licence_url": "https://www.esri.in/en-in/legal/overview",
+   "published_terms": "This work is licensed under the Esri India Master Terms of Use. Important Note: This layer is intended to support online visualization and analysis. Users are not permitted to export data for offline use.",
+   "basis": "Reused under a licence held by the owner (owner statements 2026-12-28)."
   }
+ },
+ "nesting": {
+  "eci-ge2024-table34": {
+   "publisher": "eci",
+   "table": "General Election 2024, table 34, Details of Assembly Segment of PC",
+   "url": "https://www.eci.gov.in/eci-backend/public/all_files/GE-2024-statistical-report/34-Details-Of-Assembly-Segment-Of-PC.xls",
+   "sha256": "747faa593f0c383d99fdc4b16c0d27675ec0236169cb3135a563dc66cc5f5dfa",
+   "fetched_at": "2026-12-29T19:55:46Z"
+  }
+ },
+ "no_assembly": [
+  "IN-AN",
+  "IN-CH",
+  "IN-DH",
+  "IN-LA",
+  "IN-LD"
+ ],
+ "checked": {
+  "IN-AP": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-AP.json",
+     "acs": 175,
+     "pcs": 25,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 49093,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Andhra+Pradesh%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:05:13Z",
+     "sha256": "cdaaa35e3e0e8449fbe8feab2d1fe977e44981a6d7f1d153236700cc4daa855f",
+     "shared_border": 0.7499
+    }
+   },
+   "cycles": {
+    "2024": "2008"
+   }
+  },
+  "IN-AR": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-AR.json",
+     "acs": 60,
+     "pcs": 2,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 17501,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Arunachal+Pradesh%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:05:15Z",
+     "sha256": "7fde64a8708e29b4bc1c6b3c910286d299ba869f4761237f62aa0983772f757b",
+     "note": "The 2008 delimitation order did not redraw this legislature: these are the seats in force before it, and since. The key 2008 names the map its elections since 2008 were held on.",
+     "shared_border": 0.6396
+    }
+   },
+   "cycles": {
+    "2024": "2008"
+   }
+  },
+  "IN-AS": {
+   "current": "2023",
+   "maps": {
+    "1976": {
+     "file": "geo/ac/IN-AS-1976.json",
+     "acs": 126,
+     "bytes": 31822,
+     "source": "datameet",
+     "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.shp",
+     "fetched_at": "2026-12-29T20:02:32Z",
+     "sha256": "0e89b00a228b5500d0f7802492c615c34dcb67f72acaf6ec4a66575df0e31e70",
+     "also": [
+      {
+       "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.dbf",
+       "fetched_at": "2026-12-29T20:02:35Z",
+       "sha256": "687d2487d4aec89a7371bd06e2a7f9566dd2df1dd6e6d8289adc4a0501b2c1fd"
+      }
+     ],
+     "shared_border": 0.7137
+    },
+    "2023": {
+     "file": "geo/ac/IN-AS.json",
+     "acs": 126,
+     "pcs": 14,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 35910,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Assam%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:05:18Z",
+     "sha256": "faa42775368935bf5038653419374d3b5b9a7660dd4f7f49b1f4c1e9aecafa2e",
+     "shared_border": 0.7861
+    }
+   },
+   "cycles": {
+    "2021": "1976",
+    "2026": "2023"
+   }
+  },
+  "IN-BR": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-BR.json",
+     "acs": 243,
+     "pcs": 40,
+     "bytes": 73002,
+     "source": "datameet",
+     "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.shp",
+     "fetched_at": "2026-12-29T20:02:32Z",
+     "sha256": "0e89b00a228b5500d0f7802492c615c34dcb67f72acaf6ec4a66575df0e31e70",
+     "also": [
+      {
+       "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.dbf",
+       "fetched_at": "2026-12-29T20:02:35Z",
+       "sha256": "687d2487d4aec89a7371bd06e2a7f9566dd2df1dd6e6d8289adc4a0501b2c1fd"
+      }
+     ],
+     "record": "checked",
+     "note": "Derived from DataMeet's India_AC before a record of the fetch was kept. Checked against the file named here: the same 243 seat numbers, and 241 of the 243 drawn seats cover the middle of DataMeet's shape of the same number."
+    }
+   },
+   "cycles": {
+    "2015": "2008",
+    "2020": "2008",
+    "2025": "2008"
+   }
+  },
+  "IN-CT": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-CT.json",
+     "acs": 90,
+     "pcs": 11,
+     "bytes": 29260,
+     "source": "datameet",
+     "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.shp",
+     "fetched_at": "2026-12-29T20:02:32Z",
+     "sha256": "0e89b00a228b5500d0f7802492c615c34dcb67f72acaf6ec4a66575df0e31e70",
+     "also": [
+      {
+       "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.dbf",
+       "fetched_at": "2026-12-29T20:02:35Z",
+       "sha256": "687d2487d4aec89a7371bd06e2a7f9566dd2df1dd6e6d8289adc4a0501b2c1fd"
+      }
+     ],
+     "record": "checked",
+     "note": "Derived from DataMeet's India_AC before a record of the fetch was kept. Checked against the file named here: the same 90 seat numbers, and 87 of the 90 drawn seats cover the middle of DataMeet's shape of the same number."
+    }
+   },
+   "cycles": {
+    "2013": "2008",
+    "2018": "2008",
+    "2023": "2008"
+   }
+  },
+  "IN-DL": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-DL.json",
+     "acs": 70,
+     "pcs": 7,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 20463,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Delhi%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:05:45Z",
+     "sha256": "bc45637d18509255bb669e2c307324171989f1c8d976c91759af4b4bbf6928e1",
+     "shared_border": 0.7575
+    }
+   },
+   "cycles": {
+    "2025": "2008"
+   }
+  },
+  "IN-GA": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-GA.json",
+     "acs": 40,
+     "pcs": 2,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 11731,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Goa%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:01:08Z",
+     "sha256": "4030cd8f29133cfd241958a5dd9eca749dbe675b124221ee3b043c1a916fe039",
+     "shared_border": 0.6392
+    }
+   },
+   "cycles": {
+    "2022": "2008"
+   }
+  },
+  "IN-GJ": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-GJ.json",
+     "acs": 182,
+     "pcs": 26,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 52386,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Gujarat%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:05:04Z",
+     "sha256": "3c998dda031807c39bb5620929aa4f8cdaa3b5148a42e00dc9ed99aa22aba3b7",
+     "nesting_by_position": {
+      "pcno": 24,
+      "pc": "Surat",
+      "seats": [
+       155,
+       159,
+       160,
+       161,
+       162,
+       166,
+       167
+      ],
+      "why": "The Commission's table lists no segment of Surat. These seats are the ones it leaves out, and each lies inside Surat in the atlas's Lok Sabha map (geo/ls/IN-GJ.json)."
+     },
+     "shared_border": 0.7204
+    }
+   },
+   "cycles": {
+    "2022": "2008"
+   }
+  },
+  "IN-HP": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-HP.json",
+     "acs": 68,
+     "pcs": 4,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 19570,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Himachal+Pradesh%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:05:48Z",
+     "sha256": "6131555826dfc99a003a67a06ca8d825eb0ba972c0e8a71f487e8ea6b3a44266",
+     "shared_border": 0.7359
+    }
+   },
+   "cycles": {
+    "2022": "2008"
+   }
+  },
+  "IN-HR": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-HR.json",
+     "acs": 90,
+     "pcs": 10,
+     "bytes": 24678,
+     "source": "datameet",
+     "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.shp",
+     "fetched_at": "2026-12-29T20:02:32Z",
+     "sha256": "0e89b00a228b5500d0f7802492c615c34dcb67f72acaf6ec4a66575df0e31e70",
+     "also": [
+      {
+       "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.dbf",
+       "fetched_at": "2026-12-29T20:02:35Z",
+       "sha256": "687d2487d4aec89a7371bd06e2a7f9566dd2df1dd6e6d8289adc4a0501b2c1fd"
+      }
+     ],
+     "record": "checked",
+     "note": "Derived from DataMeet's India_AC before a record of the fetch was kept. Checked against the file named here: the same 90 seat numbers, and 88 of the 90 drawn seats cover the middle of DataMeet's shape of the same number."
+    }
+   },
+   "cycles": {
+    "2014": "2008",
+    "2019": "2008",
+    "2024": "2008"
+   }
+  },
+  "IN-JH": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-JH.json",
+     "acs": 81,
+     "pcs": 14,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 23213,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Jharkhand%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:05:51Z",
+     "sha256": "451d5873297f616453f85797d089e18025dd04f88215de5950c0da097cb2f39e",
+     "note": "The 2008 delimitation order did not redraw this legislature: these are the seats in force before it, and since. The key 2008 names the map its elections since 2008 were held on.",
+     "shared_border": 0.7089
+    }
+   },
+   "cycles": {
+    "2024": "2008"
+   }
+  },
+  "IN-JK": {
+   "current": "2022",
+   "maps": {
+    "1995": {
+     "file": "geo/ac/IN-JK-1995.json",
+     "acs": 87,
+     "bytes": 22911,
+     "source": "datameet",
+     "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.shp",
+     "fetched_at": "2026-12-29T20:02:32Z",
+     "sha256": "0e89b00a228b5500d0f7802492c615c34dcb67f72acaf6ec4a66575df0e31e70",
+     "also": [
+      {
+       "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.dbf",
+       "fetched_at": "2026-12-29T20:02:35Z",
+       "sha256": "687d2487d4aec89a7371bd06e2a7f9566dd2df1dd6e6d8289adc4a0501b2c1fd"
+      }
+     ],
+     "shared_border": 0.7075
+    },
+    "2022": {
+     "file": "geo/ac/IN-JK.json",
+     "acs": 90,
+     "pcs": 5,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 26552,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Jammu+And+Kashmir%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:05:53Z",
+     "sha256": "5c9a47b8f424f1ce4132e670a5a29914702beccbb51e4386f1c9796ba9b265bf",
+     "shared_border": 0.8021
+    }
+   },
+   "cycles": {
+    "2014": "1995",
+    "2024": "2022"
+   }
+  },
+  "IN-KA": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-KA.json",
+     "acs": 224,
+     "pcs": 28,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 64863,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Karnataka%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:05:58Z",
+     "sha256": "d7118dd0177341afae97d06eb9e901689bc836851719ffe42ce7d6d647353503",
+     "shared_border": 0.8114
+    }
+   },
+   "cycles": {
+    "2023": "2008"
+   }
+  },
+  "IN-KL": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-KL.json",
+     "acs": 140,
+     "pcs": 20,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 39403,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Kerala%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:06:10Z",
+     "sha256": "f9bfd9248909abc6d743612eb15d117ce9463b7c8366e05eea368b6afcfbe4d1",
+     "shared_border": 0.782
+    }
+   },
+   "cycles": {
+    "2026": "2008"
+   }
+  },
+  "IN-MH": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-MH.json",
+     "acs": 288,
+     "pcs": 48,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 81992,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Maharashtra%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:10:33Z",
+     "sha256": "33262c2426ddd06b762c5eaa95992dcd1bb448889040e56ba7646c79ecd60f12",
+     "shared_border": 0.828
+    }
+   },
+   "cycles": {
+    "2024": "2008"
+   }
+  },
+  "IN-ML": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-ML.json",
+     "acs": 60,
+     "pcs": 2,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 17245,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Meghalaya%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:10:37Z",
+     "sha256": "829acd8404978b57d4f1b5972ce131f654f8988a380d7fc4f8024a150487c3f3",
+     "shared_border": 0.6811
+    }
+   },
+   "cycles": {
+    "2023": "2008"
+   }
+  },
+  "IN-MN": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-MN.json",
+     "acs": 60,
+     "pcs": 2,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 17725,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Manipur%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:10:35Z",
+     "sha256": "2ffa3f30a6a0be0e73e206647837c9ca86fb130021f43f06b23caf4ca6a67af7",
+     "note": "The 2008 delimitation order did not redraw this legislature: these are the seats in force before it, and since. The key 2008 names the map its elections since 2008 were held on.",
+     "shared_border": 0.7473
+    }
+   },
+   "cycles": {
+    "2022": "2008"
+   }
+  },
+  "IN-MP": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-MP.json",
+     "acs": 230,
+     "pcs": 29,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 65479,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Madhya+Pradesh%27+AND+cons_code%3E%3D0+AND+cons_code%3C%3D115&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:11:23Z",
+     "sha256": "9e26dd9a41566004314471350c09319ddb9622b8481a2268e2fec110565f4e8a",
+     "also": [
+      {
+       "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Madhya+Pradesh%27+AND+cons_code%3E%3D116+AND+cons_code%3C%3D230&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+       "fetched_at": "2026-12-29T20:11:28Z",
+       "sha256": "725d0774a3ecae3d60f5f48c84ca3960a362a8bef5ca9120e29aaa2c226a411d"
+      }
+     ],
+     "shared_border": 0.794
+    }
+   },
+   "cycles": {
+    "2023": "2008"
+   }
+  },
+  "IN-MZ": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-MZ.json",
+     "acs": 40,
+     "pcs": 1,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 12020,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Mizoram%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:02:28Z",
+     "sha256": "7fa01d3b0f258ffc4b3013dadde08d564ad8ca4985372594d1ae9812af05d119",
+     "shared_border": 0.6542
+    }
+   },
+   "cycles": {
+    "2023": "2008"
+   }
+  },
+  "IN-NL": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-NL.json",
+     "acs": 60,
+     "pcs": 1,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 17271,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Nagaland%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:10:39Z",
+     "sha256": "ec5b4f22cba9a4c0db6a40c24fbd110fb90a609422b15548da8fdcf4d8ebd9f4",
+     "note": "The 2008 delimitation order did not redraw this legislature: these are the seats in force before it, and since. The key 2008 names the map its elections since 2008 were held on.",
+     "shared_border": 0.711
+    }
+   },
+   "cycles": {
+    "2023": "2008"
+   }
+  },
+  "IN-OD": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-OD.json",
+     "acs": 147,
+     "pcs": 21,
+     "bytes": 49297,
+     "source": "datameet",
+     "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.shp",
+     "fetched_at": "2026-12-29T20:02:32Z",
+     "sha256": "0e89b00a228b5500d0f7802492c615c34dcb67f72acaf6ec4a66575df0e31e70",
+     "also": [
+      {
+       "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.dbf",
+       "fetched_at": "2026-12-29T20:02:35Z",
+       "sha256": "687d2487d4aec89a7371bd06e2a7f9566dd2df1dd6e6d8289adc4a0501b2c1fd"
+      }
+     ],
+     "record": "checked",
+     "note": "Derived from DataMeet's India_AC before a record of the fetch was kept. Checked against the file named here: the same 147 seat numbers, and 147 of the 147 drawn seats cover the middle of DataMeet's shape of the same number."
+    }
+   },
+   "cycles": {
+    "2014": "2008",
+    "2019": "2008",
+    "2024": "2008"
+   }
+  },
+  "IN-PB": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-PB.json",
+     "acs": 117,
+     "pcs": 13,
+     "bytes": 34074,
+     "source": "datameet",
+     "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.shp",
+     "fetched_at": "2026-12-29T20:02:32Z",
+     "sha256": "0e89b00a228b5500d0f7802492c615c34dcb67f72acaf6ec4a66575df0e31e70",
+     "also": [
+      {
+       "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.dbf",
+       "fetched_at": "2026-12-29T20:02:35Z",
+       "sha256": "687d2487d4aec89a7371bd06e2a7f9566dd2df1dd6e6d8289adc4a0501b2c1fd"
+      }
+     ],
+     "record": "checked",
+     "note": "Derived from DataMeet's India_AC before a record of the fetch was kept. Checked against the file named here: the same 117 seat numbers, and 117 of the 117 drawn seats cover the middle of DataMeet's shape of the same number."
+    }
+   },
+   "cycles": {
+    "2012": "2008",
+    "2017": "2008",
+    "2022": "2008"
+   }
+  },
+  "IN-PY": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-PY.json",
+     "acs": 30,
+     "pcs": 1,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 8156,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Puducherry%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:02:27Z",
+     "sha256": "0938b6c2af0218d1398eee46174772ecc8f85bd9e8d75ec39e91693b875779a7",
+     "shared_border": 0.1963
+    }
+   },
+   "cycles": {
+    "2026": "2008"
+   }
+  },
+  "IN-RJ": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-RJ.json",
+     "acs": 200,
+     "pcs": 25,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 56791,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Rajasthan%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:10:43Z",
+     "sha256": "96929598db43f2d08471ab82e4b970f2e5d7c5ed8cd0df2be97127b82c876c11",
+     "shared_border": 0.8287
+    }
+   },
+   "cycles": {
+    "2023": "2008"
+   }
+  },
+  "IN-SK": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-SK.json",
+     "acs": 32,
+     "pcs": 1,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 9276,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Sikkim%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:02:26Z",
+     "sha256": "0deb6c6b9394ee3ad010bc72cac061688c02e04a5c578349e776823205ea64e3",
+     "no_territory": {
+      "32": "Sangha"
+     },
+     "shared_border": 0.6713
+    }
+   },
+   "cycles": {
+    "2024": "2008"
+   }
+  },
+  "IN-TG": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-TG.json",
+     "acs": 119,
+     "pcs": 17,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 34622,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Telangana%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:10:46Z",
+     "sha256": "52c3b9ade9a966733b971b3b570a801493fca38f6307316dd4adee24fe0292d8",
+     "shared_border": 0.7977
+    }
+   },
+   "cycles": {
+    "2023": "2008"
+   }
+  },
+  "IN-TN": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-TN.json",
+     "acs": 234,
+     "pcs": 39,
+     "bytes": 69491,
+     "source": "datameet",
+     "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.shp",
+     "fetched_at": "2026-12-29T20:02:32Z",
+     "sha256": "0e89b00a228b5500d0f7802492c615c34dcb67f72acaf6ec4a66575df0e31e70",
+     "also": [
+      {
+       "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.dbf",
+       "fetched_at": "2026-12-29T20:02:35Z",
+       "sha256": "687d2487d4aec89a7371bd06e2a7f9566dd2df1dd6e6d8289adc4a0501b2c1fd"
+      }
+     ],
+     "record": "checked",
+     "note": "Derived from DataMeet's India_AC before a record of the fetch was kept. Checked against the file named here: the same 234 seat numbers, and 234 of the 234 drawn seats cover the middle of DataMeet's shape of the same number."
+    }
+   },
+   "cycles": {
+    "2016": "2008",
+    "2021": "2008",
+    "2026": "2008"
+   }
+  },
+  "IN-TR": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-TR.json",
+     "acs": 60,
+     "pcs": 2,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 17959,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Tripura%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:10:49Z",
+     "sha256": "17660ca34dc25be56da97619fef321c72c344bc2a36033cdedb3783c0b8361b0",
+     "shared_border": 0.6943
+    }
+   },
+   "cycles": {
+    "2023": "2008"
+   }
+  },
+  "IN-UP": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-UP.json",
+     "acs": 403,
+     "pcs": 80,
+     "bytes": 119730,
+     "source": "datameet",
+     "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.shp",
+     "fetched_at": "2026-12-29T20:02:32Z",
+     "sha256": "0e89b00a228b5500d0f7802492c615c34dcb67f72acaf6ec4a66575df0e31e70",
+     "also": [
+      {
+       "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.dbf",
+       "fetched_at": "2026-12-29T20:02:35Z",
+       "sha256": "687d2487d4aec89a7371bd06e2a7f9566dd2df1dd6e6d8289adc4a0501b2c1fd"
+      }
+     ],
+     "record": "checked",
+     "note": "Derived from DataMeet's India_AC before a record of the fetch was kept. Checked against the file named here: the same 403 seat numbers, and 403 of the 403 drawn seats cover the middle of DataMeet's shape of the same number."
+    }
+   },
+   "cycles": {
+    "2012": "2008",
+    "2017": "2008",
+    "2022": "2008"
+   }
+  },
+  "IN-UT": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-UT.json",
+     "acs": 70,
+     "pcs": 5,
+     "nesting": [
+      "eci-ge2024-table34"
+     ],
+     "bytes": 21077,
+     "source": "esri-india",
+     "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Uttarakhand%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
+     "fetched_at": "2026-12-29T20:10:52Z",
+     "sha256": "f1fc0a66d993709cc6da8d96303e991877b5ba58527c21a61a00cc7dc06d0acd",
+     "shared_border": 0.7495
+    }
+   },
+   "cycles": {
+    "2022": "2008"
+   }
+  },
+  "IN-WB": {
+   "current": "2008",
+   "maps": {
+    "2008": {
+     "file": "geo/ac/IN-WB.json",
+     "acs": 294,
+     "pcs": 42,
+     "bytes": 82830,
+     "source": "datameet",
+     "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.shp",
+     "fetched_at": "2026-12-29T20:02:32Z",
+     "sha256": "0e89b00a228b5500d0f7802492c615c34dcb67f72acaf6ec4a66575df0e31e70",
+     "also": [
+      {
+       "request": "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/India_AC.dbf",
+       "fetched_at": "2026-12-29T20:02:35Z",
+       "sha256": "687d2487d4aec89a7371bd06e2a7f9566dd2df1dd6e6d8289adc4a0501b2c1fd"
+      }
+     ],
+     "record": "checked",
+     "note": "Derived from DataMeet's India_AC before a record of the fetch was kept. Checked against the file named here: the same 294 seat numbers, and 293 of the 294 drawn seats cover the middle of DataMeet's shape of the same number."
+    }
+   },
+   "cycles": {
+    "2016": "2008",
+    "2021": "2008",
+    "2026": "2008"
+   }
+  }
+ }
 }

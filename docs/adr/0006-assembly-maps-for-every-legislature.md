@@ -1,0 +1,169 @@
+# 6. Assembly maps for every legislature: Esri India's layer for 23, reused on the owner's statement
+
+Status: Accepted when this change merges
+Date: 2026-12-30
+
+## Context
+
+India has 31 legislative assemblies. The atlas drew the constituencies of 8 (Bihar, Chhattisgarh,
+Haryana, Odisha, Punjab, Tamil Nadu, Uttar Pradesh, West Bengal) from DataMeet's `India_AC`, and
+held assembly results for those 8 only. On the state page of each of the other 23 the assembly
+panel read:
+
+> There is no map of this state's assembly constituencies here. The only current national boundary
+> set is licensed for viewing and not for reuse, so drawing from it would not be ours to publish.
+
+The "current national boundary set" is Esri India's "India Legislative Assembly Boundaries"
+(`https://www.arcgis.com/home/item.html?id=b3404a82175444a49fdb1ce223ff8b6c`), credited on its own
+page to the Election Commission of India and Esri India. DataMeet's set cannot stand in for it: its
+README says the shapes of Jammu and Kashmir, Jharkhand, Assam, Manipur, Nagaland and Arunachal
+Pradesh "appear to be pre-delimitation boundaries", and it predates Telangana and the redraws of
+Assam (2023) and Jammu and Kashmir (2022).
+
+## Decision
+
+**The owner decided, on 2026-12-28, that the maps of all 23 come from Esri India's layer**, reused
+under a licence the owner holds. The owner stated that day that the licence permits the reuse and
+that the licence document cannot be shown.
+
+### What the layer's own page says, and what this repository holds
+
+This is stated plainly because the two do not agree on their face.
+
+- **The layer's published terms do not permit what this repository does.** Read on 2026-12-30, the
+  item page says: "This work is licensed under the Esri India Master Terms of Use. Important Note:
+  This layer is intended to support online visualization and analysis. Users are not permitted to
+  export data for offline use."
+- The same page says the item needs an ArcGIS organisational subscription or developer account.
+  The service answered the harvester's requests without one. The harvester sends no credential and
+  no token, and none is stored anywhere in this repository.
+- **This public repository holds shapes derived from that layer, on the owner's statement** that
+  the owner holds a licence that permits the reuse and that the licence document cannot be shown.
+- **No one who has worked on this repository has seen that licence, and nothing here verifies
+  it.** The record says so wherever the licence is recorded (`licence_note` in
+  `countries/IN/sources.json`). If the statement stops holding, the 23 files and their entries in
+  `data/geo/ac/coverage.json` are what to remove: a state with no entry draws no assembly map and
+  says "No map of …'s assembly constituencies has been added yet."
+
+What is committed is derived shapes, not the layer: each seat's outline simplified to about
+sixteen points a seat on average, on a 10,000-step grid, with the seat's name and number and the
+Lok Sabha seat it is a segment of. The layer's answers themselves are not committed; a harvest
+keeps them in a cache outside the repository.
+
+### The line beside every map
+
+The provenance wording is fixed and is not shortened: **publisher, title and address, the day it
+was fetched, and "Reused under a licence held by the owner (owner statements 2026-12-28)."** The
+state page prints it under the assembly map, the link going to the layer's own page. The words
+come from one place, `boundaries` in `countries/IN/sources.json`; `coverage.json` carries a copy
+for the pages, and the provenance gate fails if the copy differs by a word, if a source reused on
+an owner-held licence lacks its published terms or its basis, or if a map names a source the
+registry does not hold.
+
+### How it is fetched
+
+`countries/IN/harvest/harvest-ac-boundaries.py` asks the layer's query endpoint once a state (twice
+for Madhya Pradesh, whose 230 seats in one answer the server refused with a 500), through
+`harvest/politefetch.py`: one request at a time, a gap between requests, and the atlas's client
+string `Election Atlas (+https://akshayprabhakant.com/elections/)`. Each map's entry records the
+exact address asked, the time, and the sha256 of the answer. The harvester stops, writing nothing,
+on a state whose seats are not numbered 1 to N once each, an answer cut short, a row of another
+state, or a seat whose name is not the one the Election Commission gives that number.
+
+### The earlier maps of Assam and Jammu and Kashmir
+
+Two legislatures were redrawn after the 2008 order, and an election is drawn on the map it was
+held on:
+
+| legislature | current map | earlier map | elections on the earlier map |
+| --- | --- | --- | --- |
+| Assam | 2023 redraw, 126 seats, Esri India | 1976 order, 126 seats, DataMeet | 2021 |
+| Jammu and Kashmir | 2022 redraw, 90 seats, Esri India | 1995 order, 87 seats (Ladakh's 4 among them), DataMeet | 2014 |
+
+The earlier maps come from DataMeet's `India_AC`. Its licence was read on 2026-12-30 in the
+folder's README: "The dataset is shared under Creative Commons Attribution 2.5 India license."
+Attribution is due and is printed beside each map drawn from it. The same README notes "some shift
+in the data"; these are the same file and the same caveat as the 8 maps the atlas has always drawn.
+Each earlier map's seats were checked against the result of the election held on it: every seat
+number of the 2021 Assam report is on the 1976 map and no other.
+
+The record of the 8 older maps said DataMeet's licence was MIT. It is CC BY 2.5 India, and now says
+so. Those 8 files are unchanged; they were derived before a record of the fetch was kept, so their
+entries are marked `record: checked` and carry what a comparison with DataMeet's file found on
+2026-12-29 (seat numbers identical; between 87 of 90 and all of each state's seats cover the
+interior point of the same seat in DataMeet's file).
+
+### One map a delimitation, keyed per election
+
+`data/geo/ac/coverage.json` holds, for each legislature, `maps` keyed by the delimitation's year,
+`current` (the one in force, always the file `geo/ac/{region}.json`, so no page's address changed),
+and `cycles`, the map each general election was held on. A map that has been replaced takes its
+year in its name (`geo/ac/IN-AS-1976.json`). When a new delimitation is published for a state, its
+map is added as a new entry, `current` moves, the map it replaces is renamed with its year, and
+elections already held stay on the map they were held on. Nothing in the pages names a state.
+
+An assembly result document carries the `delimitation` it was held on. The database's `seat` table
+was already keyed by delimitation, so the two Assam elections land on two sets of 126 seats and
+**no migration is needed**. The provenance gate fails a result whose `delimitation` or seat numbers
+are not those of the map `cycles` gives that election.
+
+Four legislatures (Arunachal Pradesh, Jharkhand, Manipur, Nagaland) were not redrawn by the 2008
+order. Their one map is keyed `2008` like the others, for one rule across the country, and its
+entry says in a note that these are the seats in force, drawn earlier.
+
+### Which Lok Sabha seat each assembly seat belongs to
+
+The layer does not say. It is taken from the Election Commission's General Election 2024 report,
+table 34 ("Details of Assembly Segment of PC"), joined by seat number, with the seat's name
+compared on the way. That table lists nothing for Surat, whose member was returned unopposed in
+2024. Surat's seven segments are placed by a rule the harvester applies to any state: when the
+table leaves out the segments of exactly one Lok Sabha seat of a state, the unlisted assembly seats
+are that seat's, provided each lies inside it on the atlas's own Lok Sabha map. The map's entry
+records which seats were placed this way (`nesting_by_position`); today it is Surat alone.
+
+### Results
+
+The latest general election to each of the 23 assemblies comes from the Election Commission's
+statistical report spreadsheets, by the harvester and the cross-checks the first 8 use (table 10,
+against tables 5 and 9), plus Assam 2021 on the earlier map. Three things the reports do that the
+first 8 never did:
+
+- **A member returned unopposed** (ten seats in Arunachal Pradesh 2024, one in Nagaland 2023). Table
+  10 leaves the seat out, or lists one candidate with no votes. The member is taken from table 8
+  (Constituency Data Summary) only where that table says the seat was uncontested; the document
+  lists the seat under `uncontested`, and the pages say the member was returned unopposed and that
+  no poll was held, rather than show a margin of nothing.
+- **Meghalaya 2023**: table 10 prints the "none of the above" row for one seat only, while its own
+  grand total counts all sixty. The other 59 rows are taken from table 8, and only because they
+  close the gap to that grand total exactly; the document lists them under `nota_from_table_8`.
+- **Sikkim's Sangha seat** (32) is reserved for the monastic community and has no territory. It is a
+  seat of the map with no shape; the page says so under the map and its result is in the table.
+
+Jammu and Kashmir 2014 is published only as PDF. It is listed as an election on the 1995 map, the
+page draws that map unfilled and says the result is not available yet.
+
+## Consequences
+
+- **This change brings new result documents and no import of its own, and no import is to be run
+  by hand.** The owner's rule is pre-prod first and the live database only on a release. The
+  import of a data bump, into pre-prod's database when it merges and into the live one inside the
+  release, is supplied by a separate change, and this one is merged after that change is on main.
+  As the workflows stand at this commit, without it, a pre-prod deploy re-seeds pre-prod's
+  database from the live one and checks the committed `data/availability.json` against what the
+  export of that copy holds; merged alone, this change would fail that check and nothing would be
+  deployed.
+- An import of the new documents alone is an estimated 45,037 rows written, inside the import
+  workflow's 90,000 limit and the free plan's 100,000 a day. A database built from nothing now
+  needs day 1 split with the workflow's `years` input (estimate 107,081 rows, against 62,044
+  before); day 2 is unchanged.
+- The repository grows by 25 map files, 775,008 bytes together, and 48 result files, about 1.7 MB.
+  A state page loads one map file, the largest new one being Maharashtra's 81,992 bytes (Uttar
+  Pradesh's, already there, is 119,730), and a second only when a visitor chooses an election held
+  on an earlier map. Each assembly map is drawn inside its own outline, its seats merged, since the
+  state outline the Lok Sabha panel uses comes from another source and an earlier map need not
+  cover today's state.
+- The Lok Sabha pages of the 23 now list their assembly segments: 537 of the 543 seats do, the
+  other 6 being the union territories with no assembly.
+- A map is only as current as its fetch. A seat renamed or redrawn after 2026-12-29 is not picked
+  up until the harvester is run again, and the page prints the fetch day so a reader can tell.
+- Reuse rests on the owner's statement alone, as said above.

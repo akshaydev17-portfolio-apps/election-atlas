@@ -242,25 +242,30 @@ class Model:
             row['label'] = label
         return tid
 
-    def seat(self, house_id, region, number, name, geo_uid, day):
+    def seat(self, house_id, region, number, name, geo_uid, day, delimitation=DELIMITATION):
+        """A seat is a seat of one map. Seat 5 of a legislature before and after a
+        redraw are two seats, so the map's year is part of the id; an election held
+        on an earlier or later map names it (`delimitation` in its document)."""
         self.region(region, day)
         self.house(house_id, day)
-        sid = rid('seat', house_id, region, number, DELIMITATION)
+        sid = rid('seat', house_id, region, number, delimitation)
         self.put('seat', sid, dict(id=sid, house_id=house_id, region_code=region, number=str(number),
-                                   name=name, geo_uid=geo_uid, delimitation=DELIMITATION), day, shared=True)
+                                   name=name, geo_uid=geo_uid, delimitation=delimitation), day, shared=True)
         return sid
 
     def contest(self, term_id, seat_id, seq, position, source_id, day, label=None, held_on=None,
-                reason=None, extra=None):
+                reason=None, extra=None, uncontested=False):
         cid = rid('contest', term_id, seat_id, seq)
         rows = self.rows['contest']
         if cid in rows:                       # pc and detail files share one contest
             row = rows[cid]
             if label and not row['label']:
                 row['label'] = label
+            if uncontested:
+                row['uncontested'] = 1
             return cid
         self.put('contest', cid, dict(id=cid, term_id=term_id, seat_id=seat_id, seq=seq, position=position,
-                                      label=label, held_on=held_on, reason=reason, uncontested=0,
+                                      label=label, held_on=held_on, reason=reason, uncontested=int(bool(uncontested)),
                                       extra=None if extra is None else json.dumps(extra, ensure_ascii=False),
                                       source_id=source_id), day)
         return cid
@@ -315,9 +320,12 @@ def build(inputs, registry, skip=()):
             house = f'vs:{region}'
             term_id = model.term(house, doc['year'], None, primary, day)
             if fam == 'ac-detail':
+                unopposed = doc.get('uncontested') or {}      # seats returned with no poll
                 for pos, (no, item) in enumerate(body.items()):
-                    seat_id = model.seat(house, region, no, item['ac'], no, day)
-                    cid = model.contest(term_id, seat_id, 0, pos, primary, day, label=item['ac'])
+                    seat_id = model.seat(house, region, no, item['ac'], no, day,
+                                         doc.get('delimitation', DELIMITATION))
+                    cid = model.contest(term_id, seat_id, 0, pos, primary, day, label=item['ac'],
+                                        uncontested=no in unopposed)
                     for i, c in enumerate(item['c']):
                         model.candidacy(cid, 'candidate', i, c['p'], c['v'], day, candidate=c['n'])
                     w = max(item['c'], key=lambda c: c['v'])

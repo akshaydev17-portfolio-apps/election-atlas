@@ -9,6 +9,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { countOf, fetchOptional, fold, getListed, listed, loadAvailability, lsDetailAvailable, membersAvailable, nf, titleCase } from '@/lib/atlas';
 import { DATA, pageURL } from '@/lib/base';
+import { seatLink, sharedSeatKeys } from '@/lib/mla';
 import {
   MPLADS_MISSING, NO_SEAT_TITLE, NO_STATE_TITLE, QUESTIONS_PAGE, QUESTION_FILTERS, RECORD_MISSING, WORKS_PAGE, WORK_FILTERS,
   answerOf, assemblySeats, caveatText, cr, filterQuestions, filterWorks, findSeat, fmtDate, fundModel,
@@ -144,6 +145,7 @@ export default function MpView() {
   const record = useMemo(() => (data?.par ? recordModel(data.par) : null), [data]);
   const qView = record ? pageOf(filterQuestions(record.questions, qFilter), qPage, QUESTIONS_PAGE) : null;
   const acs = useMemo(() => (data ? assemblySeats(data.acTopo, data.seat) : null), [data]);
+  const sharedKeys = useMemo(() => sharedSeatKeys(data?.acTopo ?? null), [data]);
 
   const loaded = !!data && !!member;
   const party = member?.party ?? '';
@@ -380,7 +382,7 @@ export default function MpView() {
               : acs.map((s, i) => (
                 <Fragment key={`${s.no}-${s.ac}`}>
                   {i > 0 && <span style={{ color: 'var(--muted)' }}> · </span>}
-                  <a href={pageURL('mla', { s: query?.S, c: fold(s.ac) })}>{s.ac}</a>
+                  <a href={pageURL('mla', { s: query?.S, ...seatLink(s, sharedKeys) })}>{s.ac}</a>
                 </Fragment>
               )))}
           </div>

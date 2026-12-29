@@ -76,11 +76,15 @@ test('the seats to expect are the committed maps\': 36 states and territories, 5
   assert.equal(states.reduce((n, s) => n + s.seats.length, 0), 543);
   assert.equal(new Set(states.flatMap((s) => s.seats.map((x) => x.uid))).size, 543);
   assert.deepEqual(states.find((s) => s.S === 'IN-WB').seats.find((x) => x.uid === 'S25_12'), { uid: 'S25_12', code: '12', name: 'Krishnanagar', acs: 7 });
-  // the assembly seats each is made of, by the seat's number: every seat of the 8 states with an assembly map, and no other
+  // the assembly seats each is made of, by the seat's number: every seat of the 31 legislatures, and no seat of the
+  // five union territories that have no assembly (six Lok Sabha seats between them)
   const seats = states.flatMap((s) => s.seats.map((x) => ({ ...x, S: s.S })));
-  assert.equal(seats.filter((x) => x.acs > 0).length, 256);
-  assert.equal(seats.reduce((n, x) => n + x.acs, 0), 1618);
-  assert.deepEqual([...new Set(seats.filter((x) => x.acs > 0).map((x) => x.S))].sort(), ['IN-BR', 'IN-CT', 'IN-HR', 'IN-OD', 'IN-PB', 'IN-TN', 'IN-UP', 'IN-WB']);
+  assert.equal(seats.filter((x) => x.acs > 0).length, 537);
+  assert.equal(seats.reduce((n, x) => n + x.acs, 0), 4123);
+  assert.deepEqual([...new Set(seats.filter((x) => x.acs === 0).map((x) => x.S))].sort(), ['IN-AN', 'IN-CH', 'IN-DH', 'IN-LA', 'IN-LD']);
+  assert.equal(new Set(seats.filter((x) => x.acs > 0).map((x) => x.S)).size, 31);
+  // Surat's seven, which the Commission's 2024 table of segments leaves out
+  assert.equal(seats.find((x) => x.S === 'IN-GJ' && x.name === 'Surat').acs, 7);
   assert.equal(seats.find((x) => x.name === 'Janjgir-Champa').acs, 8);
   assert.equal(seats.find((x) => x.name === 'Fatehgarh Sahib').acs, 9);
 });
@@ -96,13 +100,13 @@ test('the whole sweep over the assembled site, through the plain client: 36 stat
     // the fund and Lok Sabha records collected by hand so far: Uttar Pradesh's 80 seats and
     // Gurdaspur and Bathinda in Punjab; Gorakhpur and Bathinda
     fund: 82, record: 2,
-    // every seat of the 8 states with an assembly map
-    assembly: 256,
+    // every seat of the 31 legislatures: all but the six seats of the union territories with no assembly
+    assembly: 537,
     news: 0,
   });
   assert.ok(result.states.every((s) => s.ready && s.links === s.seats && s.opened === s.seats && s.shapes === s.seats));
-  assert.deepEqual(unmet(result.totals, { states: 36, links: 543, opened: 543, named: 542, party: 542, fund: 82, record: 2, assembly: 256, news: 0 }), []);
-  assert.deepEqual(unmet(result.totals, { fund: 543, assembly: 256 }), ['total: fund is 82, expected 543']);
+  assert.deepEqual(unmet(result.totals, { states: 36, links: 543, opened: 543, named: 542, party: 542, fund: 82, record: 2, assembly: 537, news: 0 }), []);
+  assert.deepEqual(unmet(result.totals, { fund: 543, assembly: 537 }), ['total: fund is 82, expected 543']);
 
   // one record per seat, in the shape of the hand-run sweep's
   assert.equal(result.seats.length, 543);
@@ -116,7 +120,8 @@ test('the whole sweep over the assembled site, through the plain client: 36 stat
   assert.match(ahmednagar.hero, /Nilesh Dnyandev Lanke/);
   assert.match(ahmednagar.fund, /^Not available yet — this member’s MPLADS record has not been added from/);
   assert.match(ahmednagar.rec, /^Not available yet — this member’s Sansad record has not been added from/);
-  assert.deepEqual([ahmednagar.named, ahmednagar.hasParty, ahmednagar.hasFund, ahmednagar.hasRec, ahmednagar.mlaLinks], [true, true, false, false, 0]);
+  // and still lists its six assembly seats, which Maharashtra's assembly map gives it
+  assert.deepEqual([ahmednagar.named, ahmednagar.hasParty, ahmednagar.hasFund, ahmednagar.hasRec, ahmednagar.mlaLinks], [true, true, false, false, 6]);
   // Bathinda's fund and Lok Sabha record, under the map's spelling
   assert.deepEqual([seat('IN-PB', 'bathinda').hasFund, seat('IN-PB', 'bathinda').hasRec], [true, true]);
   // the two seats whose assembly seats a join on the name lost
@@ -150,7 +155,7 @@ test('the whole sweep over the assembled site, through the plain client: 36 stat
   assert.match(printed, /^State or territory +Seats +Seat links +Pages opened +Member name +Party +Development fund +Parliament record +Assembly seats +News$/m);
   assert.match(printed, /^West Bengal +42 +42 +42 +42 +42 +0 +0 +42 +0$/m);
   assert.match(printed, /^Punjab +13 +13 +13 +13 +13 +2 +1 +13 +0$/m);
-  assert.match(printed, /^All +543 +543 +543 +542 +542 +82 +2 +256 +0$/m);
+  assert.match(printed, /^All +543 +543 +543 +542 +542 +82 +2 +537 +0$/m);
   assert.match(printed, /^36 state pages, 543 seat links of 543 seats, 543 opening their seat's page$/m);
   assert.match(printed, /^37 of 37 addresses that name no seat say so and list the state's seats$/m);
   assert.match(printed, /^1 of 1 renamed addresses open the seat they were renamed to$/m);
@@ -162,8 +167,8 @@ test('the whole sweep over the assembled site, through the plain client: 36 stat
   const table = summary(result).split('\n').filter((l) => l.startsWith('|')).map((l) => l.split('|').slice(1, -1).map((c) => c.trim()));
   assert.equal(table.length, 2 + 36 + 1);
   assert.deepEqual(table[0], ['State or territory', 'Seats', 'Seat links', 'Pages opened', 'Member name', 'Party', 'Development fund', 'Parliament record', 'Assembly seats', 'News']);
-  assert.deepEqual(table.find((r) => r[0] === 'Gujarat'), ['Gujarat', '26', '26', '26', '25', '25', '0', '0', '0', '0']);
-  assert.deepEqual(table.at(-1), ['**All**', '**543**', '**543**', '**543**', '**542**', '**542**', '**82**', '**2**', '**256**', '**0**']);
+  assert.deepEqual(table.find((r) => r[0] === 'Gujarat'), ['Gujarat', '26', '26', '26', '25', '25', '0', '0', '26', '0']);
+  assert.deepEqual(table.at(-1), ['**All**', '**543**', '**543**', '**543**', '**542**', '**542**', '**82**', '**2**', '**537**', '**0**']);
   assert.match(summary(result), /: no failures\.$/m);
   assert.match(summary(result, ['state IN-GA: 1 of 2 seats not linked: South Goa']), /\*\*1 failure\*\*[\s\S]*^- state IN-GA: 1 of 2 seats not linked: South Goa$/m);
   assert.match(summary(result), /^- every request to the host was asked by the plain client, none by the browser; 0 requests /m);

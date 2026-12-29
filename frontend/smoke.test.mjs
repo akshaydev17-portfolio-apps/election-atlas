@@ -17,6 +17,10 @@
 // Every Lok Sabha seat on a state page is a link to its MP page, whether or not
 // a fund or Lok Sabha record has been added for it: a click and the keyboard
 // both open it, and an address that names no seat says so and lists the state's.
+// Every legislature's state page draws its assembly map inside the map's own
+// outline, filled with the latest result and credited to its publisher; an
+// election held on a map since redrawn is drawn on that map; and an assembly
+// seat opens its MLA page from its Lok Sabha seat's list.
 // On a phone (360, 390 and 412 px) every page must also lay out at exactly the
 // screen's width, so the browser never zooms the whole page out.
 import assert from 'node:assert/strict';
@@ -350,6 +354,241 @@ test('MLA page: an assembly seat under Janjgir-Champa links to that seat\'s MP p
   assert.deepEqual(problems, []);
   assert.deepEqual([seen.loaded, seen.seat, seen.title], ['seat', 'S26_3', 'Janjgir-Champa']);
   assert.ok(seen.assembly.includes('Akaltara'));
+});
+
+/* ── every legislature has its assembly map, and every seat its page ───────
+   The record of the maps (geo/ac/coverage.json) says which legislatures are
+   drawn, from whom, and which map each election was held on; these read it from
+   the assembled site and hold the pages to it. */
+const siteData = (rel) => JSON.parse(readFileSync(join(DIST, 'elections/india/data', rel), 'utf8'));
+const coverageDoc = () => siteData('geo/ac/coverage.json');
+const latestAdded = (state) => Object.entries(siteData('availability.json').ac[state].cycles)
+  .filter(([, ok]) => ok).map(([y]) => Number(y)).pop();
+
+/* What the assembly panel of a state page shows. */
+const readAcPanel = (page) => page.evaluate(() => {
+  const shapes = [...document.querySelectorAll('#map-ac path.ac')];
+  // the text as written, not as CSS cases it
+  const text = (sel) => (document.querySelector(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  return {
+    shapes: shapes.length,
+    drawn: shapes.filter((p) => (p.getAttribute('d') || '').length > 8).length,
+    painted: shapes.filter((p) => !/^var\(/.test(p.style.getPropertyValue('--c'))).length,
+    // seats drawn past the map's outline: the outline is the shown map's own, so there are none
+    outside: (() => {
+      const edge = document.querySelector('#map-ac path.edge')?.getBBox();
+      if (!edge) return null;
+      const past = (b) => b.x < edge.x - 1.5 || b.y < edge.y - 1.5
+        || b.x + b.width > edge.x + edge.width + 1.5 || b.y + b.height > edge.y + edge.height + 1.5;
+      return shapes.filter((p) => past(p.getBBox())).length;
+    })(),
+    caption: text('#cap-ac'), credit: text('#ac-credit'),
+    creditLink: document.querySelector('#ac-credit a')?.getAttribute('href') ?? null,
+    year: document.querySelector('#years-ac button[aria-pressed="true"]')?.textContent ?? null,
+    years: [...document.querySelectorAll('#years-ac button')].map((b) => b.textContent),
+    void: text('#ac-void'), panel: text('#panel-ac'),
+  };
+});
+const acDrawn = (page, n) => page.waitForFunction(
+  (want) => document.querySelectorAll('#map-ac path.ac').length === want && !document.querySelector('#years-ac button[disabled]'),
+  { timeout: 15000 }, n);
+
+const NEW_LEGISLATURES = ['IN-AP', 'IN-AR', 'IN-AS', 'IN-DL', 'IN-GA', 'IN-GJ', 'IN-HP', 'IN-JH', 'IN-JK', 'IN-KA', 'IN-KL',
+  'IN-MP', 'IN-MH', 'IN-MN', 'IN-ML', 'IN-MZ', 'IN-NL', 'IN-PY', 'IN-RJ', 'IN-SK', 'IN-TG', 'IN-TR', 'IN-UT'];
+
+test('the 23 legislatures added: each state page draws its assembly map, painted with its latest result, and credits it', async () => {
+  const coverage = coverageDoc();
+  assert.equal(Object.keys(coverage.checked).length, 31);
+  const esri = coverage.sources['esri-india'];
+  for (const state of NEW_LEGISLATURES) {
+    const cover = coverage.checked[state];
+    const map = cover.maps[cover.current];
+    const onMap = map.acs - Object.keys(map.no_territory ?? {}).length;
+    const year = latestAdded(state);
+    const result = siteData(`results/ac/${state}/${year}.json`);
+    const { page, problems } = await openPage(`/elections/india/state/?s=${state}`, '#map-ac path.ac');
+    await acDrawn(page, onMap);
+    await page.waitForFunction(() => /seat/.test(document.querySelector('#cap-ac')?.textContent ?? ''), { timeout: 15000 });
+    const seen = await readAcPanel(page);
+    await page.close();
+    assert.deepEqual(problems, [], state);
+    assert.equal(map.source, 'esri-india', state);
+    assert.equal(seen.shapes, onMap, `${state}: one shape a seat that has territory`);
+    assert.equal(seen.drawn, onMap, `${state}: every shape has an outline`);
+    assert.equal(seen.outside, 0, `${state}: no seat is drawn past the map's outline`);
+    assert.equal(seen.year, String(year), `${state}: the latest general election is the one shown`);
+    const withResult = Object.keys(result.constituencies).filter((no) => !(no in (map.no_territory ?? {}))).length;
+    assert.equal(seen.painted, withResult, `${state}: every seat with a result is filled with its party`);
+    assert.equal(seen.painted + Object.keys(result.no_result ?? {}).length, onMap, `${state}: the rest are the seats the report has no result for`);
+    assert.match(seen.caption, new RegExp(`^${Object.keys(result.constituencies).length} seats?$`), state);
+    assert.match(seen.credit, /Assembly boundaries: Esri India, “India Legislative Assembly Boundaries”, fetched 2026-12-\d\d\./, state);
+    assert.ok(seen.credit.endsWith(esri.basis), `${state}: ${seen.credit}`);
+    assert.equal(esri.basis, 'Reused under a licence held by the owner (owner statements 2026-12-28).');
+    assert.equal(seen.creditLink, esri.url, state);
+    assert.equal(seen.void, '', `${state}: no "no map" sentence`);
+    assert.doesNotMatch(seen.panel, /licensed for viewing|There is no map/, state);
+  }
+});
+
+test('the 23 legislatures added: a Lok Sabha seat of each lists its assembly seats, and one opens its MLA page with the latest result', async () => {
+  const coverage = coverageDoc();
+  for (const state of NEW_LEGISLATURES) {
+    const year = latestAdded(state);
+    const pcs = siteData(`geo/ls/${state}.json`).objects.pcs.geometries.map((g) => g.properties)
+      .sort((a, b) => Number(a.ls_seat_code) - Number(b.ls_seat_code));
+    const acs = siteData(`geo/ac/${state}.json`).objects.acs.geometries.map((g) => g.properties);
+    const pc = pcs[0];
+    const under = acs.filter((a) => String(a.pcno) === String(pc.ls_seat_code)).sort((a, b) => a.no - b.no);
+    const state_page = await openPage(`/elections/india/state/?s=${state}`, '#map-pc a[href*="/mp/"]');
+    const mpHref = await state_page.page.$$eval('#map-pc a[href*="/mp/"]',
+      (links, name) => links.find((a) => (a.getAttribute('aria-label') || '').startsWith(name + ','))?.getAttribute('href'), pc.ls_seat_name);
+    await state_page.page.close();
+    assert.ok(mpHref, `${state}: the state page links ${pc.ls_seat_name}`);
+    const { page, problems } = await openPage(mpHref, '.page[data-loaded="seat"]');
+    await page.waitForSelector('#ac-cross a', { timeout: 15000 });
+    const listed = await page.$$eval('#ac-cross a', (links) => links.map((a) => a.textContent));
+    assert.deepEqual(listed, under.map((a) => a.ac), `${state} ${pc.ls_seat_name}: its assembly seats, in seat order`);
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('#ac-cross a')]);
+    await page.waitForFunction(() => !/^—?$/.test(document.querySelector('#p-name')?.textContent ?? ''), { timeout: 15000 });
+    const mla = await page.evaluate(() => {
+      const text = (sel) => (document.querySelector(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim();
+      return { address: location.pathname + location.search, seat: text('#p-const'), name: text('#p-name'), role: text('#p-role'),
+        facts: text('#p-facts'), missing: text('#result-void'), parent: text('#pc-cross') };
+    });
+    await page.close();
+    assert.deepEqual(problems, [], state);
+    const first = under[0];
+    const detail = siteData(`results/ac/${state}/${year}-detail.json`);
+    const winner = [...detail.constituencies[String(first.no)].c].sort((a, b) => b.v - a.v)[0];
+    assert.match(mla.address, new RegExp(`^/elections/india/mla/\\?s=${state}&c=`), state);
+    assert.equal(mla.seat, first.ac, state);
+    assert.equal(mla.name.toLowerCase(), winner.n.toLowerCase().replace(/\s+/g, ' ').trim(), `${state} ${first.ac}: the member the report returns`);
+    assert.equal(mla.role, `MLA · ${year} assembly election`, state);
+    assert.equal(mla.missing, '', state);
+    assert.match(mla.facts, String(first.no) in (detail.uncontested ?? {}) ? /Unopposed/ : /Margin.*Votes.*Candidates/, state);
+    assert.match(mla.parent, new RegExp(`this seat sits inside PC — ${pc.ls_seat_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), state);
+    assert.ok(coverage.checked[state], state);
+  }
+});
+
+test('Assam: the 2021 election is drawn on the map it was held on, and 2026 on the map since the 2023 redraw', async () => {
+  const { page, problems } = await openPage('/elections/india/state/?s=IN-AS', '#map-ac path.ac');
+  await acDrawn(page, 126);
+  const now = await readAcPanel(page);
+  const outline2026 = await page.$eval('#map-ac path.ac[data-key="1"]', (p) => p.getAttribute('d'));
+  await page.click('#years-ac button[data-year="2021"]');
+  await page.waitForFunction(() => /before the 2023 redraw/.test(document.querySelector('#ac-credit')?.textContent ?? ''), { timeout: 15000 });
+  await acDrawn(page, 126);
+  const then = await readAcPanel(page);
+  const outline2021 = await page.$eval('#map-ac path.ac[data-key="1"]', (p) => p.getAttribute('d'));
+  await page.click('#years-ac button[data-year="2026"]');
+  await page.waitForFunction(() => !/before the 2023 redraw/.test(document.querySelector('#ac-credit')?.textContent ?? ''), { timeout: 15000 });
+  const back = await readAcPanel(page);
+  await page.close();
+  assert.deepEqual(problems, []);
+  assert.deepEqual(now.years, ['2021', '2026']);
+  assert.equal(now.year, '2026');
+  assert.match(now.credit, /^Assembly boundaries: Esri India/);
+  assert.equal(then.year, '2021');
+  assert.equal(then.painted, 126, 'all 126 seats of the earlier map carry their 2021 result');
+  assert.equal(then.outside, 0);
+  assert.match(then.credit, /The 2021 election was held on the constituencies in force before the 2023 redraw: 126 seats, drawn here as they were then\./);
+  assert.match(then.credit, /Assembly boundaries: DataMeet, “India_AC, assembly constituency boundaries”, fetched 2026-12-\d\d\. CC BY 2\.5 India$/);
+  assert.notEqual(outline2021, outline2026, 'seat 1 before the redraw is another shape than seat 1 after it');
+  assert.match(back.credit, /^Assembly boundaries: Esri India/);
+  assert.equal(back.painted, 126);
+});
+
+test('Jammu and Kashmir: 2014 is drawn on its 87 seats and says its result is not available yet; 2024 on the 90 of today', async () => {
+  const { page, problems } = await openPage('/elections/india/state/?s=IN-JK', '#map-ac path.ac');
+  await acDrawn(page, 90);
+  const now = await readAcPanel(page);
+  await page.click('#years-ac button[data-year="2014"]');
+  await acDrawn(page, 87);
+  const then = await readAcPanel(page);
+  await page.close();
+  assert.deepEqual(problems, []);
+  assert.equal(now.year, '2024');
+  assert.equal(now.painted, 90);
+  assert.equal(then.painted, 0, 'no result has been added for 2014, so nothing is filled');
+  assert.equal(then.outside, 0, 'the outline is the 87-seat map\'s own, Ladakh\'s four seats inside it');
+  assert.equal(now.outside, 0);
+  assert.match(then.panel, /Not available yet — Jammu and Kashmir 2014 assembly results have not been added/);
+  assert.match(then.credit, /held on the constituencies in force before the 2022 redraw: 87 seats/);
+  assert.match(then.credit, /DataMeet/);
+});
+
+test('Sikkim: Sangha, the seat with no territory, is named under the map and has its own page and result', async () => {
+  const { page, problems } = await openPage('/elections/india/state/?s=IN-SK', '#map-ac path.ac');
+  await acDrawn(page, 31);
+  const seen = await readAcPanel(page);
+  await page.close();
+  assert.deepEqual(problems, []);
+  assert.match(seen.caption, /^32 seats$/);
+  assert.match(seen.credit, /Sangha \(seat 32\) has no territory, so it is not on the map; its result is in the table below\./);
+  const mp = await openPage('/elections/india/mp/?s=IN-SK&c=sikkim', '#ac-cross a');
+  const listed = await mp.page.$$eval('#ac-cross a', (links) => links.map((a) => a.textContent));
+  await mp.page.close();
+  assert.equal(listed.length, 32);
+  assert.equal(listed[31], 'Sangha');
+  const mla = await visit('/elections/india/mla/?s=IN-SK&c=sangha', '#p-role', /MLA · 2024 assembly election/);
+  assert.deepEqual(mla.problems, []);
+  assert.match(mla.text, /MLA · 2024 assembly election/i);
+  assert.match(mla.text, /Sangha/i);
+  assert.doesNotMatch(mla.text, /Result not available yet/i);
+});
+
+test('a member returned unopposed: the MLA page names them and says no poll was held (Mukto, Arunachal Pradesh)', async () => {
+  const { problems, text } = await visit('/elections/india/mla/?s=IN-AR&c=mukto', '#p-facts .fact', /Unopposed/);
+  assert.deepEqual(problems, []);
+  assert.match(text, /Pema Khandu/i);
+  assert.match(text, /Returned\s+Unopposed · no poll held/i);
+  assert.doesNotMatch(text, /Margin/i);
+});
+
+test('two seats of one state with one name each open their own page (Mandvi, Gujarat)', async () => {
+  const acs = siteData('geo/ac/IN-GJ.json').objects.acs.geometries.map((g) => g.properties).filter((p) => p.ac === 'Mandvi');
+  assert.equal(acs.length, 2);
+  const parents = [];
+  for (const seat of acs) {
+    const pc = siteData('geo/ls/IN-GJ.json').objects.pcs.geometries.map((g) => g.properties).find((p) => String(p.ls_seat_code) === String(seat.pcno));
+    const mp = await openPage(`/elections/india/mp/?s=IN-GJ&c=${pc.ls_seat_name.toLowerCase().replace(/[^a-z0-9]/g, '')}`, '#ac-cross a');
+    const href = await mp.page.$$eval('#ac-cross a', (links) => links.find((a) => a.textContent === 'Mandvi')?.getAttribute('href'));
+    assert.equal(href, `/elections/india/mla/?s=IN-GJ&c=mandvi&n=${seat.no}`);
+    await Promise.all([mp.page.waitForNavigation({ waitUntil: 'networkidle0' }), mp.page.click(`#ac-cross a[href$="n=${seat.no}"]`)]);
+    await mp.page.waitForSelector('#pc-cross a', { timeout: 15000 });
+    parents.push(await mp.page.$eval('#pc-cross a', (a) => a.textContent));
+    assert.deepEqual(mp.problems, []);
+    await mp.page.close();
+    assert.equal(parents.at(-1), `${pc.ls_seat_name} →`);
+  }
+  assert.notEqual(parents[0], parents[1]);
+});
+
+test('the legislatures mapped first still draw, now with their credit; a union territory with no assembly says so', async () => {
+  const coverage = coverageDoc();
+  for (const [state, shapes] of [['IN-UP', 403], ['IN-HR', 90], ['IN-TN', 234]]) {
+    const { page, problems } = await openPage(`/elections/india/state/?s=${state}`, '#map-ac path.ac');
+    await acDrawn(page, shapes);
+    await page.waitForFunction(() => /seat/.test(document.querySelector('#cap-ac')?.textContent ?? ''), { timeout: 15000 });
+    const seen = await readAcPanel(page);
+    await page.close();
+    assert.deepEqual(problems, [], state);
+    assert.equal(coverage.checked[state].maps['2008'].acs, shapes);
+    assert.ok(seen.painted > shapes - 4, `${state}: ${seen.painted} of ${shapes} filled`);
+    assert.equal(seen.outside, 0, state);
+    assert.equal(seen.credit, 'Assembly boundaries: DataMeet, “India_AC, assembly constituency boundaries”. CC BY 2.5 India', state);
+    assert.equal(seen.creditLink, 'https://github.com/datameet/maps/tree/master/assembly-constituencies');
+  }
+  for (const [state, name] of [['IN-CH', 'Chandigarh'], ['IN-LA', 'Ladakh']]) {
+    const { page, problems } = await openPage(`/elections/india/state/?s=${state}`, '#ac-void');
+    const seen = await readAcPanel(page);
+    await page.close();
+    assert.deepEqual(problems, [], state);
+    assert.equal(seen.void, `${name} has no legislative assembly, so there is no assembly map here. The Lok Sabha map beside this is complete and can be read on its own.`);
+    assert.equal(seen.shapes, 0);
+    assert.doesNotMatch(seen.panel, /licensed for viewing/);
+  }
 });
 
 /* The country list: India's card opens India's page; search, on the device over

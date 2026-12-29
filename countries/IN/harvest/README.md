@@ -21,12 +21,38 @@ Each stops with an error on a source shape it does not expect.
 
 | script | writes | source |
 | --- | --- | --- |
-| `harvest-ac-results.py` | `data/results/ac/{STATE}/{cycle}.json` + `-detail.json` | ECI statistical reports, table 10 (cross-checked against tables 5 and 9) |
+| `harvest-ac-results.py` | `data/results/ac/{STATE}/{cycle}.json` + `-detail.json` (`--out countries/IN/inputs/results/ac` for a cycle that enters through the import inputs) | ECI statistical reports, table 10 (cross-checked against tables 5 and 9, and against the seat numbers of the map the election was held on; table 8 for a member returned unopposed) |
+| `harvest-ac-boundaries.py` | `data/geo/ac/{STATE}.json`, `{STATE}-{year}.json` for a map since redrawn, and `data/geo/ac/coverage.json` | Esri India's "India Legislative Assembly Boundaries" (23 legislatures), DataMeet's `India_AC` (the maps Assam and Jammu and Kashmir voted on before they were redrawn); ECI General Election 2024 table 34 for the Lok Sabha seat of each assembly seat |
 | `harvest-ls-byel.py` | `data/results/ls/byel/{2014,2019,2024}.json` | ECI by-election index cards |
 | `harvest-union-cabinet.py` | `data/cabinet/union/{2014,2024}.json` and `{2014,2024}-sworn-in.json` | President's Secretariat releases, PM India, PIB (2024 `changes`), Sansad |
 | `harvest-up-cabinet.py` | `data/cabinet/state/IN-UP/2022.json` | Chief Minister's Office, Uttar Pradesh |
 
 - run: `.venv/bin/python countries/IN/harvest/harvest-ac-results.py` (each takes `--dry-run`)
+
+### Assembly boundaries
+
+`harvest-ac-boundaries.py` is the one harvester that writes geometry. The files it
+writes are not result records, so they carry no `provenance` field; their record is
+their entry in `data/geo/ac/coverage.json` (source, the exact address asked, when,
+the sha256 of the answer, seats, bytes), and `tools/check_provenance.py` holds every
+map file to it. The two publishers are in `boundaries` in `../sources.json`, with
+each one's licence as read and, for Esri India, its published terms and the basis
+the atlas reuses it on (`docs/adr/0006-assembly-maps-for-every-legislature.md`).
+
+- It asks Esri India's layer once a state through `harvest/politefetch.py` (one
+  request at a time, a gap, the atlas's client string), and sends no credential.
+- It stops, writing nothing, on seats not numbered 1 to N once each, an answer cut
+  short, a row of another state, or a seat whose name is not the one the
+  Commission's table gives that number. A spelling difference it accepts is printed;
+  a different name needs an entry in `ONE_SEAT`, read and added by hand.
+- `harvest/topology.py` turns the polygons into the small TopoJSON the pages draw:
+  a border two seats share is one arc, so neighbours cannot drift apart.
+- run: `.venv/bin/python countries/IN/harvest/harvest-ac-boundaries.py`
+  (`--only IN-GA:2008` for one map, `--legacy` to check the 8 older maps against
+  DataMeet's file and record what was found, `--dry-run` to write nothing).
+- A new delimitation: add its map to `MAPS` with the elections held on it, and give
+  the map it replaces the elections it keeps. The replaced map is then written as
+  `{STATE}-{year}.json` and `{STATE}.json` becomes the new one.
 
 ## Tests
 

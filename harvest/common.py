@@ -20,11 +20,17 @@ import io
 import json
 import re
 import subprocess
+import time
 from pathlib import Path
 
 ATLAS = Path(__file__).resolve().parent.parent
 DATA = ATLAS / "data"
 DEFAULT_CACHE = ATLAS / "_research" / "harvest"
+
+# Seconds of silence after each download, so a harvest that walks an index or a
+# report's tables asks its host one thing at a time and not back to back. A file
+# already in the cache costs no request and no wait.
+GAP = 1.5
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
@@ -63,6 +69,7 @@ def fetch(url: str, cache: Path, refresh: bool = False, min_bytes: int = 1,
              "-A", UA, "-o", str(part), "-w", "%{http_code}", url],
             capture_output=True)
         status = r.stdout.decode().strip()
+        time.sleep(GAP)
         if r.returncode != 0 or not status.startswith("2"):
             part.unlink(missing_ok=True)
             if missing_ok and status in ("400", "404"):

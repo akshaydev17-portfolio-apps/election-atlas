@@ -98,6 +98,58 @@ class RoundTrip(unittest.TestCase):
             self.assertEqual(set(export.compare(files, data).values()), {'bytes'})
 
 
+class SeatsOfTheMapAnElectionWasHeldOn(unittest.TestCase):
+    """An assembly document names the delimitation it was held on: its seats are
+    that map's, beside the seats of the same numbers on the map in force."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.data = self.root / 'data'
+        fixture(self.data)
+        earlier = {'1': {'ac': 'Manendragarh', 'c': [{'n': 'Deepak Kumar Patel', 'p': 'BJP', 'v': 0}]},
+                   '2': {'ac': 'Baikunthpur', 'c': [{'n': 'Bhaiyalal Rajwade', 'p': 'BJP', 'v': 45180},
+                                                    {'n': 'Vedanti Tiwari', 'p': 'INC', 'v': 44110}]}}
+        more = {'year': 2003, 'delimitation': 1976, 'uncontested': {'1': 'Manendragarh'}}
+        write(self.data, 'results/ac/IN-CT/2003-detail.json',
+              {**head('Every candidate per AC.'), **more, 'constituencies': earlier})
+        write(self.data, 'results/ac/IN-CT/2003.json',
+              {**head('Winner per AC.'), **more,
+               'constituencies': {no: ingest.summarize(x['c']) for no, x in earlier.items()}})
+        r = run_ingest(self.data, self.root / 'all.sql')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.con = load(self.root / 'd1.sqlite', self.root / 'all.sql')
+
+    def tearDown(self):
+        self.con.close()
+        self.tmp.cleanup()
+
+    def test_one_seat_number_is_two_seats_on_two_maps(self):
+        seats = self.con.execute(
+            "SELECT number, delimitation, name FROM seat WHERE region_code = 'IN-CT' ORDER BY delimitation, number").fetchall()
+        self.assertEqual(seats, [('1', 1976, 'Manendragarh'), ('2', 1976, 'Baikunthpur'),
+                                 ('1', 2008, 'Bharatpur-Sonhat (ST)'), ('2', 2008, 'Manendragarh')])
+
+    def test_each_election_is_contested_on_its_own_maps_seats(self):
+        held = self.con.execute(
+            """SELECT t.election_year, s.number, s.delimitation FROM contest c JOIN term t ON t.id = c.term_id
+               JOIN seat s ON s.id = c.seat_id ORDER BY t.election_year, s.number""").fetchall()
+        self.assertEqual(held, [(2003, '1', 1976), (2003, '2', 1976), (2023, '1', 2008), (2023, '2', 2008)])
+
+    def test_a_seat_returned_with_no_poll_is_marked_so(self):
+        marked = self.con.execute(
+            """SELECT t.election_year, s.number FROM contest c JOIN term t ON t.id = c.term_id
+               JOIN seat s ON s.id = c.seat_id WHERE c.uncontested = 1""").fetchall()
+        self.assertEqual(marked, [(2003, '1')])
+
+    def test_the_documents_come_back_byte_for_byte_with_their_map_named(self):
+        files = export.export(self.root / 'd1.sqlite')
+        self.assertEqual(set(export.compare(files, self.data).values()), {'bytes'})
+        doc = json.loads(files['results/ac/IN-CT/2003-detail.json'])
+        self.assertEqual((doc['delimitation'], doc['uncontested']), (1976, {'1': 'Manendragarh'}))
+        self.assertNotIn('delimitation', json.loads(files['results/ac/IN-CT/2023-detail.json']))
+
+
 LS_1980_SOURCE = {
     'publisher': 'eci',
     'url': 'https://old.eci.gov.in/files/file/4117-general-election-1980-vol-i-ii/?do=download&r=9752&confirm=1&t=1',

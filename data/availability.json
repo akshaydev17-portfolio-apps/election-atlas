@@ -95,6 +95,28 @@
    }
   },
   "state": {
+   "IN-AP": {
+    "2024": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-AR": {
+    "2024": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-AS": {
+    "2021": {
+     "sworn_in": false,
+     "as_it_stands": false
+    },
+    "2026": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
    "IN-BR": {
     "2015": {
      "sworn_in": false,
@@ -123,6 +145,30 @@
      "as_it_stands": false
     }
    },
+   "IN-DL": {
+    "2025": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-GA": {
+    "2022": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-GJ": {
+    "2022": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-HP": {
+    "2022": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
    "IN-HR": {
     "2014": {
      "sworn_in": false,
@@ -133,6 +179,70 @@
      "as_it_stands": false
     },
     "2024": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-JH": {
+    "2024": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-JK": {
+    "2014": {
+     "sworn_in": false,
+     "as_it_stands": false
+    },
+    "2024": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-KA": {
+    "2023": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-KL": {
+    "2026": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-MH": {
+    "2024": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-ML": {
+    "2023": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-MN": {
+    "2022": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-MP": {
+    "2023": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-MZ": {
+    "2023": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-NL": {
+    "2023": {
      "sworn_in": false,
      "as_it_stands": false
     }
@@ -165,6 +275,30 @@
      "as_it_stands": false
     }
    },
+   "IN-PY": {
+    "2026": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-RJ": {
+    "2023": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-SK": {
+    "2024": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-TG": {
+    "2023": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
    "IN-TN": {
     "2016": {
      "sworn_in": false,
@@ -175,6 +309,12 @@
      "as_it_stands": false
     },
     "2026": {
+     "sworn_in": false,
+     "as_it_stands": false
+    }
+   },
+   "IN-TR": {
+    "2023": {
      "sworn_in": false,
      "as_it_stands": false
     }
@@ -191,6 +331,12 @@
     "2022": {
      "sworn_in": false,
      "as_it_stands": true
+    }
+   },
+   "IN-UT": {
+    "2022": {
+     "sworn_in": false,
+     "as_it_stands": false
     }
    },
    "IN-WB": {
@@ -210,6 +356,22 @@
   }
  },
  "ac": {
+  "IN-AP": {
+   "cycles": {
+    "2024": true
+   }
+  },
+  "IN-AR": {
+   "cycles": {
+    "2024": true
+   }
+  },
+  "IN-AS": {
+   "cycles": {
+    "2021": true,
+    "2026": true
+   }
+  },
   "IN-BR": {
    "cycles": {
     "2015": false,
@@ -224,11 +386,82 @@
     "2023": true
    }
   },
+  "IN-DL": {
+   "cycles": {
+    "2025": true
+   }
+  },
+  "IN-GA": {
+   "cycles": {
+    "2022": true
+   }
+  },
+  "IN-GJ": {
+   "cycles": {
+    "2022": true
+   }
+  },
+  "IN-HP": {
+   "cycles": {
+    "2022": true
+   }
+  },
   "IN-HR": {
    "cycles": {
     "2014": false,
     "2019": true,
     "2024": true
+   }
+  },
+  "IN-JH": {
+   "cycles": {
+    "2024": true
+   }
+  },
+  "IN-JK": {
+   "cycles": {
+    "2014": false,
+    "2024": true
+   }
+  },
+  "IN-KA": {
+   "cycles": {
+    "2023": true
+   }
+  },
+  "IN-KL": {
+   "cycles": {
+    "2026": true
+   }
+  },
+  "IN-MH": {
+   "cycles": {
+    "2024": true
+   }
+  },
+  "IN-ML": {
+   "cycles": {
+    "2023": true
+   }
+  },
+  "IN-MN": {
+   "cycles": {
+    "2022": true
+   }
+  },
+  "IN-MP": {
+   "cycles": {
+    "2023": true
+   }
+  },
+  "IN-MZ": {
+   "cycles": {
+    "2023": true
+   }
+  },
+  "IN-NL": {
+   "cycles": {
+    "2023": true
    }
   },
   "IN-OD": {
@@ -245,6 +478,26 @@
     "2022": true
    }
   },
+  "IN-PY": {
+   "cycles": {
+    "2026": true
+   }
+  },
+  "IN-RJ": {
+   "cycles": {
+    "2023": true
+   }
+  },
+  "IN-SK": {
+   "cycles": {
+    "2024": true
+   }
+  },
+  "IN-TG": {
+   "cycles": {
+    "2023": true
+   }
+  },
   "IN-TN": {
    "cycles": {
     "2016": false,
@@ -252,10 +505,20 @@
     "2026": true
    }
   },
+  "IN-TR": {
+   "cycles": {
+    "2023": true
+   }
+  },
   "IN-UP": {
    "cycles": {
     "2012": false,
     "2017": true,
+    "2022": true
+   }
+  },
+  "IN-UT": {
+   "cycles": {
     "2022": true
    }
   },

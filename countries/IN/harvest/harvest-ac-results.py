@@ -49,9 +49,15 @@ CT_2023 = "https://www.eci.gov.in/eci-backend/public/all_files/full-statistical-
 STATE_NAMES = {
     "IN-UP": "Uttar Pradesh", "IN-WB": "West Bengal", "IN-BR": "Bihar", "IN-TN": "Tamil Nadu",
     "IN-OD": "Odisha", "IN-PB": "Punjab", "IN-CT": "Chhattisgarh", "IN-HR": "Haryana",
+    "IN-AP": "Andhra Pradesh", "IN-AR": "Arunachal Pradesh", "IN-AS": "Assam", "IN-DL": "NCT OF Delhi",
+    "IN-GA": "Goa", "IN-GJ": "Gujarat", "IN-HP": "Himachal Pradesh", "IN-JH": "Jharkhand",
+    "IN-JK": "Jammu & Kashmir", "IN-KA": "Karnataka", "IN-KL": "Kerala", "IN-MP": "Madhya Pradesh",
+    "IN-MH": "Maharashtra", "IN-MN": "Manipur", "IN-ML": "Meghalaya", "IN-MZ": "Mizoram",
+    "IN-NL": "Nagaland", "IN-PY": "Puducherry", "IN-RJ": "Rajasthan", "IN-SK": "Sikkim",
+    "IN-TG": "Telangana", "IN-TR": "Tripura", "IN-UT": "Uttarakhand",
 }
 
-# The 17 spreadsheet cycles. Each names exactly one way to find its report.
+# The spreadsheet cycles. Each names exactly one way to find its report.
 CYCLES = [
     {"region": "IN-UP", "year": 2017, "old": (3471, "uttar-pradesh-general-legislative-election-2017")},
     {"region": "IN-UP", "year": 2022, "old": (14185, "uttar-pradesh-general-legislative-election-2022")},
@@ -79,13 +85,43 @@ CYCLES = [
         "parties": CT_2023 + "List_Of_Political_Parties_Participated.xlsx"}},
     {"region": "IN-HR", "year": 2019, "old": (11697, "haryana-legislative-assembly-election-2019")},
     {"region": "IN-HR", "year": 2024, "api": r"Haryana Legislative Assembly Election.*2024"},
+    # The latest general election to each of the other 23 legislatures.
+    {"region": "IN-AP", "year": 2024, "api": r"Andhra Pradesh Legislative Assembly Election.*2024"},
+    {"region": "IN-AR", "year": 2024, "api": r"Arunachal Pradesh Legislative Assembly Election.*2024"},
+    {"region": "IN-AS", "year": 2026, "api": r"Legislative Assembly of Assam 2026"},
+    {"region": "IN-DL", "year": 2025, "api": r"NCT of Delhi Legislative Assembly Election 2025"},
+    {"region": "IN-GA", "year": 2022, "old": (14168, "goa-general-legislative-election-2022")},
+    {"region": "IN-GJ", "year": 2022, "old": (14750, "gujarat-general-legislative-election-2022")},
+    {"region": "IN-HP", "year": 2022, "old": (14751, "himachal-pradesh-general-legislative-election-2022")},
+    {"region": "IN-JH", "year": 2024, "api": r"Jharkhand Legislative Assembly Election.*2024"},
+    {"region": "IN-JK", "year": 2024, "api": r"Jammu and Kashmir Legislative Assembly Election.*2024"},
+    {"region": "IN-KA", "year": 2023, "old": (15163, "karnataka-2023")},
+    {"region": "IN-KL", "year": 2026, "api": r"Legislative Assembly of Kerala 2026"},
+    {"region": "IN-MP", "year": 2023, "api": r"Madhya Pradesh Legislative Election 2023"},
+    {"region": "IN-MH", "year": 2024, "api": r"Maharashtra Legislative Assembly Election.*2024"},
+    {"region": "IN-MN", "year": 2022, "old": (14166, "manipur-general-legislative-election-2022")},
+    {"region": "IN-ML", "year": 2023, "old": (15053, "meghalaya-general-legislative-election-2023-including-ac-23")},
+    {"region": "IN-MZ", "year": 2023, "api": r"Mizoram Legislative Election 2023"},
+    {"region": "IN-NL", "year": 2023, "old": (14874, "nagaland-general-legislative-election-2023")},
+    {"region": "IN-PY", "year": 2026, "api": r"Legislative Assembly of Puducherry 2026"},
+    {"region": "IN-RJ", "year": 2023, "api": r"Rajasthan Legislative Election 2023 Including AC 03"},
+    {"region": "IN-SK", "year": 2024, "api": r"Sikkim Legislative Assembly Election.*2024"},
+    {"region": "IN-TG", "year": 2023, "api": r"Telangana Legislative Election 2023"},
+    {"region": "IN-TR", "year": 2023, "old": (14875, "tripura-general-legislative-election-2023")},
+    {"region": "IN-UT", "year": 2022, "old": (14169, "uttarakhand-general-legislative-election-2022")},
+    # Elections held on a map since redrawn (data/geo/ac/coverage.json keys each to its map).
+    # Jammu and Kashmir 2014 (87 seats, the map before 2022) is one PDF on the old site
+    # (files/file/3797-jammu-kashmir-2014) with no spreadsheet, so it is not a cycle here.
+    {"region": "IN-AS", "year": 2021, "old": (13620, "assam-general-legislative-election-2021")},
 ]
 
 
 # ── locating the three report files ──────────────────────────────────────────
 def report_kind(title: str):
-    """'10 - Detailed Results.xlsx' -> 'detail'; also 'perf', 'cand', 'parties'."""
+    """'10 - Detailed Results.xlsx' -> 'detail'; also 'perf', 'cand', 'parties', 'summary'.
+    A copy mark before the extension ('10-Detailed Results (9).xlsx') is not part of the title."""
     base = re.sub(r"\.(xlsx|xls|pdf)$", "", title.strip(), flags=re.I)
+    base = re.sub(r"\s*\(\d+\)$", "", base)
     base = re.sub(r"^\s*\d+\s*[-.]?\s*", "", base).strip().lower()
     base = re.sub(r"\s+", " ", base)
     if re.fullmatch(r"detailed results?", base):
@@ -96,6 +132,8 @@ def report_kind(title: str):
         return "cand"
     if re.fullmatch(r"list of political parties participated", base):
         return "parties"
+    if re.fullmatch(r"constituency data summ[ae]ry( report)?", base):
+        return "summary"
     return None
 
 
@@ -190,6 +228,15 @@ def locate(cycle, cache):
 
 
 # ── spreadsheet reading ──────────────────────────────────────────────────────
+class GrandTotalMismatch(SourceShapeError):
+    """Table 10's GRAND TOTAL is not the sum of its rows. Carries what was read, so
+    the one known cause (NOTA rows left out) can be checked against table 8."""
+
+    def __init__(self, message, acs, printed, got):
+        super().__init__(message)
+        self.acs, self.printed, self.got = acs, printed, got
+
+
 def header_index(rows, required):
     """Find the header row containing every required label; return (row index, {label: col})."""
     for i, row in enumerate(rows[:12]):
@@ -215,7 +262,7 @@ def parse_detail(body: bytes, state_name: str, cycle_id: str):
         h, col = header_index(rows, OLD_COLS)
         cols, state_col = OLD_COLS, None
     c_no, c_name, c_cand, c_party, c_gen, c_post, c_total = (col[k] for k in cols)
-    acs, last_no = {}, None
+    acs, last_no, grand = {}, None, None
     for r_i, row in enumerate(rows[h + 1:], start=h + 2):
         if not any(cell(c) for c in row):
             continue
@@ -228,9 +275,10 @@ def parse_detail(body: bytes, state_name: str, cycle_id: str):
                 raise SourceShapeError(f"{cycle_id} row {r_i}: TURN OUT {row[c_total]} != AC {last_no} sum {got}")
             continue
         if re.fullmatch(r"GRAND TOTAL ?:?", label):
-            got = sum(c["v"] for a in acs.values() for c in a["c"])
+            got = sum(c["v"] or 0 for a in acs.values() for c in a["c"])
             if got != num(row[c_total]):
-                raise SourceShapeError(f"{cycle_id} row {r_i}: GRAND TOTAL {row[c_total]} != sum of rows {got}")
+                grand = (f"{cycle_id} row {r_i}: GRAND TOTAL {row[c_total]} != sum of rows {got}",
+                         num(row[c_total]), got)
             continue
         no = num(row[c_no]) if c_no < len(row) else None
         if no is None:
@@ -263,7 +311,50 @@ def parse_detail(body: bytes, state_name: str, cycle_id: str):
         if any(blank) and not all(blank):
             raise SourceShapeError(f"{cycle_id} AC {no}: some candidates have votes and some have none")
         entry["polled"] = not all(blank)
+    if grand:
+        raise GrandTotalMismatch(grand[0], acs, grand[1], grand[2])
     return acs
+
+
+def parse_summary(body: bytes, cycle_id: str):
+    """Table 8, 'Constituency Data Summary', one sheet a seat ->
+    {ac_no: {"ac": name, "nota": votes, "winner": (party's full name, candidate, votes or None),
+             "runner_up": bool, "uncontested": bool}}.
+    `uncontested` is the sheet's own line, "The Election In This AC ... Was Uncontested"."""
+    out = {}
+    for sheet, rows in sheets(body).items():
+        m = re.match(r"S\d+-(\d+)-", sheet)
+        if not m:
+            continue
+        no, entry = int(m.group(1)), {"ac": None, "nota": None, "winner": None, "runner_up": False,
+                                      "uncontested": False}
+        for row in rows:
+            cells = [cell(c) for c in row if cell(c)]
+            if not cells:
+                continue
+            head = cells[0]
+            if "Constituency Name" in cells:
+                label = cells[cells.index("Constituency Name") + 1]
+                lm = re.match(r"(\d+)-(.*)$", label)
+                if not lm or int(lm.group(1)) != no:
+                    raise SourceShapeError(f"{cycle_id} table 8: sheet {sheet!r} is headed {label!r}")
+                entry["ac"] = re.sub(r"-\((SC|ST|BL)\)$", r" (\1)", lm.group(2).strip())
+            elif re.match(r"9\. VOTES POLLED FOR 'NOTA'", head) and len(cells) > 1:
+                entry["nota"] = num(cells[1])
+            elif head == "Winner" and len(cells) >= 3:
+                entry["winner"] = (cells[1], cells[2], num(cells[3]) if len(cells) > 3 else None)
+            elif head == "Runner-Up":
+                entry["runner_up"] = len(cells) >= 3
+            elif re.search(r"The Election In This AC-(\d+)\b.*Was Uncontested", head):
+                entry["uncontested"] = True
+        if entry["ac"] is None:
+            raise SourceShapeError(f"{cycle_id} table 8: sheet {sheet!r} names no constituency")
+        if no in out:
+            raise SourceShapeError(f"{cycle_id} table 8: two sheets for AC {no}")
+        out[no] = entry
+    if not out:
+        raise SourceShapeError(f"{cycle_id} table 8: no sheet for a seat")
+    return out
 
 
 def parse_party_names(body: bytes):
@@ -388,10 +479,15 @@ def party_code_map(parties_doc):
     return code_for
 
 
-def geo_ac_numbers(region: str):
-    topo = json.loads((DATA / "geo" / "ac" / f"{region}.json").read_text())
+def map_of(region: str, year: int):
+    """-> (delimitation, {AC number: name}) of the map this election was held on:
+    data/geo/ac/coverage.json names it per general election (`cycles`), and a
+    cycle it does not name was held on the legislature's current map."""
+    state = json.loads((DATA / "geo" / "ac" / "coverage.json").read_text())["checked"][region]
+    version = state["cycles"].get(str(year), state["current"])
+    topo = json.loads((DATA / state["maps"][version]["file"]).read_text())
     geoms = topo["objects"]["acs"]["geometries"]
-    return {g["properties"]["no"]: g["properties"]["ac"] for g in geoms}
+    return int(version), {g["properties"]["no"]: g["properties"]["ac"] for g in geoms}
 
 
 # ── one cycle ────────────────────────────────────────────────────────────────
@@ -414,18 +510,67 @@ def harvest(cycle, cache, code_for):
     perf_url, _ = pick(found, "perf", cid)
     cand_url, cand_ext = pick(found, "cand", cid)
     detail_got = fetch(detail_url, cache, min_bytes=2048)
-    acs = parse_detail(detail_got["bytes"], STATE_NAMES[region], cid)
+    summary_url, _ = pick(found, "summary", cid, required=False)
+    summary = None
 
-    geo = geo_ac_numbers(region)
-    extra, absent = set(acs) - set(geo), set(geo) - set(acs)
+    def table_8():
+        nonlocal summary
+        if summary is None:
+            if not summary_url:
+                raise SourceShapeError(f"{cid}: the report has no table 8 (Constituency Data Summary) spreadsheet")
+            summary = parse_summary(fetch(summary_url, cache)["bytes"], cid)
+        return summary
+
+    nota_from_summary = []
+    try:
+        acs = parse_detail(detail_got["bytes"], STATE_NAMES[region], cid)
+    except GrandTotalMismatch as mismatch:
+        # The one cause this harvester accepts: table 10 leaves out the NOTA rows of some
+        # seats while its GRAND TOTAL counts them. Table 8 of the same report gives each
+        # seat's NOTA votes; they are taken only if they close the gap to the vote.
+        acs = mismatch.acs
+        lacking = [no for no, a in acs.items() if a["polled"] and not any(c["p"] == "NOTA" for c in a["c"])]
+        nota = {no: (table_8().get(no) or {}).get("nota") for no in lacking}
+        if not lacking or any(v is None for v in nota.values()) or mismatch.got + sum(nota.values()) != mismatch.printed:
+            raise
+        for no in lacking:
+            acs[no]["c"].append({"n": "NOTA", "p": "NOTA", "v": nota[no]})
+        nota_from_summary = sorted(lacking)
+
+    delimitation, geo = map_of(region, year)
+    parties_url, _ = pick(found, "parties", cid)
+    party_names = parse_party_names(fetch(parties_url, cache)["bytes"])
+    full_names = {abbr: name for name, abbr in party_names.items()}
+
+    # Seats returned unopposed. No poll was held, so table 10 either leaves the seat out
+    # (and the report says it is based on the other seats only) or prints its one
+    # candidate with no votes. Table 8 is the Commission's word that it was unopposed,
+    # and names the winner.
+    uncontested = {}
+    for no in sorted(set(geo) - set(acs)):
+        row = table_8().get(no) if summary_url else None
+        if row and row["uncontested"] and row["winner"] and not row["runner_up"]:
+            party_full, winner, _votes = row["winner"]
+            abbr = {norm(name): abbr for name, abbr in party_names.items()}.get(norm(party_full))
+            if not abbr:
+                raise SourceShapeError(f"{cid} AC {no}: table 8 names the party {party_full!r}, which table 3 does not list")
+            uncontested[no] = {"ac": row["ac"], "n": winner, "p": abbr, "counted": False}
+    for no, a in acs.items():
+        field = [c for c in a["c"] if c["p"] != "NOTA"]
+        if len(a["c"]) == 1 and len(field) == 1 and not field[0]["v"]:
+            row = table_8().get(no)
+            if not row or row["runner_up"] or not row["winner"] or row["winner"][2]:
+                raise SourceShapeError(f"{cid} AC {no}: one candidate and no votes in table 10, but table 8 does not "
+                                       f"show an unopposed return")
+            if norm(row["winner"][1]) != norm(field[0]["n"]):
+                raise SourceShapeError(f"{cid} AC {no}: table 10 names {field[0]['n']!r}, table 8 {row['winner'][1]!r}")
+            uncontested[no] = {"ac": a["ac"], "n": field[0]["n"], "p": field[0]["p"], "counted": True}
+
+    extra, absent = set(acs) - set(geo), set(geo) - set(acs) - set(uncontested)
     if extra or len(absent) > 3:
         raise SourceShapeError(
             f"{cid}: AC numbers in the report do not match the boundary set "
             f"(missing {sorted(absent)[:10]}, extra {sorted(extra)[:10]})")
-
-    parties_url, _ = pick(found, "parties", cid)
-    party_names = parse_party_names(fetch(parties_url, cache)["bytes"])
-    full_names = {abbr: name for name, abbr in party_names.items()}
     published_won = parse_perf(fetch(perf_url, cache)["bytes"], party_names, cid)
     published_cands = parse_cand(fetch(cand_url, cache)["bytes"], cand_ext, cid)
 
@@ -436,7 +581,7 @@ def harvest(cycle, cache, code_for):
     no_result.update({str(no): geo[no] for no in absent})
     no_result = dict(sorted(no_result.items(), key=lambda kv: int(kv[0])))
     for no in sorted(acs):
-        if not acs[no]["polled"]:
+        if not acs[no]["polled"] or no in uncontested:
             continue
         cands = sorted(acs[no]["c"], key=lambda c: -c["v"])
         field = [c for c in cands if c["p"] != "NOTA"]
@@ -447,10 +592,24 @@ def harvest(cycle, cache, code_for):
         detail[str(no)] = {"ac": acs[no]["ac"],
                            "c": [{"n": c["n"], "p": code_for(c["p"], full_names), "v": c["v"]} for c in cands]}
 
+    # An unopposed winner holds the seat with no votes: one candidate, 0 votes. The two
+    # cross-checks count one only when table 10 itself lists the seat.
+    for no, u in sorted(uncontested.items()):
+        code = code_for(u["p"], full_names)
+        colour[str(no)] = {"p": code, "v": 0, "o": {}}
+        detail[str(no)] = {"ac": u["ac"], "c": [{"n": u["n"], "p": code, "v": 0}]}
+        if u["counted"]:
+            seats[u["p"]] += 1
+    colour = dict(sorted(colour.items(), key=lambda kv: int(kv[0])))
+    detail = dict(sorted(detail.items(), key=lambda kv: int(kv[0])))
+    no_result = {k: v for k, v in no_result.items() if int(k) not in uncontested}
+
     counted_cands = sum(1 for a in acs.values() if a["polled"] for c in a["c"] if c["p"] != "NOTA")
     published_won = {k: v for k, v in published_won.items() if v}
     check = {
-        "cycle": cid, "acs": len(acs), "no_result": no_result,
+        "cycle": cid, "acs": len(detail) + len(no_result), "no_result": no_result,
+        "uncontested": {str(no): u["ac"] for no, u in sorted(uncontested.items())},
+        "nota_from_table_8": nota_from_summary,
         "seats_match": dict(seats) == published_won,
         "seats_from_detail": dict(sorted(seats.items())),
         "seats_published": dict(sorted(published_won.items())),
@@ -466,11 +625,15 @@ def harvest(cycle, cache, code_for):
         raise SourceShapeError(f"{cid}: {counted_cands} contesting candidates in table 10, table 9 says {published_cands}")
 
     src = source_block("eci", detail_got, table="10 - Detailed Results",
-                       verified_against=[perf_url, cand_url])
-    meta = {"schema": 2, "election": "ac", "year": year, "region": region,
+                       verified_against=[perf_url, cand_url] + ([summary_url] if summary is not None else []))
+    meta = {"schema": 2, "election": "ac", "year": year, "region": region, "delimitation": delimitation,
             "provenance": "published", "source": src}
     if no_result:
         meta["no_result"] = no_result
+    if uncontested:
+        meta["uncontested"] = check["uncontested"]
+    if nota_from_summary:
+        meta["nota_from_table_8"] = [str(no) for no in nota_from_summary]
     colour_doc = {**meta, "note": (
         "Published Election Commission of India result. `p` is the winning party code "
         "(data/parties.json, matched by the party's full name in the report's table 3, or by "
@@ -478,11 +641,17 @@ def harvest(cycle, cache, code_for):
         "letters and digits) and "
         "`v` its total votes (general + postal); `o` is every other party's votes in the AC, "
         "summed by the same code, NOTA included. Keys are AC numbers as the boundary set carries them. "
-        "`no_result` lists ACs this report carries no result for."),
+        "`no_result` lists ACs this report carries no result for. `uncontested` lists ACs whose member "
+        "was returned unopposed: no poll was held, so the winner is carried with 0 votes (the report's "
+        "table 8 names the winner). `delimitation` is the map the election was held on "
+        "(data/geo/ac/coverage.json)."),
         "constituencies": colour}
     detail_doc = {**meta, "note": (
         "Published Election Commission of India result: every candidate per AC, general + postal "
-        "votes, sorted by votes. NOTA is listed as its own row."),
+        "votes, sorted by votes. NOTA is listed as its own row. An AC in `uncontested` has one "
+        "candidate and 0 votes: returned unopposed, no poll held. For an AC in `nota_from_table_8` the "
+        "NOTA row is the report's table 8 figure, because table 10 leaves that row out while its "
+        "grand total counts it."),
         "constituencies": detail}
     return colour_doc, detail_doc, check
 
@@ -510,6 +679,12 @@ def main(argv=None) -> int:
         outputs[base / f"{cycle['year']}-detail.json"] = detail_doc
         print(f"{check['cycle']}: {check['acs']} ACs, seats match table 5, "
               f"{check['candidates_from_detail']} candidates match table 9")
+        if check["uncontested"]:
+            print(f"  returned unopposed (table 8): {check['uncontested']}")
+        if check["nota_from_table_8"]:
+            print(f"  NOTA rows taken from table 8 for {len(check['nota_from_table_8'])} ACs (table 10 leaves them out)")
+        if check["no_result"]:
+            print(f"  no result in this report: {check['no_result']}")
     require_valid(outputs, args.cache)
     if not args.dry_run:
         for path, doc in outputs.items():

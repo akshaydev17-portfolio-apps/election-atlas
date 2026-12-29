@@ -49,6 +49,18 @@ Checks, each listed in full before the exit:
    CF_ACCESS_CLIENT_SECRET are both set, each request carries them as the
    CF-Access-Client-Id and CF-Access-Client-Secret headers. A redirect is
    followed only within BASE's own origin, so they reach no other host.
+7. The assembly maps (geo/ac/). Every map file is named by exactly one entry of
+   geo/ac/coverage.json, and every entry names a file that is there, with the
+   bytes and the seats it records, numbered 1 to N. An entry's `source` is one
+   of the registry's `boundaries` (countries/<CC>/sources.json); what it
+   fetched is an https address on one of that publisher's hosts, with a sha256
+   and a fetched_at. coverage.json's own copy of a publisher (`sources`, which
+   the pages credit the map from) must say what the registry says, word for
+   word; a publisher whose licence is `owner-held-licence` must carry the
+   terms it publishes and the basis the atlas reuses it on, in both places.
+   Every general election is keyed to one of its legislature's maps, and an
+   assembly result file's `delimitation` is that map and its seats are seats
+   of that map: a result is never drawn on another map's seats.
 """
 import argparse
 import hashlib
@@ -65,7 +77,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from harvest.registry import publishers  # noqa: E402
+from harvest.registry import boundary_publishers, host_matches, publishers  # noqa: E402
 
 # publisher id -> registry entry, from every countries/<CC>/sources.json
 PUBLISHERS = publishers()
@@ -73,6 +85,12 @@ ALLOWED_HOSTS = {h for entry in PUBLISHERS.values() for h in entry['hosts']}
 FORBIDDEN = re.compile(r'\b(synthetic|dummy|invented|placeholder|fake|mock)', re.I)
 METADATA_KEY = re.compile(r'^(note.*|source.*|_note|caveat|provenance)$', re.I)
 PROVENANCE_DIRS = ('results', 'cabinet', 'members')
+BOUNDARIES = boundary_publishers()
+SHA256 = re.compile(r'^[0-9a-f]{64}$')
+FETCHED_AT = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')
+AC_RESULT = re.compile(r'^(IN-[A-Z]{2})/(\d{4})(-detail)?\.json$')
+OWNER_HELD = 'owner-held-licence'
+DEFAULT_DELIMITATION = 2008
 PAGES = ('index.html', 'state/index.html', 'mp/index.html', 'mla/index.html')
 CHUNKS = '_next/static'
 SCRIPT_SRC = re.compile(r'<script\b[^>]*\bsrc="([^"]+\.js)"', re.I)
@@ -231,6 +249,107 @@ def check_pages(atlas_dir):
     return errs
 
 
+def check_boundaries(data_dir, boundaries=None):
+    """Check 7: the assembly maps and their record. Nothing to check where the data
+    directory holds no geo/ac at all."""
+    boundaries = BOUNDARIES if boundaries is None else boundaries
+    geo = Path(data_dir) / 'geo' / 'ac'
+    if not geo.is_dir():
+        return []
+    rel = 'geo/ac/coverage.json'
+    try:
+        cov = json.loads((geo / 'coverage.json').read_bytes())
+        checked = cov['checked']
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return [f'{rel}: the record of the assembly maps cannot be read ({type(e).__name__})']
+    errs = []
+    for sid, entry in boundaries.items():
+        if entry.get('licence') == OWNER_HELD and not (entry.get('published_terms') and entry.get('basis')):
+            errs.append(f'countries/{entry["country"]}/sources.json: boundary publisher {sid} is reused under a licence '
+                        f'held by the owner and must record its published_terms and the basis')
+    for sid, copy in (cov.get('sources') or {}).items():
+        if sid not in boundaries:
+            errs.append(f'{rel}: sources.{sid} is not a registered boundary publisher')
+            continue
+        for k, v in copy.items():
+            if boundaries[sid].get(k) != v:
+                errs.append(f'{rel}: sources.{sid}.{k} does not say what the registry says')
+        for k in ('name', 'url') + (('published_terms', 'basis') if boundaries[sid].get('licence') == OWNER_HELD else ()):
+            if not copy.get(k):
+                errs.append(f'{rel}: sources.{sid} lacks {k}')
+    named = {}
+    for region, state in sorted(checked.items()):
+        maps = state.get('maps') if isinstance(state, dict) else None
+        if not maps:
+            errs.append(f'{rel}: {region} records no map')
+            continue
+        if state.get('current') not in maps or maps[state['current']].get('file') != f'geo/ac/{region}.json':
+            errs.append(f'{rel}: {region}: the current map must be one of its maps, in geo/ac/{region}.json')
+        for year, version in (state.get('cycles') or {}).items():
+            if version not in maps:
+                errs.append(f'{rel}: {region} {year} is keyed to a map ({version}) the legislature does not have')
+        for version, m in maps.items():
+            where = f'{rel}: {region} map {version}'
+            sid = m.get('source')
+            if sid not in boundaries:
+                errs.append(f'{where}: source {sid!r} is not a registered boundary publisher')
+            elif sid not in (cov.get('sources') or {}):
+                errs.append(f'{where}: coverage.json carries no sources.{sid} to credit it from')
+            for block in [m] + list(m.get('also') or []):
+                u = urlparse(str(block.get('request') or ''))
+                if u.scheme != 'https' or sid not in boundaries or not host_matches(u.hostname, boundaries[sid]['hosts']):
+                    errs.append(f'{where}: fetched from {block.get("request")!r}, not an https address on a host of its publisher')
+                if not SHA256.match(str(block.get('sha256') or '')):
+                    errs.append(f'{where}: no sha256 of what was fetched')
+                if not FETCHED_AT.match(str(block.get('fetched_at') or '')):
+                    errs.append(f'{where}: no fetched_at')
+            file = str(m.get('file') or '')
+            if file in named:
+                errs.append(f'{where}: {file} is already the map of {named[file]}')
+            named[file] = f'{region} {version}'
+            path = Path(data_dir) / file
+            if not file.startswith('geo/ac/') or not path.is_file():
+                errs.append(f'{where}: its file {file!r} is not there')
+                continue
+            raw = path.read_bytes()
+            try:
+                seats = [g['properties']['no'] for g in json.loads(raw)['objects']['acs']['geometries']]
+            except (ValueError, KeyError, TypeError):
+                errs.append(f'{where}: {file} is not a map of assembly seats')
+                continue
+            if len(raw) != m.get('bytes'):
+                errs.append(f'{where}: {file} is {len(raw)} bytes, the record says {m.get("bytes")}')
+            if sorted(seats) != list(range(1, len(seats) + 1)) or len(seats) != m.get('acs'):
+                errs.append(f'{where}: {file} does not hold seats 1 to {m.get("acs")}, each once')
+            m['_seats'] = {str(n) for n in seats}
+    for p in sorted(geo.glob('*.json')):
+        if p.name != 'coverage.json' and f'geo/ac/{p.name}' not in named:
+            errs.append(f'geo/ac/{p.name}: a map file that {rel} does not record')
+    results = Path(data_dir) / 'results' / 'ac'
+    for p in sorted(results.rglob('*.json')) if results.is_dir() else []:
+        hit = AC_RESULT.match(p.relative_to(results).as_posix())
+        if not hit:
+            continue
+        where = f'results/ac/{p.relative_to(results).as_posix()}'
+        state = checked.get(hit.group(1))
+        if not isinstance(state, dict) or not state.get('maps'):
+            errs.append(f'{where}: a result for a legislature with no recorded map')
+            continue
+        try:
+            doc = json.loads(p.read_bytes())
+        except ValueError:
+            continue  # reported by the walk over every JSON file
+        version = (state.get('cycles') or {}).get(hit.group(2), state.get('current'))
+        if str(doc.get('delimitation', DEFAULT_DELIMITATION)) != str(version):
+            errs.append(f'{where}: held on map {doc.get("delimitation", DEFAULT_DELIMITATION)}, but coverage.json keys '
+                        f'{hit.group(2)} to map {version}')
+        seats = (state['maps'].get(version) or {}).get('_seats')
+        strangers = sorted(set(doc.get('constituencies') or {}) - seats, key=str) if seats is not None else []
+        if strangers:
+            errs.append(f'{where}: seats {strangers[:8]} are not on map {version}')
+    return errs
+
+
 def check(data_dir):
     data_dir = Path(data_dir)
     cycles = real_cycles(data_dir)
@@ -248,6 +367,7 @@ def check(data_dir):
         errs += check_metadata(rel, doc)
         errs += check_retired(rel, raw, cycles)
     errs += check_pages(data_dir.parent)
+    errs += check_boundaries(data_dir)
     return errs
 
 
