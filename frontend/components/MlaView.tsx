@@ -76,7 +76,7 @@ export default function MlaView() {
 
   const hero = page?.hero ?? null;
   const result = hero?.kind === 'result' ? hero : null;
-  const look = result ? partyLook(result.winner.p, page!.parties, page!.symbols, DATA) : null;
+  const look = result ? partyLook(result.winner.p, result.year, page!.parties, page!.symbols, DATA) : null;
   const parent = page?.parent ?? null;
 
   return (

@@ -22,7 +22,9 @@ export type Region = { code: string; name: string; type: 'state' | 'ut'; sourceN
 export type RegionsDoc = { regions: Region[] };
 
 export type Party = { code: string; name: string; colour: string; aliases?: string[]; same_as?: string; wikipedia_link?: string;
-  colour_source?: string; colour_at_source?: string };
+  colour_source?: string; colour_at_source?: string;
+  /* in an election before `year`, this code is the party listed under `code` */
+  before?: { year: number; code: string } };
 export type PartiesDoc = { parties: Party[]; fallback: { code?: string; name: string; colour: string } };
 
 export type SymbolsDoc = { symbols?: Record<string, { file?: string }> };

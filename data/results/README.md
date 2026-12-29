@@ -88,6 +88,12 @@ its own and the page it was taken from: `frontend/lib/parties.test.ts` fails whe
 winner in these files has none, so a new winner is added to `parties.json` (its
 `note_additions` says how) in the change that brings its result.
 
+A party is looked up by its code **and the election's year**
+(`frontend/lib/parties.ts`), because one code names two parties: `JnP` is the Janata
+Party in 1980, 1984 and 1991, and Janasena since 2014. The `before` of its entry in
+`parties.json` holds that rule. The D1 import keeps one name per code, so its `party`
+table says Janasena for `JnP` in every year.
+
 ### `ls/detail/{year}.json` — candidate level
 
 Same keys as `pc/{year}.json`. `c` is the full candidate list, already sorted by

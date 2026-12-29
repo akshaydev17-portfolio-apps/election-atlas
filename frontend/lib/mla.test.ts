@@ -159,13 +159,14 @@ test('every assembly seat of every mapped state links to a Lok Sabha seat its st
 test('a party: registry name and colour, symbol file under the data root; fallback colour outside the registry', () => {
   const parties = readData<PartiesDoc>('parties.json');
   const symbols = readData<SymbolsDoc>('parties-symbols.json');
-  const sp = partyLook('SP', parties, symbols, '/d/');
+  const sp = partyLook('SP', 2022, parties, symbols, '/d/');
   assert.equal(sp.name, parties.parties.find(p => p.code === 'SP')!.name);
   assert.equal(sp.colour, parties.parties.find(p => p.code === 'SP')!.colour);
   const file = symbols.symbols?.SP?.file;
   assert.equal(sp.symbol, file ? '/d/' + file : null);
-  assert.deepEqual(partyLook('ZZZ', parties, symbols, '/d/'), { name: 'ZZZ', colour: parties.fallback.colour, symbol: null });
-  assert.deepEqual(partyLook('ZZZ', null, null, '/d/'), { name: 'ZZZ', colour: '#888', symbol: null });
+  assert.equal(partyLook('JnP', 2024, parties, symbols, '/d/').name, 'Janasena Party');
+  assert.deepEqual(partyLook('ZZZ', 2022, parties, symbols, '/d/'), { name: 'ZZZ', colour: parties.fallback.colour, symbol: null });
+  assert.deepEqual(partyLook('ZZZ', 2022, null, null, '/d/'), { name: 'ZZZ', colour: '#888', symbol: null });
 });
 
 // ── every legislature, and the map each election was held on ─────────────

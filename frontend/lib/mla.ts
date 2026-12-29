@@ -4,6 +4,7 @@
    what the page renders; the page holds no arithmetic of its own. */
 import { DEFAULT_STATE, ECI, fold, notAvailable } from './atlas.ts';
 import { seatKey, type PcTopo } from './mp.ts';
+import { partyAt } from './parties.ts';
 import type { PartiesDoc, RegionsDoc, SymbolsDoc } from './types.ts';
 
 /* results/ac/{state}/{year}-detail.json: every candidate in every assembly seat,
@@ -132,10 +133,10 @@ export function parentSeat(pcno: string, pcTopo: PcTopo | null, state: string): 
   return pc ? { title: pc.ls_seat_name, key: seatKey(pc, state) } : null;
 }
 
-/* A party as the hero shows it: name, colour (the registry's fallback colour for
+/* A party as the hero shows it for an election of `year`: name, colour (the registry's fallback colour for
    a party outside it), and its symbol file when one is listed. */
-export function partyLook(code: string, parties: PartiesDoc | null, symbols: SymbolsDoc | null, dataRoot: string) {
-  const p = parties?.parties.find(x => x.code === code);
+export function partyLook(code: string, year: number, parties: PartiesDoc | null, symbols: SymbolsDoc | null, dataRoot: string) {
+  const p = partyAt(parties?.parties ?? [], code, year);
   const file = symbols?.symbols?.[code]?.file;
   return {
     name: p?.name || code,

@@ -22,6 +22,7 @@ import { DATA, pageURL } from '@/lib/base';
 import { UNOPPOSED_NOTE, cardModel, type Candidate, type CardFoot, type CardHead, type SeatResolved } from '@/lib/card';
 import { seatLink, sharedSeatKeys, type AcTopoDoc } from '@/lib/mla';
 import { memberMatches, regionLeader, seatLabel, sortMinisters, type Sort, type SortKey, type Tense } from '@/lib/national';
+import { partyAt } from '@/lib/parties';
 import {
   DEFAULT_SORT, MEMBER_YEAR, PAGE_SIZE, acCardRows, acMapFor, acMapNotes, aggregateFrom, aggregateStateLevel, beltAsOf,
   beltVoidText, boundaryCredit, cabinetPublisher, cycleAvailable, firstLsYear, latestCycle, lsVoid, lsYearKind,
@@ -55,7 +56,7 @@ type Core = {
   parents: Map<string, string>;
   avail: Availability;
   manifest: Manifest;
-  partyByCode: Map<string, Party>;
+  parties: Party[];
   fallback: { name: string; colour: string };
   symbols: SymbolsDoc;
   stateFeature: GeoFeature;
@@ -169,7 +170,7 @@ async function loadCore(search: string): Promise<{ core: Core } | { fatal: strin
   return {
     core: {
       stateCode, region, regionByCode, parents: parentsOf(regionsDoc.regions), avail, manifest, stateFeature,
-      partyByCode: new Map(partiesDoc.parties.map(p => [p.code, p])),
+      parties: partiesDoc.parties,
       fallback: partiesDoc.fallback,
       symbols: symbolsRes.ok ? symbolsRes.doc : { symbols: {} },
       aspect: (pb[1][0] - pb[0][0]) / Math.max(1e-6, pb[1][1] - pb[0][1]),
@@ -280,8 +281,12 @@ export default function StateView() {
   const lsReq = useRef(0);
   const acReq = useRef(0);
 
-  const colour = useCallback((c: string | null | undefined) =>
-    ((c ? core?.partyByCode.get(c) : undefined) ?? core?.fallback)?.colour ?? 'var(--muted)', [core]);
+  const acDataYear = acData?.year ?? 0, pcDataYear = pcData?.year ?? 0;
+  const colour: PerPanel<(c: string | null | undefined) => string> = useMemo(() => {
+    const at = (year: number) => (c: string | null | undefined) =>
+      (partyAt(core?.parties ?? [], c, year) ?? core?.fallback)?.colour ?? 'var(--muted)';
+    return { ac: at(acDataYear), pc: at(pcDataYear) };
+  }, [core, acDataYear, pcDataYear]);
 
   const focusPanel = useCallback((which: Which, keys: ReadonlySet<string>) =>
     setFocus(f => (f[which] === keys ? f : { ...f, [which]: keys })), []);
@@ -371,13 +376,13 @@ export default function StateView() {
 
   const pcPaint = useMemo(() => new Map((core?.pcShapes ?? []).map(s => {
     const r = pcResolved.resolved.get(s.key);
-    return [s.key, seatPaint(r?.p, r, effTense, sel.pc, colour)];
-  })), [core, pcResolved, effTense, sel.pc, colour]);
+    return [s.key, seatPaint(r?.p, r, effTense, sel.pc, colour.pc)];
+  })), [core, pcResolved, effTense, sel.pc, colour.pc]);
   /* The assembly map on the page: the shown election's own map when it was held
      on an earlier one, else the current map. */
   const acShown = useMemo(() => (core?.acShapes ? acData?.earlier?.shapes ?? core.acShapes : null), [core, acData]);
   const acPaint = useMemo(() => new Map((acShown ?? []).map(s =>
-    [s.key, seatPaint(acData?.acRows[s.key]?.p, null, effTense, sel.ac, colour)])), [acShown, acData, effTense, sel.ac, colour]);
+    [s.key, seatPaint(acData?.acRows[s.key]?.p, null, effTense, sel.ac, colour.ac)])), [acShown, acData, effTense, sel.ac, colour.ac]);
 
   const partySeats: PerPanel<Map<string, string[]>> = useMemo(() => ({
     pc: seatsByParty(new Map([...pcResolved.resolved].map(([k, r]) => [k, r.p]))),
@@ -389,8 +394,8 @@ export default function StateView() {
   const wholeFill = useMemo(() => {
     if (pcData?.kind !== 'state') return null;
     const lead = regionLeader(pcData.agg.m);
-    return !lead || (sel.pc.size > 0 && !sel.pc.has(lead)) ? 'var(--paper-2)' : colour(lead);
-  }, [pcData, sel.pc, colour]);
+    return !lead || (sel.pc.size > 0 && !sel.pc.has(lead)) ? 'var(--paper-2)' : colour.pc(lead);
+  }, [pcData, sel.pc, colour.pc]);
 
   const pcAgg = pcData && pcData.kind !== 'missing' ? pcData.agg : null;
   const pcRows = useMemo(() => (pcAgg && pcAgg.m.size
@@ -405,7 +410,7 @@ export default function StateView() {
     if (!uid) return null;
     return (
       <div className="portrait">
-        <div className="face"><Monogram name={winner.n} colour={colour(winner.p)} /></div>
+        <div className="face"><Monogram name={winner.n} colour={colour[which](winner.p)} /></div>
         <OfficialPhotoLink house="ls" mpsno={core.lsMembers[uid]?.mpsno} />
       </div>
     );
@@ -427,7 +432,7 @@ export default function StateView() {
     });
     if (!model.show) { card.current?.hide(); return; }
     card.current?.show(
-      <SeatCardBody head={model.head} foot={model.foot} colour={colour}
+      <SeatCardBody head={model.head} foot={model.foot} colour={colour[which]}
         face={model.head.kind === 'result' ? faceFor(which, key, model.head.winner) : null} />, x, y);
   }, [core, acShown, acData, pcData, pcResolved, effTense, colour, faceFor]);
 
@@ -455,7 +460,7 @@ export default function StateView() {
     sort: sort[which],
     page: page[which],
     sel: sel[which],
-    colour,
+    colour: colour[which],
     onSort: (key: SortKey) => {
       setSort(s => ({ ...s, [which]: s[which].key === key ? { key, dir: s[which].dir === -1 ? 1 : -1 } : { key, dir: -1 } }));
       setPage(p => ({ ...p, [which]: 0 }));
@@ -612,7 +617,7 @@ export default function StateView() {
               regionName={name} cycle={acData?.year ?? null} tense={effTense}
               doc={acData ? acData.cabinet[effTense] : null}
               publisher={core ? cabinetPublisher(core.stateCode, name, CMO_UP) : ''}
-              colour={colour} symbolFor={symbolFor}
+              colour={colour.ac} symbolFor={symbolFor}
             />
           </section>
 

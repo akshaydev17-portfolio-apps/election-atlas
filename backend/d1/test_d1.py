@@ -98,6 +98,14 @@ class RoundTrip(unittest.TestCase):
             self.assertEqual(set(export.compare(files, data).values()), {'bytes'})
 
 
+class OneNamePerPartyCode(unittest.TestCase):
+    def test_a_code_two_parties_used_keeps_its_own_entry(self):
+        model = ingest.Model(ingest.Inputs(REPO / 'data'))
+        for day in (1, 2):
+            model.party('JnP', day)
+        self.assertEqual([(r['code'], r['name']) for r in model.rows['party'].values()], [('JnP', 'Janasena Party')])
+
+
 class NoControlCharacterInAName(unittest.TestCase):
     """A name the import writes holds no control character: the import stops,
     names the row, and writes nothing."""

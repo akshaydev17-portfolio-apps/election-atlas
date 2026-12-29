@@ -1,6 +1,7 @@
 /* The national page's arithmetic: every figure it shows is derived here from the
    published counts, in one pass, with no state. The page holds the inputs (year,
    tense, query, sort) and renders what these return. */
+import { partyAt } from './parties.ts';
 import { resolveSeat } from './stands.ts';
 import type { ByeDoc, Minister, Party, PcYearDoc, StateYearDoc } from './types.ts';
 
@@ -114,12 +115,11 @@ const norm = (s: string | undefined | null) => (s || '').toLowerCase();
 
 /* A party matches a query on its code, name or any alias; a party outside the
    vocabulary matches on its code. An empty query matches everything. */
-export function partyMatches(query: string, code: string, partyByCode: Map<string, Party>): boolean {
+export function partyMatches(query: string, code: string, year: number, parties: readonly Party[]): boolean {
   if (!query) return true;
   const q = norm(query);
-  const p = partyByCode.get(code);
-  if (p) return [p.code, p.name, ...(p.aliases || [])].some(t => norm(t).includes(q));
-  return norm(code).includes(q);
+  const p = partyAt(parties, code, year);
+  return [code, p?.code, p?.name, ...(p?.aliases || [])].some(t => norm(t).includes(q));
 }
 
 export function memberMatches(query: string, m: Minister): boolean {

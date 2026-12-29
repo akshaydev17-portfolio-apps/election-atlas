@@ -452,7 +452,10 @@ def party_code_map(parties_doc, eci_lists):
     else the ECI abbreviation (the term's own report first), else the printed text verbatim."""
     by_norm = {"independent": "IND", "ind": "IND"}
     for p in parties_doc["parties"]:
-        for k in [p["code"], p["name"], *p.get("aliases", [])]:
+        if "aliases" not in p:
+            continue        # an entry with no aliases names and colours a code the results already
+                            # carry; no spelling resolves to it, so adding one re-codes nothing
+        for k in [p["code"], p["name"], *p["aliases"]]:
             by_norm.setdefault(norm_party(k), p["code"])
 
     def code_for(printed, year):

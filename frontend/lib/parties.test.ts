@@ -4,8 +4,10 @@
    Run: npm run test:lib (over the exported results, as CI lays them out). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { aggregateStates, partyMatches } from './national.ts';
+import { partyAt } from './parties.ts';
 import { dataFiles, readData } from './testData.ts';
-import type { PartiesDoc } from './types.ts';
+import type { PartiesDoc, StateYearDoc } from './types.ts';
 
 const doc = readData<PartiesDoc>('parties.json');
 const byCode = new Map(doc.parties.map(p => [p.code, p]));
@@ -34,12 +36,15 @@ type ResultDoc = {
   seats?: { st?: string; general?: Seat; events?: { winner?: Seat | null }[] }[];
 };
 const winners = new Map<string, string>();          // code -> the first file it wins in
-const together = new Map<string, Set<string>>();     // file and state -> codes
+const together = new Map<string, Set<string>>();     // file and state -> the entries those codes are read as
+const unlisted = new Set<string>();
 const won = (code: string | undefined, file: string, group: string) => {
   if (!code) return;
   if (!winners.has(code)) winners.set(code, file);
+  const party = partyAt(doc.parties, code, Number(/(\d{4})\.json$/.exec(file)![1]));
+  if (!party) { unlisted.add(`${code} (${file})`); return; }
   const key = `${file} ${group}`;
-  together.set(key, (together.get(key) ?? new Set()).add(code));
+  together.set(key, (together.get(key) ?? new Set()).add(party.code));
 };
 const files = dataFiles('results').filter(f => !f.endsWith('-detail.json'));
 for (const file of files) {
@@ -60,8 +65,7 @@ test('the results were read: assembly and Lok Sabha files, and parties that won 
 });
 
 test('every party that won a seat has an entry in the party list', () => {
-  const missing = [...winners].filter(([code]) => !byCode.has(code)).map(([code, file]) => `${code} (${file})`);
-  assert.deepEqual(missing, [], 'add each to data/parties.json with its colour and source, as note_additions describes');
+  assert.deepEqual([...unlisted], [], 'add each to data/parties.json with its colour and source, as note_additions describes');
 });
 
 test('no party that won a seat is drawn in the fallback grey', () => {
@@ -73,12 +77,40 @@ test('no party that won a seat is drawn in the fallback grey', () => {
 test('parties that won seats in one state at one election can be told apart', () => {
   const close = new Set<string>();
   for (const codes of together.values()) {
-    const known = [...codes].filter(c => byCode.has(c)).sort();
+    const known = [...codes].sort();
     for (const a of known) for (const b of known) {
       if (a < b && !sameParty(a, b) && deltaE(byCode.get(a)!.colour, byCode.get(b)!.colour) < APART) close.add(`${a} ${b}`);
     }
   }
   assert.deepEqual([...close], []);
+});
+
+/* The result files print codes, not names, so a code that changed its party shows
+   only in who won where and when; the committed files were read for that by hand on
+   2026-12-30 and JnP was the one found. The Lok Sabha files of 2009 to 2024 are not
+   in this repository and were not read. */
+test('one code names two parties, by the election year: JnP, and no other', () => {
+  assert.deepEqual(doc.parties.filter(p => p.before).map(p => [p.code, p.before]), [['JnP', { year: 2014, code: 'JP' }]]);
+  const look = (year: number) => { const p = partyAt(doc.parties, 'JnP', year)!; return [p.name, p.colour, p.colour_source]; };
+  const entry = (code: string) => { const p = byCode.get(code)!; return [p.name, p.colour, p.colour_source]; };
+  assert.equal(entry('JP')[0], 'Janata Party');
+  assert.equal(entry('JnP')[0], 'Janasena Party');
+  for (const year of [1980, 1984, 1991, 2013]) assert.deepEqual(look(year), entry('JP'), String(year));
+  for (const year of [2014, 2019, 2024]) assert.deepEqual(look(year), entry('JnP'), String(year));
+  assert.equal(partyAt(doc.parties, 'BJP', 1980), byCode.get('BJP'));
+  assert.equal(partyAt(doc.parties, 'ZZZ', 1980), undefined);
+});
+
+test('the party search finds JnP as the Janata Party before 2014 and as Janasena since', () => {
+  for (const year of [1980, 1984, 1991]) {
+    const held = aggregateStates(readData<StateYearDoc>(`results/ls/${year}.json`)).national;
+    assert.ok(held.has('JnP'), `${year} carries the code`);
+    assert.ok(partyMatches('janata party', 'JnP', year, doc.parties) && partyMatches('jnp', 'JnP', year, doc.parties), String(year));
+    assert.ok(!partyMatches('janasena', 'JnP', year, doc.parties), String(year));
+  }
+  for (const year of [2019, 2024]) {
+    assert.ok(partyMatches('janasena', 'JnP', year, doc.parties) && !partyMatches('janata', 'JnP', year, doc.parties), String(year));
+  }
 });
 
 test('a second code of a listed party carries that party\u2019s name and colour', () => {

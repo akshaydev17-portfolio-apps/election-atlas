@@ -18,6 +18,8 @@ import {
   type AcTopo, type DetailDoc, type Gauge, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcGeomProps,
   type PcTopo, type QuestionFilter, type SeatRef, type WorkFilter,
 } from '@/lib/mp';
+import { partyAt } from '@/lib/parties';
+import { MEMBER_YEAR } from '@/lib/state';
 import type { PartiesDoc, RegionsDoc, SymbolsDoc } from '@/lib/types';
 import { Monogram, OfficialPhotoLink } from './Member';
 import { Pager } from './Pager';
@@ -133,7 +135,7 @@ export default function MpView() {
   }, [query]);
 
   const colour = (code: string): string =>
-    data?.parties.parties.find(p => p.code === code)?.colour || data?.parties.fallback?.colour || '#888';
+    partyAt(data?.parties.parties ?? [], code, MEMBER_YEAR)?.colour || data?.parties.fallback?.colour || '#888';
   const symbolSrc = (code: string): string | null => {
     const f = data?.symbols.symbols?.[code]?.file;
     return f ? DATA + f : null;
@@ -207,7 +209,7 @@ export default function MpView() {
                   : <span className="psym" style={{ width: 11, height: 11, borderRadius: 2, background: colour(party), display: 'inline-block' }} />)}
               </span>
               <span className="lbl" id="p-party">
-                {party ? (data?.parties.parties.find(p => p.code === party)?.name || party) : ''}
+                {party ? (partyAt(data?.parties.parties ?? [], party, MEMBER_YEAR)?.name || party) : ''}
               </span>
             </div>
             <p className="name" id="p-name">{member?.nameLine ?? '—'}</p>

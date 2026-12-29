@@ -21,6 +21,7 @@ import {
   memberMatches, nationalRows, partyMatches, portfolioList, regionLeader, resolveSeats, seatLabel,
   seatMaps, sortMinisters, type Aggregate, type Sort, type Tense,
 } from '@/lib/national';
+import { partyAt } from '@/lib/parties';
 import type {
   Availability, ByeDoc, CabinetDoc, Level, Manifest, Minister, PartiesDoc, Party, PcYearDoc, Region, RegionsDoc,
   StateYearDoc, SymbolsDoc,
@@ -40,7 +41,7 @@ type Core = {
   regionByCode: Map<string, Region>;
   parents: Map<string, string>;
   regionBySource: Map<string, string>;
-  partyByCode: Map<string, Party>;
+  parties: Party[];
   fallback: { name: string; colour: string };
   symbols: SymbolsDoc;
   states: GeoFC;
@@ -82,7 +83,7 @@ async function loadCore(): Promise<Core | null> {
     manifest, avail, regionBySource, stateLevel,
     regionByCode: new Map(regionsDoc.regions.map(r => [r.code, r])),
     parents: parentsOf(regionsDoc.regions),
-    partyByCode: new Map(partiesDoc.parties.map(p => [p.code, p])),
+    parties: partiesDoc.parties,
     fallback: partiesDoc.fallback,
     symbols: symbolsRes.ok ? symbolsRes.doc : { symbols: {} },
     states: feature(statesTopo, statesTopo.objects[stateLevel.topologyObject]) as unknown as GeoFC,
@@ -148,8 +149,10 @@ export default function NationalView() {
   const partyQuery = partyInput.trim();
   const minQuery = minInput.trim();
 
-  const colour = useCallback((c: string) => (core?.partyByCode.get(c) ?? core?.fallback)?.colour ?? 'var(--muted)', [core]);
-  const partyName = useCallback((c: string) => (core?.partyByCode.get(c) ?? core?.fallback)?.name ?? c, [core]);
+  const dataYear = data?.year ?? 0;
+  const party = useCallback((c: string) => partyAt(core?.parties ?? [], c, dataYear) ?? core?.fallback, [core, dataYear]);
+  const colour = useCallback((c: string) => party(c)?.colour ?? 'var(--muted)', [party]);
+  const partyName = useCallback((c: string) => party(c)?.name ?? c, [party]);
 
   const selectYear = useCallback(async (c: Core, y: number) => {
     const id = ++request.current;
@@ -189,8 +192,8 @@ export default function NationalView() {
   }, [data]);
   const resolved = useMemo(() => resolveSeats(data?.pc ?? null, data?.bye ?? null, tense), [data, tense]);
   const { standsSeats, deltaByParty } = useMemo(() => seatMaps(data?.pc ?? null, resolved), [data, resolved]);
-  const matches = useCallback((code: string) => partyMatches(partyQuery, code, core?.partyByCode ?? new Map()),
-    [partyQuery, core]);
+  const matches = useCallback((code: string) => partyMatches(partyQuery, code, dataYear, core?.parties ?? []),
+    [partyQuery, core, dataYear]);
   /* In a state-level year each present-day outline reads its own entry, or the
      entry of the state it was part of that year. */
   const unitOf = useMemo(() => {

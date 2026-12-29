@@ -12,7 +12,7 @@ import type { ByeDoc, Party, PcYearDoc, RegionsDoc, StateYearDoc } from './types
 
 const pc2024 = readData<PcYearDoc>('results/ls/pc/2024.json');
 const bye2024 = readData<ByeDoc>('results/ls/byel/2024.json');
-const parties = new Map(readData<{ parties: Party[] }>('parties.json').parties.map(p => [p.code, p]));
+const { parties } = readData<{ parties: Party[] }>('parties.json');
 
 // The file holds every contested seat: 542 in 2024 (Surat was returned unopposed,
 // with no poll), so every count below is the file's, never a typed-in 543.
@@ -76,12 +76,12 @@ test('the table keeps parties that won a seat or polled half a percent, sorted b
 });
 
 test('a party query matches code, name and alias; a party below the cut is said to be below it', () => {
-  assert.ok(partyMatches('congress', 'INC', parties));
-  assert.ok(partyMatches('bharatiya janata', 'BJP', parties));
-  assert.ok(!partyMatches('congress', 'BJP', parties));
-  assert.ok(partyMatches('', 'ANY', parties));
+  assert.ok(partyMatches('congress', 'INC', 2024, parties));
+  assert.ok(partyMatches('bharatiya janata', 'BJP', 2024, parties));
+  assert.ok(!partyMatches('congress', 'BJP', 2024, parties));
+  assert.ok(partyMatches('', 'ANY', 2024, parties));
   const agg = aggregate(pc2024);
-  const none = (code: string) => partyMatches('zzzz-no-party', code, parties);
+  const none = (code: string) => partyMatches('zzzz-no-party', code, 2024, parties);
   assert.equal(belowCutMessage(agg, 'zzzz-no-party', none), 'No party matches your search.');
   assert.match(belowCutMessage(agg, 'X', code => code === 'NOTA'), /^NOTA polled below 0\.5% and won no seats\.$/);
 });

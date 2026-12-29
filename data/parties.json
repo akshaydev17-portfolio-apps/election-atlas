@@ -559,7 +559,7 @@
     {
       "code": "INCU",
       "name": "Indian National Congress (U)",
-      "colour": "#7777FF",
+      "colour": "#8C7AFF",
       "colour_at_source": "#7777FF",
       "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/I",
       "wikipedia_link": "https://en.wikipedia.org/wiki/Indian_National_Congress_(U)"
@@ -671,6 +671,10 @@
     {
       "code": "JnP",
       "name": "Janasena Party",
+      "before": {
+        "year": 2014,
+        "code": "JP"
+      },
       "colour": "#E8232A",
       "colour_at_source": "#e8232a",
       "colour_source": "https://en.wikipedia.org/wiki/Module:Political_party/J",
@@ -1280,5 +1284,5 @@
     "colour": "#B0BEC5"
   },
   "note_colour": "Colours are display colours, tuned for the map rather than copied from party flags: each party keeps its real-world hue family, but lightness and hue are pulled apart where two parties that actually border each other on the map would otherwise read as one fill. Tuned against the derived map adjacency graph and scored with CIE Lab deltaE. Where a pair cannot be separated without destroying a party's identity (BJP saffron vs DMK red on the Karnataka-Tamil Nadu border), the page resolves it with the centroid label instead of with colour: colour is never the only channel.",
-  "note_additions": "Every party that has won a seat in the atlas's results has an entry: the test frontend/lib/parties.test.ts fails otherwise. The 128 entries added on 2026-12-30 carry no aliases: the harvesters resolve a party's spellings only to an entry that lists aliases, so these name and colour the codes the results already carry and re-code nothing. 12 of them are a second code that some results use for a party already listed: `same_as` names that party's entry, and the name, colour and link are its own. Each of the other 116 records where its colour comes from: `colour_source` is the page read on 2026-12-30 and `colour_at_source` the colour that page gives the party, as written there. The source is Wikipedia's own table of party colours (Module:Political party) for 110, and for the 6 parties that table does not hold (JDG, KCP, LJK, MPVC, NYMK, RSVA) a Wikipedia page that shows the party in a colour. No colour was read from a party's own flag, logo or site. `colour` is the colour at the source, except where the party wins seats in the same state and the same election as another party whose colour is closer than CIE Lab deltaE 17.5 (the closest such pair the list held before was CPI and SP, at 17.6), or sits that close to the fallback grey or the grey of independents: there it is moved in lightness and hue by the smallest step that works, which is so for 18 entries, and `colour` then differs from `colour_at_source`. Where a party has no page of its own, `wikipedia_link` is the page that names it."
+  "note_additions": "Every party that has won a seat in the atlas's results has an entry: the test frontend/lib/parties.test.ts fails otherwise. The 128 entries added on 2026-12-30 carry no aliases: the harvesters resolve a party's spellings only to an entry that lists aliases, so these name and colour the codes the results already carry and re-code nothing. 12 of them are a second code that some results use for a party already listed: `same_as` names that party's entry, and the name, colour and link are its own. Each of the other 116 records where its colour comes from: `colour_source` is the page read on 2026-12-30 and `colour_at_source` the colour that page gives the party, as written there. The source is Wikipedia's own table of party colours (Module:Political party) for 110, and for the 6 parties that table does not hold (JDG, KCP, LJK, MPVC, NYMK, RSVA) a Wikipedia page that shows the party in a colour. No colour was read from a party's own flag, logo or site. `colour` is the colour at the source, except where the party wins seats in the same state and the same election as another party whose colour is closer than CIE Lab deltaE 17.5 (the closest such pair the list held before was CPI and SP, at 17.6), or sits that close to the fallback grey or the grey of independents: there it is moved in lightness and hue by the smallest step that works, which is so for 19 entries, and `colour` then differs from `colour_at_source`. Where a party has no page of its own, `wikipedia_link` is the page that names it. One code names two parties: the results of 1980, 1984 and 1991 print `JnP` for the Janata Party, those of 2014 and later for Janasena, founded in 2014. No published result is re-coded for it. The entry `JnP` is Janasena, and its `before` says that in an election before `year` the code is read as the party of the entry `code`, `JP`, with that entry's name, colour and source; the pages look a party up by code and election year (frontend/lib/parties.ts). The database's party table holds one name for a code, so there `JnP` is Janasena for every year. The Lok Sabha files of 2009 to 2024 are not in this repository: whether another code changes its party in them is not checked here."
 }
