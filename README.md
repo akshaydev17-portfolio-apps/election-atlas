@@ -114,7 +114,11 @@ The names are the live ones plus `-preprod`, and before any workflow touches a d
 bucket, or deploys, it runs `portfolio-app check-env`
 (`akshaydev17-portfolio-apps/my-skills-package`), which refuses the config if the twin
 could reach anything live: a route off the pre-prod host or on a path the live Worker does not
-have, a public address, a cron, or the live database, bucket, site-shell or switch store. The workflows read
+have, a public address, a cron, or the live database, bucket, site-shell or switch store. It also
+refuses a database with no entry in `preprod/contact-columns.json`, which declares the columns that
+hold a person's email address, for the copy to replace with placeholders. The atlas stores none, so
+its list is empty; a migration that adds such a column declares it there, and the `seed` and
+`migrate` steps then need the tool's `preprod-owner-email` input too. The workflows read
 each environment's database and bucket names from the config (`backend/worker_config.py`) and
 never write one in a step. `docs/adr/0001-pre-prod-twin-on-the-shared-pre-prod-host.md` records the decisions, what
 the tests show and what only the first real runs can;
@@ -518,7 +522,10 @@ comment counts as one; it skips test files and `fixtures/` directories.
 
 **Turning a switch** is the tool's `flags on` and `flags off`, run by hand against one
 environment's store; no workflow here reads or writes a store (`backend/test_workflows.py` holds
-that). Turning a switch on in live needs the owner's recorded word, like a release.
+that). Turning a switch on in live needs the owner's recorded word, like a release, and a check
+recorded on pre-prod with that switch on, for the commit live is running. No workflow here records
+one: it is made by hand with `flags record-check` (the tool's README, "The recorded check before a
+switch goes on in live").
 
 **The release-notes page** is public, like the rest of the atlas, and sits under the atlas's own
 path: no route was added. The page is built with the line "No release notes yet."
@@ -661,6 +668,11 @@ so from a checkout of that repository at the tag the `uses:` lines in `.github/w
 `node <that checkout>/packages/portfolio-app/skills/portfolio-app/scripts/portfolio-app.mjs`, with
 `--clone <this checkout>` when run from elsewhere. It uses the narrow deploy token, from
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` or the owner's keychain.
+
+For a broken release, add `--broken "<what broke>" --seen <what showed it> --by <name>` to both commands.
+Once the Worker is back, the command then also switches off, in live, every switch that was not on
+when that version was last live, records the rollback, and prints the report the owner is owed.
+Without them a rollback changes no switch.
 
 What the rollback checks: that Cloudflare still holds a version of `election-atlas` tagged with
 that commit among the Worker's 100 newest. If it does not, it changes nothing and exits 2; if the
