@@ -194,9 +194,11 @@ jobs:
       # drawing its own seat, in every state an address that names no seat
       # saying so and listing the state's seats, and each renamed address
       # opening its seat. Then the sweep against broken stand-ins (it must fail
-      # on each) and a stand-in sign-in gate (the service token must reach the
-      # base URL's host and no other). deploy.yml runs the same sweep against
-      # pre-prod after every deploy there (README, "The MP page sweep").
+      # on each), a stand-in sign-in gate (the service token must reach the
+      # base URL's host and no other) and stand-ins for a refusal before that
+      # gate, and the gate probe against the same. deploy.yml runs the same
+      # sweep against pre-prod after every deploy there (README, "The MP page
+      # sweep").
       - name: Frontend — MP page sweep over the assembled site, and the sweep's own tests
         working-directory: frontend
         env:
