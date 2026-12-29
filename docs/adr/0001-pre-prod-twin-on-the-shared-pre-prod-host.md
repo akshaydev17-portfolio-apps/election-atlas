@@ -20,8 +20,8 @@ on 2026-12-28:
 - each app's pre-prod Worker, database and bucket are the live names plus `-preprod`;
 - the shared parts (the names, the config check, the access check, the migration step) live in
   the `portfolio-app` tool in `akshaydev17-portfolio-apps/my-skills-package` and reach a workflow
-  as actions. They were taken at the moving tag `v1` when this was written; the workflows now
-  name one exact version, `@v1.0.0`, the same commit (ADR 0003).
+  as actions. They were taken at the moving tag `v1` when this was written; ADR 0003
+  replaced that with one exact version.
 
 `site-themes` went first (its ADR 0001): the Worker `site-shell-preprod` holds the pre-prod
 hostname as a Custom Domain and composes every app's pre-prod pages, with a PRE-PROD ribbon.

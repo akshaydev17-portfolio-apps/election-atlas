@@ -118,7 +118,7 @@ never write one in a step. `docs/adr/0001-pre-prod-twin-on-the-shared-pre-prod-h
 the tests show and what only the first real runs can;
 `docs/adr/0002-a-merge-deploys-to-pre-prod-only-a-release-promotes-the-commit.md` does the same for the release path.
 
-Every workflow takes the tool's actions at one exact version, `@v1.0.0`, never at a moving tag,
+Every workflow takes the tool's actions at one exact version (`@vX.Y.Z`, the same on every `uses:` line), never at a moving tag,
 and `.github/dependabot.yml` has Dependabot open a pull request when a newer version is cut.
 That pull request is a change like any other: its merge deploys to pre-prod, and the live site
 waits for a release. `docs/adr/0003-the-tools-actions-are-pinned-to-one-exact-version.md` records this.
@@ -522,7 +522,7 @@ in. No workflow checks that someone looked.
 What the run checks, in this order, stopping at the first that fails:
 
 1. **Guard.** The run is on `main`, `sha` is a full commit sha, and the deploy secrets are set.
-2. **The release gate** (`portfolio-app release-gate`, the tool's action at `v1.0.0`), before
+2. **The release gate** (`portfolio-app release-gate`, run as the tool's action), before
    any file of the commit is run. All three must hold, each read at that moment: the commit is on `main`;
    GitHub's newest `preprod` deployment of that commit succeeded; Cloudflare says
    `election-atlas-preprod` is running that commit now. A commit pre-prod is not running is
@@ -550,7 +550,7 @@ portfolio-app rollback --env production --to <the same sha> --apply
 ```
 
 `portfolio-app` is the tool in `akshaydev17-portfolio-apps/my-skills-package`; it is not on npm,
-so from a checkout of that repository at `v1.0.0`, the version the workflows pin, it is
+so from a checkout of that repository at the tag the `uses:` lines in `.github/workflows/deploy.yml` name, it is
 `node <that checkout>/packages/portfolio-app/skills/portfolio-app/scripts/portfolio-app.mjs`, with
 `--clone <this checkout>` when run from elsewhere. It uses the narrow deploy token, from
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` or the owner's keychain.
