@@ -53,10 +53,20 @@ names commit `39c475ecc4457c8918d89682534ec841cdb868ed`, the commit the moving `
      still arrive as one pull request at a time; after that one is merged or closed, the next
      can open on any later day, not only a week on.
 
-4. **An upgrade is a pull request in this repository.** Merged, it deploys to pre-prod like any
+4. **A new version of the tool is offered without Dependabot's wait; other actions keep it.**
+   With no `cooldown` block Dependabot holds any new version back until it is 3 days old
+   (GitHub's options reference: "even when `cooldown` is not configured"). That is why the
+   tool's `v2.0.0`, minutes old, was found and not offered. The block has a `cooldown` with
+   `exclude` naming `akshaydev17-portfolio-apps/my-skills-package`, so the tool's next version
+   is offered by the first daily check after it is cut, and `default-days: 3`, so every other
+   action waits as before. The `3` has to be written: in `site-themes`, a `cooldown` with
+   `exclude` alone made GitHub give the job `"default-days":0`, and `actions/checkout` was
+   checked with "cooldown days 0" (Dependabot run 52488442383 there, 2026-12-29).
+
+5. **An upgrade is a pull request in this repository.** Merged, it deploys to pre-prod like any
    other change (ADR 0002), and the live site gets it only by a release.
 
-5. **This change does not move to version 2.** `v2.0.0` is a major version: the tool's README
+6. **This change does not move to version 2.** `v2.0.0` is a major version: the tool's README
    ("Moving an app from version 1 to version 2") says what an app needs first. That move is its
    own later change here, with the feature-switch step.
 
@@ -64,7 +74,7 @@ names commit `39c475ecc4457c8918d89682534ec841cdb868ed`, the commit the moving `
 
 - The code of the tool that runs here changes only when a line in this repository changes.
 - **Dependabot's first pull request will propose `v2.0.0`**, since that tag already exists. It
-  is not to be merged as an ordinary bump: decision 5 applies. It can be closed, or left open
+  is not to be merged as an ordinary bump: decision 6 applies. It can be closed, or left open
   until the version 2 change replaces it.
 - The updater covers every action the workflows use, not the tool's alone. `actions/checkout`,
   `actions/setup-node` and `actions/setup-python` are named at a major tag (`@v4`, `@v5`), so
@@ -79,15 +89,20 @@ names commit `39c475ecc4457c8918d89682534ec841cdb868ed`, the commit the moving `
   a mix of versions fails; a Dependabot pull request that raises every line passes without an
   edit to the test. It does not stop a major version: that is read by a person, on the pull
   request and on pre-prod.
-- The same file holds the Dependabot file to decision 3: one daily block, and a group that
-  takes every action the workflows use except the tool's six. It applies the documented rule
-  for a group's patterns to the names; it does not run Dependabot.
+- The same file holds the Dependabot file to decisions 3 and 4: one daily block, a group that
+  takes every action the workflows use except the tool's six, and a cooldown of 3 days that
+  excludes the tool and nothing else. It applies the documented rule for a pattern to the
+  names; it does not run Dependabot.
 
 ## What was checked, and what was not
 
 - Read from GitHub's API: `v1.0.0` is an annotated tag whose commit is `39c475e…`, the commit of
   the lightweight tag `v1`.
 - The workflow tests pass with the new lines.
+- **Observed elsewhere, not here:** the cooldown exclusion. In `site-themes`, with the same
+  `cooldown` lines, Dependabot opened the tool's upgrade from 1.0.0 to 2.0.0 (run 52488442383).
+  Before this file had the block, the updater run locally against it found `v2.0.0` and said
+  "All versions are in cooldown period".
 - **Not observed:** any Dependabot run against this repository. Whether it opens the pull
   request, groups the eleven lines into one, and offers `v2.0.0` rather than a moving tag is
   what the tool's `RELEASING.md` reads from Dependabot's source; the first pull request here is

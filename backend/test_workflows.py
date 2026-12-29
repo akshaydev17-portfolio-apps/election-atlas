@@ -449,8 +449,17 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
         tools = {uses for uses in used if uses.startswith(TOOL)}
         self.assertEqual(len(tools), 6)
         self.assertGreaterEqual(len(used - tools), 3)
+        cooldown = block['cooldown']
+        self.assertEqual(sorted(cooldown), ['default-days', 'exclude'])
+        # written out: a cooldown block without it was seen to leave no action any wait at all
+        self.assertEqual(cooldown['default-days'], 3)
+
+        def waits(name):
+            return not any(fnmatch.fnmatchcase(name, pattern) for pattern in cooldown['exclude'])
         for uses in sorted(used):
             owner, repo, *path = uses.split('/')
+            with self.subTest(uses):
+                self.assertEqual(waits(f'{owner}/{repo}'), uses not in tools, 'a new version of the tool, and of nothing else, is offered without the wait')
             # Dependabot names an action by its repository; the name with the directory is held to the same answer
             for name in (f'{owner}/{repo}', uses):
                 with self.subTest(name):
