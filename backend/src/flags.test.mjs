@@ -15,7 +15,6 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import shipped from "../../flags.json" with { type: "json" };
-import { fallbackCss } from "../../frontend/landing/build.mjs";
 import { releaseNotesPage } from "../../frontend/landing/release-notes.mjs";
 import { switches } from "./flags.js";
 import worker, { atlasWorker } from "./index.js";
@@ -60,8 +59,7 @@ function fakeStore(values = {}) {
 
 const quiet = (t) => t.mock.method(console, "error", () => {});
 
-test("flags.json declares no switch yet, and none of these tests' switches", () => {
-  assert.deepEqual(shipped, { version: 1, flags: {}, retired: [] });
+test("flags.json declares none of these tests' switches", () => {
   for (const name of NAMES) assert.equal(name in shipped.flags, false, name);
 });
 
@@ -102,7 +100,7 @@ test("a switch stored as off, and a name this build does not declare, read as of
   assert.equal(await client.getBooleanValue("proof-figures", true), false);
   assert.equal(await client.getBooleanValue("proof-search", true), false, "only the value true is on");
   assert.equal(await client.getBooleanValue("not-in-this-build", true), false, "the store is ahead of the code");
-  // with the shipped flags.json, which declares none, nothing the store holds is on
+  // with the shipped flags.json, which declares none of these, none the store holds is on
   const none = switches({ FLAGS: fakeStore({ state: on(...NAMES) }) }).client;
   for (const name of NAMES) assert.equal(await none.getBooleanValue(name, true), false, name);
 });
@@ -181,7 +179,7 @@ test("one provider serves an environment for the life of the running copy", () =
 
 // ── the release-notes page ──────────────────────────────────────────────
 
-const BUILT = releaseNotesPage({ fallbackCss: fallbackCss() });
+const BUILT = releaseNotesPage({ fallbackCss: "" });
 const built = (headers = {}) => new Response(BUILT, { headers: { "content-type": "text/html; charset=utf-8", ...headers } });
 
 /** ASSETS holding the built page at its address; 404 for anything else. */

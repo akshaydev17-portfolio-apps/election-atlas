@@ -414,10 +414,6 @@ test('country list: India\'s card, search by alias, and the page in the address'
   assert.deepEqual(problems, []);
 });
 
-/* Without site-shell (the static export served as built: site-shell down, or
-   unbound), no theme reaches the page. It must still draw in Classic Light from
-   the :where(:root) fallback block, pin no theme, and leave the picker an empty
-   element, with no error (the page tests above already cover errors). */
 test('release notes: the link at the foot of the country list opens the page, and its own link leads back', async () => {
   const { page, problems } = await openPage('/elections/', '.card');
   await Promise.all([page.waitForNavigation(), page.click('footer.foot a[href="/elections/release-notes/"]')]);
@@ -430,6 +426,10 @@ test('release notes: the link at the foot of the country list opens the page, an
   await page.close();
 });
 
+/* Without site-shell (the static export served as built: site-shell down, or
+   unbound), no theme reaches the page. It must still draw in Classic Light from
+   the :where(:root) fallback block, pin no theme, and leave the picker an empty
+   element, with no error (the page tests above already cover errors). */
 test('no site-shell: the page draws in Classic Light from the fallback block', { skip: !!siteThemes && 'site-shell composes this run' }, async () => {
   const page = await browser.newPage();
   await page.goto(`${origin}/elections/india/?y=2024`, { waitUntil: 'networkidle0' });
