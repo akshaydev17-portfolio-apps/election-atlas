@@ -11,7 +11,9 @@ name: CI
 # browser smoke again, composed; the pre-prod twin with the pre-prod site-shell
 # too), and the Worker config's pre-prod environment (it must share nothing
 # with the live Worker). The tests need no Cloudflare
-# access; on a push to main that passes them, deploy.yml, which does, is called
+# access. A pull request also asks pre-prod's sign-in gate, with no token, whether
+# it lets the sweep's browser through from a runner (frontend/sweep/gate-probe.mjs).
+# On a push to main that passes the tests, deploy.yml, which does need access, is called
 # for pre-prod, and for pre-prod only. The live site is deployed by release.yml,
 # which is started by hand with the commit to release; nothing here reaches it.
 
@@ -196,6 +198,26 @@ jobs:
           SMOKE_DIST: ${{ github.workspace }}/dist
           CHROME_PATH: /usr/bin/google-chrome
         run: npm run test:sweep
+
+      # Pull requests only, and with no token and no secret: is the sweep's
+      # browser let through Cloudflare to pre-prod's sign-in gate from a GitHub
+      # runner? It asks the first state page of pre-prod once as a plain request,
+      # once as the browser with Chrome's own user agent and once as the sweep
+      # opens every page, and reads only the first answer (the redirect to the
+      # sign-in page is not followed). The gate's redirect is the answer wanted:
+      # the request passed all that Cloudflare runs in front of the gate. It
+      # fails when the sweep's browser is refused before the gate, as the first
+      # pre-prod deploy's sweep was at its first page (run 52411564350), or is
+      # answered with no sign-in asked; a host that gives no answer fails
+      # nothing. It cannot show what the gate makes of the service token: only
+      # the pre-prod deploy has it. Each client's answer goes to the job summary.
+      - name: Frontend — the sweep's browser reaches pre-prod's sign-in gate from this runner (no token)
+        if: github.event_name == 'pull_request'
+        working-directory: frontend
+        timeout-minutes: 5
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: npm run probe:gate -- https://preprod.akshayprabhakant.com --summary "$GITHUB_STEP_SUMMARY"
 
       # The Worker against the real site-shell, in local workerd (no account),
       # over the assembled site in dist/: every page composed byte for byte, the

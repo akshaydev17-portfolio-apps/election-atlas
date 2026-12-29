@@ -668,6 +668,39 @@ class TheServiceToken(unittest.TestCase):
                          'one command for both environments, which itself waits for a file not served yet')
 
 
+class APullRequestAsksTheGateWithNoToken(unittest.TestCase):
+    """A pull request asks pre-prod's sign-in gate whether it lets the sweep's
+    browser through from a GitHub runner (frontend/sweep/gate-probe.mjs). It is
+    handed no secret and its job runs in no GitHub environment, so a pull request
+    never holds the service token and never makes a preprod deployment record."""
+
+    def probe(self):
+        found = [(name, job_name, job, step) for name in WITH_STEPS for job_name, job, step in steps(name)
+                 if any('probe:gate' in words for words in commands(step.get('run', '')))]
+        self.assertEqual([(name, job_name) for name, job_name, _, _ in found], [('ci.yml', 'test')], "one step, among the pull request's tests")
+        return found[0][2], found[0][3]
+
+    def test_it_asks_pre_prod_on_pull_requests_only_with_no_secret_and_in_no_environment(self):
+        job, step = self.probe()
+        self.assertEqual(step['if'], "github.event_name == 'pull_request'", 'a push to main is never kept from its pre-prod deploy by it')
+        self.assertNotIn('environment', job)
+        self.assertEqual(sorted(step['env']), ['CHROME_PATH'], 'no token: the question is what the gate answers a client that has none')
+        self.assertEqual(step['working-directory'], 'frontend')
+        preprod = 'https://preprod.' + jobs('deploy.yml')['deploy']['env']['DOMAIN']
+        self.assertEqual(commands(step['run']), [['npm', 'run', 'probe:gate', '--', preprod, '--summary', '$GITHUB_STEP_SUMMARY']],
+                         "one command, so its exit code is the step's")
+
+    def test_a_refused_browser_fails_the_pull_request_and_a_hung_probe_ends(self):
+        _, step = self.probe()
+        self.assertNotIn('continue-on-error', step)
+        self.assertIn('timeout-minutes', step)
+
+    def test_it_runs_once_the_browser_library_is_installed(self):
+        job, step = self.probe()
+        installs = index('ci.yml', 'test', lambda s: ['npm', 'ci'] in commands(s.get('run', '')))
+        self.assertLess(installs, job['steps'].index(step))
+
+
 class TheSweepDecidesWhetherAPreProdDeploySucceeded(unittest.TestCase):
     """The MP page sweep runs in the job that deploys pre-prod, after the pages are
     up, and nothing softens its failure. That job is the one in the GitHub

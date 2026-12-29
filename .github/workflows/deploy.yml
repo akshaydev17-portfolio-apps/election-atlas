@@ -69,7 +69,13 @@ name: Deploy
 #     no seat does not say so, or a renamed address no longer opens its seat.
 #     It writes what the pages show, counted over the whole run and per state,
 #     to the job summary; a section still empty (no fund record, no Parliament
-#     record) is counted there and fails nothing.
+#     record) is counted there and fails nothing. The browser names itself
+#     "election-atlas-sweep/1", as the two checks of step 10 name themselves.
+#     When the host answers a page 401 or 403 the sweep stops and writes, here
+#     and in the job summary, who refused it: the request, the answer's status
+#     and cf-ray, cf-mitigated and server headers, what its body says, and what
+#     the same address answers a plain request (README, "The MP page sweep",
+#     says how to read them). No value of the token is printed.
 #     The job is the one that makes GitHub's preprod deployment record, so a
 #     failed sweep leaves that record at "failure" and the release gate (step 2
 #     of a later release) refuses the commit: the gate passes only on a newest
@@ -452,6 +458,8 @@ jobs:
       # state pages, 543 seat links, 543 pages each drawing its own seat. A
       # section with nothing collected yet is counted in the job summary and
       # fails nothing. At most 4 pages are open at a time, in one browser profile.
+      # A page answered 401 or 403 stops it with the answer printed in full (who
+      # refused it, read from its headers and body), in the log and the summary.
       # No `continue-on-error` and nothing after it: when it fails, the job fails,
       # GitHub's preprod deployment record of this commit ends in "failure", and
       # the release gate refuses the commit until a later pre-prod deploy of it

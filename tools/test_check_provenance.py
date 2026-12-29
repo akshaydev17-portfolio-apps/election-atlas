@@ -311,8 +311,9 @@ class NotYetServed(unittest.TestCase):
         errs, sleeps, printed = self.fetch()
         self.assertEqual((errs, sleeps), ([], []))
         self.assertEqual(self.hits, dict.fromkeys(self.files, 1))
-        self.assertIn('remote: fetched 3 of 3 files', printed)
-        self.assertNotIn('404', printed)
+        # The one line, whole: it ends in the host's address, whose port is any number
+        # (40485, once), so the digits 404 in it say nothing of a file answered 404.
+        self.assertEqual(printed, f'remote: fetched 3 of 3 files from {self.base}\n')
 
     def test_a_file_answered_404_at_first_is_asked_again_until_it_answers(self):
         late = 'data/results/ls/pc/2024.json'

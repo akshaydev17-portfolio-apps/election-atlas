@@ -1,7 +1,8 @@
 // Stand-in deployments for the sweep's tests: the assembled site served from a
 // directory the way the Worker's asset layer serves it (a directory URL serves its
-// index.html), optionally behind a stand-in for the Access sign-in gate, and
-// optionally with some answers replaced, to break one thing at a time.
+// index.html), optionally behind a stand-in for the Access sign-in gate, optionally
+// with a stand-in for Cloudflare's edge in front of that gate, and optionally with
+// some answers replaced, to break one thing at a time.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
@@ -20,15 +21,23 @@ const TYPES = {
  *                    { drop: true } to close the connection without an answer, or null
  *   gate           → { headers, login }: a request must carry exactly these headers,
  *                    or it is redirected to `login`, as Access redirects to its sign-in
+ *   edge({ path, headers })
+ *                  → { status, headers, body } to answer with before the gate is
+ *                    asked, as Cloudflare answers a client it refuses, or null
  *
  * Returns { origin, seen, close }: `seen` is every request's { path, headers }.
  */
-export async function standIn(root, { replace = () => null, gate = null } = {}) {
+export async function standIn(root, { replace = () => null, gate = null, edge = () => null } = {}) {
   root = normalize(root);
   const seen = [];
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
     seen.push({ path: url.pathname + url.search, headers: req.headers });
+    const refused = edge({ path: url.pathname + url.search, headers: req.headers });
+    if (refused) {
+      res.writeHead(refused.status, { 'content-type': 'text/html; charset=UTF-8', ...refused.headers }).end(refused.body ?? '');
+      return;
+    }
     if (gate && !Object.entries(gate.headers).every(([k, v]) => req.headers[k] === v)) {
       res.writeHead(302, { location: gate.login }).end();
       return;
