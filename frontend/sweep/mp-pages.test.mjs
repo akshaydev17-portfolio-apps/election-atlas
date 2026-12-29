@@ -48,6 +48,11 @@ const PLAIN_HEADERS = 'accept-encoding,connection,host,user-agent';
 const headerNames = (r) => Object.keys(r.headers).filter((k) => !(k in GATE)).sort().join(',');
 /* What a sweep found, without when and how it ran. */
 const found = ({ base, at, run, ...rest }) => rest;
+/* The same without the length of a page that draws the fund's two dials: each counts its percentage up from "0.0%"
+   ("16.8%", "100.0%") once the page is ready, so that length is the one of the frame it was read in. */
+const settled = ({ seats, ...rest }) => ({ ...rest, seats: seats.map(({ len, ...seat }) => (seat.hasFund ? seat : { ...seat, len })) });
+/* How far the two dials can move it: two characters each. */
+const DIALS_DRIFT = 4;
 
 let browser;
 const open = [];
@@ -174,7 +179,10 @@ test('five states swept through the plain client and again by the browser itself
 
   const hand = await serving(standIn(DIST));
   const direct = await sweep({ base: hand.origin, browser, direct: true, states });
-  assert.deepEqual(found(direct), found(result));
+  assert.deepEqual(settled(found(direct)), settled(found(result)));
+  for (const [i, seat] of result.seats.entries()) {
+    assert.ok(Math.abs(seat.len - direct.seats[i].len) <= DIALS_DRIFT, `${seat.S} ${seat.c}: ${seat.len} characters, then ${direct.seats[i].len}`);
+  }
   assert.deepEqual(hand.seen.map((r) => r.path).sort(), site.seen.map((r) => r.path).sort());
   assert.ok(hand.seen.every((r) => r.method === 'GET' && r.headers['sec-fetch-mode'] && r.headers['user-agent'] === USER_AGENT), 'every one of these was the browser\'s own');
   assert.deepEqual([direct.run.asked, direct.run.withheld, direct.run.requests.sent], ['browser', [], hand.seen.length]);

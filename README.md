@@ -410,7 +410,9 @@ npm --prefix frontend run sweep -- https://akshayprabhakant.com \
 ```
 
 The two `--out` files of one deployment must hold the same `states`, `seats`, `unknown`, `renamed`,
-`totals` and `failures`; they differ in `at` and `run` (when and how it ran) alone.
+`totals` and `failures`; they differ in `at` and `run` (when and how it ran), and may differ by a
+few characters in the `len` (the page's text length) of a seat with a fund record: the fund's two
+dials count their percentages up from `0.0%` after the page is ready, and `len` is read as they do.
 
 Add `named=542,party=542,fund=82,record=2,assembly=256,news=0` to `--expect` to hold a run to
 what the data gives today: every seat but Surat names a member, 82 seats have a fund record and
@@ -423,8 +425,9 @@ values are held by the `preprod` GitHub environment.
 whole, with the plain client asking, as a deploy runs it. The both-ways comparison is over five
 states (`IN-UP`, `IN-WB`, `IN-PB`, `IN-GA`, `IN-DL`: the largest, the named probe's, the renamed
 address's, the smallest, a territory): they are swept with the plain client asking and again with
-`--direct`, and the two are held to the same records and the same requests. Then, each both ways, it runs the sweep against broken stand-ins, a stand-in
-sign-in gate and stand-ins for a refusal before the gate (the challenge page as run 52424127376
+`--direct`, and the two are held to the same requests and the same records, but for the few
+characters of `len` above. Then, each both ways, it runs the sweep against broken stand-ins, a
+stand-in sign-in gate and stand-ins for a refusal before the gate (the challenge page as run 52424127376
 was given it, an edge that challenges a browser and answers a plain client, and the other shapes
 Cloudflare documents); checks that a page is handed what the host answered, that a request
 which is not a read is withheld and counted, and that nothing is sent once the sweep has stopped; and runs the gate probe against the same. CI runs it
