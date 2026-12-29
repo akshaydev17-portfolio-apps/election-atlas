@@ -709,13 +709,12 @@ test('what a page asked and had not been sent is called off with the page, and t
   const context = await browser.createBrowserContext();
   try {
     const page = await context.newPage();
-    const over = new AbortController();
-    await prepare(page, { origin: site.origin, through: { client, signal: over.signal } });
+    const letGo = await prepare(page, { origin: site.origin, through: { client } });
     await page.goto(`${site.origin}/blank`, { waitUntil: 'load' });
     await page.evaluate((n) => { for (let i = 0; i < n; i++) fetch(`/held/${i}`).catch(() => {}); }, 40);
     const held = () => site.seen.filter((r) => r.path.startsWith('/held')).length;
     while (held() < AT_ONCE) await wait(10);
-    over.abort();
+    await letGo();
     await page.close();
     const answer = await client.ask('GET', `${site.origin}/next`);
     assert.equal(answer.status, 200);
@@ -725,6 +724,18 @@ test('what a page asked and had not been sent is called off with the page, and t
     await context.close();
     await client.close();
   }
+});
+
+test('a page closed while its files are on the way: the browser asks the host for none of them itself, and each is counted when it is answered', async () => {
+  // a seat's page is done with once it is drawn, and its party's symbol, held back here, is then still on the way
+  const site = await serving(standIn(DIST, {
+    replace: (path) => (path.startsWith('/elections/india/data/photos/') ? { status: 200, type: 'image/png', body: readFileSync(join(DIST, path)), after: 800 } : null),
+  }));
+  const result = await sweep({ base: site.origin, browser, states: ['IN-PB'] });
+  assert.deepEqual(result.failures, []);
+  assert.ok(site.seen.some((r) => r.path.startsWith('/elections/india/data/photos/')), 'the pages ask for files that are held back');
+  assert.deepEqual(site.seen.filter((r) => headerNames(r) !== PLAIN_HEADERS).map((r) => r.path), [], 'every request was the plain client\'s');
+  assert.equal(result.run.requests.sent, site.seen.length);
 });
 
 for (const { how, refuses, says } of [

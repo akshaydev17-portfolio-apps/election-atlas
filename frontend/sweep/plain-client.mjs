@@ -40,6 +40,7 @@ export class PlainClient {
   #gone;
   #queue = [];
   #waiting = new Map();
+  #unanswered = new Set();
   #next = 0;
   #stderr = '';
   /** How many requests it has been given. */
@@ -89,10 +90,18 @@ export class PlainClient {
   ask(method, url, { signal } = {}) {
     this.asked++;
     if (this.ended) return Promise.resolve({ failed: 'failed', why: this.ended });
-    return new Promise((answer) => {
+    const asking = new Promise((answer) => {
       this.#queue.push({ method, url, signal, answer });
       this.#send();
     });
+    this.#unanswered.add(asking);
+    asking.then(() => this.#unanswered.delete(asking));
+    return asking;
+  }
+
+  /** Resolves when everything it has been asked until now is answered, and whoever asked has read the answer. */
+  async idle() {
+    await Promise.all(this.#unanswered);
   }
 
   #send() {
@@ -139,10 +148,15 @@ export function answerFrom(answer) {
  *   answered({ method, url, id }, answer)  each request the client was given and what came of it;
  *                                          `id` is the browser's own id for the request
  *   withheld({ method, url })              each request that was not a read, and so was not sent
- *   signal                                 aborted when the page is done with: what it asked and
- *                                          is not yet sent is then never sent
+ *
+ * Returns the function to call, and wait for, before the page is closed: what the page
+ * asked and is not yet sent is then never sent, and every request still stopped is failed
+ * in the browser. Chrome sends a request that is still stopped when its page closes to
+ * the host itself.
  */
-export async function askThrough(page, { origin, client, signal, answered = () => {}, withheld = () => {} }) {
+export async function askThrough(page, { origin, client, answered = () => {}, withheld = () => {} }) {
+  const over = new AbortController();
+  const stopped = new Set();
   const cdp = await page.createCDPSession();
   // the page may be gone by the time its answer arrives: there is then nobody to tell
   const tell = (method, params) => cdp.send(method, params).catch(() => {});
@@ -154,8 +168,11 @@ export async function askThrough(page, { origin, client, signal, answered = () =
       await tell('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
       return;
     }
-    const answer = await client.ask(method, url, { signal });
+    if (over.signal.aborted) { await tell('Fetch.failRequest', { requestId, errorReason: 'Aborted' }); return; }
+    stopped.add(requestId);
+    const answer = await client.ask(method, url, { signal: over.signal });
     answered({ method, url, id: networkId }, answer);
+    if (!stopped.delete(requestId)) return; // failed already: the page is done with
     if (answer.failed) { await tell('Fetch.failRequest', { requestId, errorReason: ERROR_REASONS[answer.failed] ?? 'Failed' }); return; }
     await cdp.send('Fetch.fulfillRequest', {
       requestId,
@@ -166,4 +183,10 @@ export async function askThrough(page, { origin, client, signal, answered = () =
     }).catch(() => tell('Fetch.failRequest', { requestId, errorReason: 'Failed' })); // an answer Chrome will not take is no answer
   });
   await cdp.send('Fetch.enable', { patterns: [{ urlPattern: `${origin.replace(/[*?\\]/g, '\\$&')}/*` }] });
+  return async () => {
+    over.abort();
+    const failing = [...stopped].map((requestId) => tell('Fetch.failRequest', { requestId, errorReason: 'Aborted' }));
+    stopped.clear();
+    await Promise.all(failing);
+  };
 }

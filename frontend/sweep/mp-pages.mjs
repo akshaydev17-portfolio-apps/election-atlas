@@ -348,23 +348,25 @@ const withheldAs = ({ method, url }) => {
 
 /**
  * Make `page` a page as the sweep opens every one: its viewport and the user agent
- * it names itself by. With `through` ({ client, signal, answered, withheld }: plain-client.mjs,
+ * it names itself by. With `through` ({ client, answered, withheld }: plain-client.mjs,
  * `askThrough`), every request it makes to `origin` is asked by that plain client
  * and the browser is given no header of the gate's. Without, the browser asks the
  * host itself, with the gate's headers on requests to `origin` and to no other, and
  * on none once `stopped()`: what the page asks for then is not sent.
+ * Returns the function to call, and wait for, before the page is closed.
  */
 export async function prepare(page, { origin, gate = {}, through = null, stopped = () => false }) {
   await page.setViewport({ width: 1440, height: 900 });
   await page.setUserAgent(USER_AGENT);
-  if (through) await askThrough(page, { origin, ...through });
-  else if (Object.keys(gate).length) {
+  if (through) return askThrough(page, { origin, ...through });
+  if (Object.keys(gate).length) {
     await page.setRequestInterception(true);
     page.on('request', (req) => {
       if (stopped()) req.abort().catch(() => {});
       else req.continue({ headers: headersFor(req.url(), req.headers(), origin, gate) }).catch(() => {});
     });
   }
+  return async () => {};
 }
 
 /**
@@ -384,10 +386,9 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
     // had no answer for one when the browser's name for the failure does not say
     const asked = new Set();
     const whys = new Map();
-    const over = new AbortController();
+    let letGo = null;
     const through = run.client && {
       client: run.client,
-      signal: over.signal,
       answered: ({ method, url: address, id }, answer) => {
         asked.add(id);
         if (answer.failed === 'failed') whys.set(id, answer.why);
@@ -403,7 +404,7 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
       },
     };
     try {
-      await prepare(page, { origin: run.origin, gate: run.gate, through, stopped: () => !!run.stopped });
+      letGo = await prepare(page, { origin: run.origin, gate: run.gate, through, stopped: () => !!run.stopped });
       page.on('response', (r) => {
         const ours = r.url().startsWith(`${run.origin}/`);
         if (ours && r.fromCache()) run.requests.cached++;
@@ -435,7 +436,7 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
       if (e instanceof CannotRun) throw e;
       last = { ready: false, status: 0, failed: [...failed], error: String(e?.message ?? e).split('\n')[0] };
     } finally {
-      over.abort();
+      await letGo?.();
       await page.close().catch(() => {});
     }
     // a challenge is the host refusing this client, whichever request met it: no page is opened again to see whether it passes
@@ -593,6 +594,8 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
       states: stateRows.length, stateSeats: stateRows.reduce((n, st) => n + st.seats, 0), links: stateRows.reduce((n, st) => n + st.links, 0),
       ...tally(seats),
     };
+    // what the last pages asked can still be on the way, and is counted when it is answered
+    await client?.idle();
     const cost = {
       ms: Date.now() - started, pages: statePages.length + seats.length + unknown.length + renamed.length, concurrency,
       requests: { ...run.requests },

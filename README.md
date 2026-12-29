@@ -210,7 +210,9 @@ as `check_provenance/1`). The page is handed what the host answered: the status,
 body, a redirect as a redirect for the browser to follow, an error status as that status, no
 answer as a failed request, whose line in the report also says why when the browser's name for
 the failure does not (`net::ERR_FAILED … (the plain client: …)`). Chrome still parses, runs and
-draws every page, so the counts and the failure rules above are what they were. Requests to any other host (fonts, Cloudflare's analytics
+draws every page, so the counts and the failure rules above are what they were. Before a page is
+closed, the requests it is still waiting on are failed in the browser: Chrome sends a request that is
+still stopped when its page closes to the host itself. Requests to any other host (fonts, Cloudflare's analytics
 script) are the browser's own, as before. The service token is given to the plain client only: it
 asks the one origin, follows no redirect, and the browser never holds the token.
 
