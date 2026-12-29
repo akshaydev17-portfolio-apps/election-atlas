@@ -608,13 +608,14 @@ again. If the very last write, of the manifest, gets no answer or cannot be read
 says that it cannot tell which set is published, fails, and still records the publish, marked
 unconfirmed.
 
-**What the log says, and where the figures are.** Every job's log is public and says what happened
-without a figure measured from the data: which check passed or failed, by its name; whether each
+**What the log says, and where the figures are.** Every job's log is public, and
+the scripts print what happened without a figure measured from the data: which check passed or failed, by its name; whether each
 document was published, left as it was, held or released; each answer's host, status and attempt;
 and the fixed thresholds (the floor of 500, the three days). The measured counts, the sizes, the
 ids of the seats that changed and the names of seats that could not be paired are in the report
 each job writes, which reaches the `record` job as an artifact. A person reads them in the check
-record on the branch `harvest-log` and in the alert issue.
+record on the branch `harvest-log` and in the alert issue. What an action prints by itself is
+outside this: the artifact upload prints the size of the zip it uploads (ADR 0006, decision 2).
 
 **When only the sessions document cannot be built.** The roster takes one thing from the session
 list, the Lok Sabha's number. If that is there but the sessions are not what they were (a sitting

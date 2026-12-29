@@ -268,12 +268,29 @@ class TheAlertIssue(Recorded):
     def test_a_job_that_died_without_a_report_still_opens_the_issue(self):
         self.run_it(harvest='failure', publish='skipped', harvested=None, published=None)
         self.assertIn('failed before it could say why', self.hub.issues[0]['body'])
-        self.run_it(publish='failure', published=None)
-        self.assertIn('It did not say why', self.hub.issues[0]['comments'][0])
+
+    def test_a_publish_that_left_no_report_is_not_known_to_be_published_or_not(self):
+        for ended in ('failure', 'cancelled'):
+            with self.subTest(publish=ended):
+                self.hub = FakeGitHub()
+                status, said = self.run_it(publish=ended, published=None)
+                (issue,) = self.hub.issues
+                self.assertIn('not known whether the manifest was written', issue['body'])
+                self.assertIn('The next run settles it', issue['body'])
+                self.assertNotIn('The manifest is the one it was', issue['body'])
+                self.assertNotIn('named by no manifest', issue['body'])
+                self.assertNotIn('no manifest was written', said)
+                self.assertEqual((status, self.hub.files), (0, {}))
+
+    def test_a_job_that_failed_after_its_publish_went_through_is_not_said_to_have_left_the_manifest(self):
+        self.run_it(publish='failure', published=PUBLISHED)
+        self.assertIn('its report names no failure', self.hub.issues[0]['body'])
+        self.assertNotIn('The manifest is the one it was', self.hub.issues[0]['body'])
+        self.assertEqual(len(self.hub.files), 1)
 
     def test_a_cancelled_run_and_a_rollback_leave_the_issue_as_it_is(self):
         self.hub.issue(TITLE)
-        for harvest, publish in (('cancelled', 'skipped'), ('skipped', 'success'), ('success', 'cancelled'), ('skipped', 'skipped')):
+        for harvest, publish in (('cancelled', 'skipped'), ('skipped', 'success'), ('skipped', 'skipped')):
             status, said = self.run_it(harvest=harvest, publish=publish, harvested=None, published=None)
             self.assertEqual(status, 0)
             self.assertIn('left as it is', said)
@@ -402,7 +419,7 @@ class SessionsThatCouldNotBeBuilt(Recorded):
         unsure = dict(UNCONFIRMED, unbuilt={'sessions': WHY})
         held = dict(HELD, same=['seats'], unbuilt={'sessions': WHY})
         for published, says in ((same, 'is the same as the published one'), (stopped, 'The manifest is the one it was'), (unsure, 'could not confirm it'),
-                                (held, 'Held back, the published version kept: **roster**'), (None, 'It did not say why')):
+                                (held, 'Held back, the published version kept: **roster**'), (None, 'not known whether the manifest was written')):
             with self.subTest(says=says):
                 self.hub = FakeGitHub()
                 self.run_it(publish='failure', harvested=NO_SESSIONS, published=published)

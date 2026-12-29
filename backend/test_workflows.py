@@ -1933,6 +1933,7 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
         (step,) = [step for step in job['steps'] if 'run' in step]
         (download,) = [step for step in job['steps'] if step.get('uses', '').startswith('actions/download-artifact@')]
         self.assertLess(job['steps'].index(download), job['steps'].index(step))
+        self.assertEqual(step.get('if'), '${{ always() }}', 'a download that failed does not keep the alert from being handled')
         with tempfile.TemporaryDirectory() as tmp:
             stub = Path(tmp) / 'bin'
             stub.mkdir()

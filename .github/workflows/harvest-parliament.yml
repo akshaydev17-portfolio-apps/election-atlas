@@ -65,12 +65,16 @@ name: Harvest Parliament (pre-prod)
 #             of a publish to the branch `harvest-log`, and opens, adds to or
 #             closes the one alert issue. Its token can write this repository's
 #             contents and issues and nothing else; it holds no Cloudflare
-#             secret and reads no bucket.
+#             secret and reads no bucket. Its script runs also when the
+#             reports could not be downloaded: the job is then red and the
+#             alert is still handled. A publish that failed or was cancelled and
+#             left no report is alerted as not known to be published or not.
 #
-# The logs are public, and say what happened without a figure measured from the
+# The logs are public, and the scripts print what happened without a figure measured from the
 # data and without a seat. Those are in the report each job writes, which
 # reaches `record` as an artifact and never through an output or an `env:`
-# value: GitHub prints a step's environment in its log.
+# value: GitHub prints a step's environment in its log. What an action prints by
+# itself is outside that (docs/adr/0006, decision 2).
 #
 # `ready` and `publish` run in the GitHub environment `preprod`, with
 # `deployment: false`: the environment's secrets, and no deployment record.
@@ -252,6 +256,7 @@ jobs:
           path: ${{ runner.temp }}/mp
           merge-multiple: true
       - name: Write the check record, and open, add to or close the alert issue
+        if: ${{ always() }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           READY_RESULT: ${{ needs.ready.result }}

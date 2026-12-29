@@ -56,17 +56,24 @@ What was known when this was built:
    of a row is stored, logged, put in the artifact or in a report. The answers themselves stay in
    a directory that is removed when the run ends.
 
-   **The logs hold no measured figure.** One rule covers every public workflow log of this site,
+   **The scripts print no measured figure.** One rule covers every public workflow log of this site,
    so that nobody has to judge case by case, and it covers this job although its data is public:
-   a log says what passed, not how many. The log of each of the four jobs says which check passed
+   a log says what passed, not how many. The scripts of the four jobs print which check passed
    or failed, by its name, whether each document was published, left as it was, held or released,
    and each answer's host, status and attempt. A threshold written in the code (the floor of 500,
    the three days) may be printed. A count measured from an answer or a document, a size, the time
-   an answer took, and the seats that changed or could not be paired may not. Those are in
+   an answer took, and the seats that changed or could not be paired may not;
+   `tools/test_harvest_log.py` holds the scripts to it. The figures and seats are in
    `index.json`, in the manifest's `held` and in the report each job writes, and a person reads
    them in the check record and the alert issue. The reports reach the `record` job as artifacts,
    not through a job output or an `env:` value, because GitHub prints a step's environment in its
-   log. No report, record, issue or log has a member's name.
+   log. No report, record or issue has a member's name, and no script prints one.
+
+   What an action prints by itself is outside this. `actions/upload-artifact` prints the size of
+   the zip it uploads: the compressed size of a whole bundle, not a count from the data and not
+   the size of one answer or document. (Not yet seen in a run of this workflow.) That is known and
+   accepted, because the other way to hand the reports on, job outputs read through `env:`, prints
+   the reports themselves.
 
 3. **Seats are paired with the map on every run, one to one, or the run stops.**
    `harvest/seatmatch.py` pairs states by name, or by the set of their seats when the name

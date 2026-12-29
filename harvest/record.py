@@ -20,7 +20,9 @@ first record, with no parent: it shares no history with main, and main's rules
 do not cover it. A run that published nothing leaves no record. A run whose
 manifest was sent and could not be confirmed leaves its record too, marked
 `"confirmed": false`: without it a publish that did go through would be in no
-record, since the next run finds nothing new.
+record, since the next run finds nothing new. A publish whose report did not
+reach this job (its upload or its download failed, or the job died) leaves no
+record: nothing here says what it wrote.
 
 The alert issue. One per Harvester and instance, by its title:
 
@@ -29,9 +31,14 @@ The alert issue. One per Harvester and instance, by its title:
     a run with no usable publish key says which secret is missing, and a run
     that could not build the sessions document says so, and whether the roster
     was published all the same;
+  * the publish job failed or was cancelled (a job that runs out of time is
+    one or the other) and there is no report of it: the same, and the issue
+    says that it is not known whether the manifest was written, and that the
+    next run settles it;
   * the three jobs all succeeded: the open issue, if there is one, gets a
     comment and is closed;
-  * anything else (a run cancelled, a rollback) leaves the issue as it is.
+  * anything else (a run cancelled before the publish, a rollback that
+    succeeded) leaves the issue as it is.
 
 Only an issue this job's own token opened is touched: one opened by
 github-actions[bot] with exactly that title. What a host or a tool said is put
@@ -39,7 +46,8 @@ in a code block, so nothing in it is read as a mention or a link.
 
 The record and the issue are where the measured counts and the seat ids are for
 a person to read. What this prints is a public workflow log and holds neither.
-A report that is not there is read as none.
+A report that is not there is read as none, and the workflow runs this also
+when the download of the reports failed.
 
 It talks to GitHub's REST API with the job's own token (GITHUB_TOKEN; the job
 grants it `contents: write` for the branch and `issues: write` for the issue)
@@ -200,9 +208,14 @@ def what_failed(ready_result, harvest_result, publish_result, ready, harvested, 
                          'Its check record is written and marked unconfirmed. The next run says which set is published: '
                          'it publishes again if this one did not go through, and finds nothing new if it did.')
             lines.append(quoted(done.get('failure')))
-        elif done.get('failure') or not (held or done.get('unbuilt')):
+        elif done.get('failure'):
             lines.append('The publish job failed. The manifest is the one it was: whatever the job wrote before it stopped is named by no manifest.')
-            lines.append(quoted(done.get('failure') or 'It did not say why: see the run\'s log.'))
+            lines.append(quoted(done['failure']))
+        elif published is not None and not (held or done.get('unbuilt')):
+            lines.append('The publish job failed, and its report names no failure: see the run\'s log.')
+    if publish_result in ('failure', 'cancelled') and published is None:
+        lines.append(f'The publish job ended as `{publish_result}` and left no report that could be read, so it is **not known whether the manifest was written**. '
+                     'The next run settles it: it finds nothing new if the set was published, and publishes if it was not. See the run\'s log.')
     return lines
 
 
@@ -265,6 +278,8 @@ def main(argv=None, env=None, github=None, say=None):
         except GitHubError as error:
             failed = True
             say(f'check record: NOT written ({error})')
+    elif published is None:
+        say('check record: none, there is no report of a publish')
     else:
         say('check record: none, no manifest was written by this run')
     try:
