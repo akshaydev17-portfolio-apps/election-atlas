@@ -1221,9 +1221,8 @@ class TheSwitches(unittest.TestCase):
     A store is written by the tool's commands alone, run by hand: a flip, with the owner's recorded
     word for a live switch, and the record of a release and its notes
     (docs/adr/0004-feature-switches-read-through-openfeature-and-a-public-release-notes-page.md).
-    Two of the tool's steps read the stores' release records: the release gate, in a release and in
-    a production import that applies a migration, and the release's tag step after the deploy
-    (AReleaseIsTaggedWithItsVersion)."""
+    Two of the tool's steps read the stores' release records: the release gate, before the
+    deploy, and the release's tag step after it (AReleaseIsTaggedWithItsVersion)."""
 
     @staticmethod
     def loads_the_worker(step):

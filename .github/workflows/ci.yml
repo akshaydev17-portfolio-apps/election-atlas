@@ -11,7 +11,7 @@ name: CI
 # and the Worker with the real site-shell in local workerd (contract and the
 # browser smoke again, composed; the pre-prod twin with the pre-prod site-shell
 # too; the switch store and the release-notes page over a local key-value
-# store; the deploy's smoke check while a deploy is still arriving), and the Worker config's pre-prod environment (it must share nothing
+# store, and that page in Chrome with a version's notes; the deploy's smoke check while a deploy is still arriving), and the Worker config's pre-prod environment (it must share nothing
 # with the live Worker). The tests need no Cloudflare
 # access. A pull request that changes the sweep or a workflow also prints what a
 # runner is answered, with no token: whether the sweep's plain client reaches
