@@ -70,8 +70,8 @@ names commit `39c475ecc4457c8918d89682534ec841cdb868ed`, the commit the moving `
    ("Moving an app from version 1 to version 2") says what an app needs first. That move is its
    own later change here, with the feature-switch step.
 
-**Added 2026-12-30.** The lines name `@v7.0.0` now, fourteen of them over nine actions. ADR 0004
-made the move to version 2, and ADR 0007 the move from 2 to 7, with what each version's step
+**Added 2026-12-30.** The lines name `@v8.0.0` now, fourteen of them over nine actions. ADR 0004
+made the move to version 2, and ADR 0007 the move from 2 to 8, with what each version's step
 changed here.
 
 ## Consequences

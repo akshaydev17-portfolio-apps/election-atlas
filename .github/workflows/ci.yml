@@ -77,7 +77,7 @@ jobs:
       # with them given, a config that states routes at its top level is
       # refused too.
       - name: The pre-prod environment shares nothing with the live Worker (portfolio-app check-env)
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v7.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v8.0.0
         with:
           domain: akshayprabhakant.com
           path: |
@@ -90,7 +90,7 @@ jobs:
       # and a declared switch no code reads. The check reads the repository's
       # tracked files only; it needs no token and asks no store anything.
       - name: Every feature switch is declared, and every declared switch is read (portfolio-app flags check)
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/flags-check@v7.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/flags-check@v8.0.0
 
       # The deploy's own helpers: the smoke check against a stand-in deployment
       # (it must fail on each thing broken, and never send the sign-in gate's
@@ -265,7 +265,7 @@ jobs:
 
       # The release-notes page as a reader sees it, in Chrome, through the same
       # local workerd and site-shell: pre-prod's local store filled with the
-      # document the tool at v7.0.0 writes for a first versioned release (v1.0.0
+      # document the tool writes for a first versioned release (v1.0.0
       # and the lines from before versions), and the page read from the screen:
       # the two blocks, their headings and each line, on a wide screen and at a
       # phone's width; a store with nothing recorded; and the live Worker, which

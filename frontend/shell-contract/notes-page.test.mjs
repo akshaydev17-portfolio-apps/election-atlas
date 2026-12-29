@@ -7,8 +7,9 @@
 //   SITE_THEMES_DIR=/path/to/site-themes CHROME_PATH=<chrome binary> npm run test:notes
 //
 // The store is filled with fixtures/release-notes-v1.0.0.json: the document the
-// portfolio-app tool at v7.0.0 wrote under "release-notes" when these two
-// commands were run, in this order, against the stores of its own test suite:
+// portfolio-app tool wrote under "release-notes" (at v7.0.0, and the same at
+// v8.0.0) when these two commands were run, in this order, against the stores of
+// its own test suite:
 //
 //   flags before-notes --env preprod --note "<each of the six lines>"
 //   flags release --env preprod --sha <commit> --version v1.0.0 --note "Added a release notes page."

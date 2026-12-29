@@ -588,7 +588,7 @@ pre-prod's. None of them reaches Cloudflare.
 `docs/adr/0004-feature-switches-read-through-openfeature-and-a-public-release-notes-page.md`
 records the first decisions and what the first pre-prod deploy showed;
 `docs/adr/0007-a-release-has-a-version-its-notes-are-drawn-as-the-tools-blocks-and-its-commit-is-tagged.md`
-records versions, the tag, the move to the tool's version 7.0.0 and what is still not shown.
+records versions, the tag, the move to the tool's version 8.0.0 and what is still not shown.
 
 ## Workflows (GitHub Actions, environments `preprod` and `production`)
 
@@ -596,8 +596,8 @@ records versions, the tag, the move to the tool's version 7.0.0 and what is stil
 |---|---|---|
 | `ci.yml` | pull request, push | gate tests, Worker tests, the tool's `flags check` over `flags.json` and the code, `check-env` over the Worker config and the config as wrangler resolves it for each environment, the deploy helpers' tests (the smoke check against a stand-in deployment, which files the site publishes, and what the workflows may do to each database), the full JSON → D1 → JSON round trip in a local SQLite, migration 0003 and every later one over a copy of the import as D1 held it before (India's export, byte for byte, before and after), India's card from that import against its pinned figures, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site, the MP page sweep over it: every state page and all 543 seat links, with the plain client asking, and five states again with the browser asking, and, on a pull request that changes the sweep or a workflow, what the runner is answered with no token, which fails nothing: the gate probe of pre-prod, and four states of the live site swept both ways), the Worker with `akshaydev17-portfolio-apps/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, the pre-prod twin with the pre-prod site-shell, the switch store and the release-notes page over a local key-value store, that page in Chrome with a version's notes in pre-prod's store, the deploy's smoke check against two versions of the Worker behind one address, then the browser smoke again through it), and a dry-run bundle of both environments; the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below for `preprod`, with the merge commit, and for nothing else |
 | `r2-upload.yml` | manual, `environment` = `preprod` or `production` | uploads every manifest-listed PDF of the pinned commit to that environment's bucket, verifying sha256 before and after |
-| `deploy.yml` | for `preprod`: automatically after a passing push to main, and by hand on main (the only environment a manual run offers). For `production`: only when `release.yml` calls it | checks out the one commit it was given. For `production` only, first asks the release gate, before any file of that commit is run. For either, stops unless Cloudflare reports the Worker it is about to deploy (`check-workers`). For `preprod` only, replaces `election-atlas-preprod` with a copy of the live database (the tool's `seed` step); each copy is scanned for a value shaped like an email address, and neither `seed` nor `migrate` prints a figure about the data. Then, for either, two steps that write the environment's database: the migrations of the commit that the database does not have (the tool's `migrate`), and the documents the commit lists that the database does not hold (`backend/d1/ingest.py`, validated, written by one `wrangler d1 execute --file`; the step says `documents imported: yes` or `none needed` and prints no count). For `preprod` they write the copy; for `production` they write the live database, after the release gate. Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py --commit`: first that the Worker itself names that commit in its answers, waited for within a bound, as the version before can answer for a few seconds after a deploy; then the pages, the old address's redirect, the country list, the release notes, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read from the environment's database in D1's own numbers (`backend/d1/rows_read.py`; the copy's read of the live database is not in them). For `preprod` only, it then sweeps every state page and every MP page of the deployment in a browser, whose requests to the host the sweep's plain client asks (`frontend/sweep/mp-pages.mjs`, above), and writes what the pages show to the job summary; a failed sweep fails the job, and the release gate then refuses the commit. A pre-prod run reads the live database (the copy) and never writes it; only a release writes it, and no other workflow runs a D1 command. Both run from main only; `preprod` takes only the commit the run was started on, and refuses to start without the Access service token its smoke check and sweep need |
-| `release.yml` | manual, `sha` = the full commit pre-prod is running, `version` = the release's version, `vX.Y.Z` | refuses a version of any other form before anything is deployed; calls `deploy.yml` with `production` and that commit: the release gate, then that commit's pending migrations and missing documents into the live database, then the live deploy of exactly that commit; then, only if that succeeded, tags the commit with the version (the tool's `release-tag` step, in the one job of any workflow whose token may write: `contents: write`, used to create that one tag). It is the only thing that writes the live database or deploys the live Worker. See [Releases](#releases) |
+| `deploy.yml` | for `preprod`: automatically after a passing push to main, and by hand on main (the only environment a manual run offers). For `production`: only when `release.yml` calls it | checks out the one commit it was given. For `production` only, first asks the release gate, with the release's version, before any file of that commit is run. For either, stops unless Cloudflare reports the Worker it is about to deploy (`check-workers`). For `preprod` only, replaces `election-atlas-preprod` with a copy of the live database (the tool's `seed` step); each copy is scanned for a value shaped like an email address, and neither `seed` nor `migrate` prints a figure about the data. Then, for either, two steps that write the environment's database: the migrations of the commit that the database does not have (the tool's `migrate`), and the documents the commit lists that the database does not hold (`backend/d1/ingest.py`, validated, written by one `wrangler d1 execute --file`; the step says `documents imported: yes` or `none needed` and prints no count). For `preprod` they write the copy; for `production` they write the live database, after the release gate. Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py --commit`: first that the Worker itself names that commit in its answers, waited for within a bound, as the version before can answer for a few seconds after a deploy; then the pages, the old address's redirect, the country list, the release notes, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read from the environment's database in D1's own numbers (`backend/d1/rows_read.py`; the copy's read of the live database is not in them). For `preprod` only, it then sweeps every state page and every MP page of the deployment in a browser, whose requests to the host the sweep's plain client asks (`frontend/sweep/mp-pages.mjs`, above), and writes what the pages show to the job summary; a failed sweep fails the job, and the release gate then refuses the commit. A pre-prod run reads the live database (the copy) and never writes it; only a release writes it, and no other workflow runs a D1 command. Both run from main only; `preprod` takes only the commit the run was started on, and refuses to start without the Access service token its smoke check and sweep need |
+| `release.yml` | manual, `sha` = the full commit pre-prod is running, `version` = the release's version, `vX.Y.Z` | calls `deploy.yml` with `production`, that commit and that version: the release gate, which refuses before anything is deployed unless pre-prod's release record holds the commit under exactly that version, then that commit's pending migrations and missing documents into the live database, then the live deploy of exactly that commit; then, only if that succeeded, tags the commit with the version (the tool's `release-tag` step, in the one job of any workflow whose token may write: `contents: write`, used to create that one tag). It is the only thing that writes the live database or deploys the live Worker. See [Releases](#releases) |
 | `harvest-probe.yml` | manual, no inputs | runs `harvest/probe.py` on a GitHub runner: twelve requests to sansad.in and the MPLADS portal through `harvest/politefetch.py`, and one to Cloudflare's trace page for the country the runner's requests leave from. Prints each answer's status, size, time and whether its fields are there, then one table of the twelve; an empty list is "nothing published for this yet" and fails nothing. Fails when a request fails, lacks its fields or is not attempted because of a failure, naming the host and status. Ends itself, table printed, before the job's time limit. No secret, no GitHub environment; it writes nothing |
 
 The manual input of `r2-upload.yml` defaults to `preprod`. Its job runs in the GitHub
@@ -692,19 +692,25 @@ gate below asks GitHub and Cloudflare, never whether the word was given.
 
 What the run checks, in this order, stopping at the first that fails:
 
-0. **The version's form** (the job `version`): `v`, three plain numbers and two dots, with no
-   leading zero and nothing before or after. `1.0.0`, `v1.0` and `v1.0.0-rc.1` are refused, and
-   nothing is deployed. Only the form is checked here; whether it is the right version is asked
-   by the tag step, after the deploy (below). A check before the deploy is being added to the
-   tool's release gate, and the atlas takes that version of the tool in a follow-up change
-   before its first versioned release (ADR 0006).
-1. **Guard.** The run is on `main`, `sha` is a full commit sha, and the deploy secrets are set.
+1. **Guard.** The run is on `main`, `sha` is a full commit sha, a version is given, and the
+   deploy secrets are set.
 2. **The release gate** (`portfolio-app release-gate`, run as the tool's action), before
-   any file of the commit is run. All three must hold, each read at that moment: the commit is on `main`;
-   GitHub's newest `preprod` deployment of that commit succeeded; Cloudflare says
-   `election-atlas-preprod` is running that commit now. A commit pre-prod is not running is
+   any file of the commit is run and before anything is deployed. All four must hold, each read
+   at that moment: the commit is on `main`; GitHub's newest `preprod` deployment of that commit
+   succeeded; Cloudflare says `election-atlas-preprod` is running that commit now; and pre-prod's
+   release record holds the commit under exactly the version the run was given, with live's record
+   holding it under that version or able to take it. A commit pre-prod is not running is
    refused, and so is one whose pre-prod deploy failed, which includes one whose MP page sweep
    failed: the sweep is the last step of that job.
+   **The fourth rule is what makes the release the one the owner read.** Refused, with nothing
+   deployed: a version that is not `v`, three plain numbers and two dots (`1.0.0`, `v1.0`,
+   `v1.0.0-rc.1`); a version never recorded on pre-prod for this commit; a commit pre-prod holds
+   under another number (`v1.0.1` given, `v1.0.0` recorded); a version live's record cannot take,
+   because the commit is recorded there under another or the version is not higher than every one
+   live recorded; and a record that cannot be read. For a version pre-prod does not hold, the
+   step prints the command that records it there first: `portfolio-app flags release --env preprod
+   --sha <sha> --version vX.Y.Z --by <name>`. The gate reads the two stores' release records and
+   writes nothing.
 3. **The config** (`check-env`).
 4. **The live database.** The commit's migrations that it does not have (the tool's `migrate`,
    which prints the restore point and has D1 check its foreign keys), then the documents the
@@ -725,7 +731,8 @@ What the run checks, in this order, stopping at the first that fails:
    version now; live's record holds it under that version or could take it (not under another
    version, and the version is higher than every one live recorded); and the repository has no tag
    of that name on another commit. A tag that already names the commit is left as it is and the
-   step passes, so the job can be run again.
+   step passes, so the job can be run again. The rule about the records is the gate's own, asked
+   again: the gate read them before the deploy.
 
 Until step 4 a failed or cancelled run (`gh run cancel <run id>`) leaves everything live as it
 was. **A run that stops in step 4 or 5 may have changed the live database and has not changed the
@@ -749,17 +756,25 @@ tag. The job runs no file of the released commit: its steps are the checkout, No
 action. `main` is protected by its ruleset (changes reach it through pull requests); a ruleset
 for tags, which would stop anyone else from moving or deleting a release's tag, is set on the
 repository separately and is not part of the workflows. `backend/test_workflows.py` holds which job
-may write, its steps, and that the version's form is refused before the deploy.
+may write and its steps, that a release given no version is refused, and that the version the
+run was given is the one the gate and the tag step are asked about, the gate before every other
+step that reaches Cloudflare.
+
+**When the gate refuses the version,** nothing has been deployed. Record the version on pre-prod
+for the commit, with the command the step printed, and start the release again; or start it again
+with the version pre-prod's record does hold, if the wrong one was typed.
 
 **When the tag step refuses,** the release has run and the live site is on the new commit, with
-no tag. The usual cause is that pre-prod's record does not hold the commit under that version: it
-was not recorded there, or the run was given another version than the one recorded. While pre-prod
-still runs the commit, record it there (`flags release --env preprod --sha <sha> --version vX.Y.Z
-…`, below), then run the failed job again (`gh run rerun <run id> --failed`), and record the
-release on live. If pre-prod has moved on to another commit, either put it back on the released
-commit first (`portfolio-app rollback --env preprod --to <sha> --apply`) and do the same, or leave
-that release without a version: it stays live with no tag and no entry in live's record, and its
-notes go with the next release. No command records a version on live that pre-prod does not hold.
+no tag. A version pre-prod's record does not hold no longer gets this far: the gate refuses it
+before the deploy. What is left is a record that changed between the gate and the tag, in the
+minutes the deploy takes: the version was moved to another commit on pre-prod, or live recorded
+another release. While pre-prod still runs the commit, record it there again (`flags release --env
+preprod --sha <sha> --version vX.Y.Z …`, below), then run the failed job again (`gh run rerun <run
+id> --failed`), and record the release on live. If pre-prod has moved on to another commit, either
+put it back on the released commit first (`portfolio-app rollback --env preprod --to <sha>
+--apply`) and do the same, or leave that release without a version: it stays live with no tag and
+no entry in live's record, and its notes go with the next release. No command records a version
+on live that pre-prod does not hold.
 
 ### The first versioned release: v1.0.0
 
@@ -767,7 +782,7 @@ The atlas's first version is `v1.0.0`. Its release notes are one line, and every
 did before it had versions is six lines under "Before v1.0.0". The owner approved all seven as
 written here; they are given to the commands byte for byte. The commands are the tool's, run by
 hand in a checkout of this repository with the deploy token (how to run `portfolio-app` is under
-Rollback, below; the checkout of the tool is at the tag the `uses:` lines name, `v7.0.0` or
+Rollback, below; the checkout of the tool is at the tag the `uses:` lines name, `v8.0.0` or
 later). `<name>` is who runs them. No workflow runs any of them, and none of them deploys.
 
 **(a) On pre-prod, for the owner to read, once the change that draws the blocks is merged and its
@@ -804,7 +819,9 @@ one: run step 3 again for it, with the same version and the same line (the versi
 pre-prod and moves with it); step 2 is not run again.
 
 **(b) The live release, on the owner's word for it.** `<commit>` is the commit pre-prod runs and
-holds as `v1.0.0`; `<the owner's words>` are the words of that go-ahead, as given.
+holds as `v1.0.0`; `<the owner's words>` are the words of that go-ahead, as given. If pre-prod's
+record does not hold `<commit>` as `v1.0.0` (part (a) was not run for it, or pre-prod has moved on
+to another commit), step 1 stops at the release gate with nothing deployed.
 
 ```sh
 # 1. the release: the gate, the live deploy of <commit>, and the tag v1.0.0 at <commit>

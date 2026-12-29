@@ -10,9 +10,10 @@ name: Release
 # "Cloudflare must say the Worker is running this commit"). Any other commit is
 # refused. deploy.yml checks out exactly that commit and, for `production`, runs
 # the release gate before it runs any file of it. The gate passes only when the
-# commit is on main, GitHub's newest preprod deployment of it succeeded, and
-# Cloudflare says election-atlas-preprod is running it now. Only then does
-# deploy.yml write the live database: it applies the migrations of that commit
+# commit is on main, GitHub's newest preprod deployment of it succeeded,
+# Cloudflare says election-atlas-preprod is running it now, and pre-prod's
+# release record holds the commit under exactly the version given here. Only
+# then does deploy.yml write the live database: it applies the migrations of that commit
 # the database does not have, and imports the documents that commit lists and
 # the database does not hold, with the same two steps the merge's pre-prod job
 # ran on a copy of the live database. It then exports the live database, builds
@@ -25,10 +26,16 @@ name: Release
 # release --env preprod --sha <sha> --version vX.Y.Z`, recorded before the
 # release so the owner reads the notes on pre-prod first). It is `v`, three
 # plain numbers and two dots, as in v1.0.0: no leading zero, nothing before or
-# after. Three jobs, each needing the one before:
+# after. The owner releases what he read: before anything is deployed, the
+# gate refuses a version that is not of that form, a version pre-prod's record
+# does not hold this commit under (never recorded there, or recorded as another
+# number), and one live's record cannot take (the commit is recorded there under
+# another, or the version is not higher than every one live recorded). The
+# refusal prints the command that records the version on pre-prod first. A
+# release started with no version is refused by deploy.yml's Guard.
+# Two jobs, the second needing the first:
 #
-#   version     refuses a version of any other form, before anything is deployed.
-#   production  the deploy above.
+#   production  the deploy above, the gate first.
 #   tag         only after that job succeeded: the tool's release-tag step makes
 #               the annotated tag vX.Y.Z at the released commit and pushes that
 #               one ref, without force. It refuses, and makes no tag, unless
@@ -48,8 +55,10 @@ name: Release
 # commit and runs no file of it: its only steps are the checkout, Node, and the
 # tool's action, which reads the Worker config and runs git.
 #
-# When the tag step refuses, the release has still run: the live site is on the
-# new commit, with no tag. The README ("Releases") gives what to do.
+# The tag step asks the gate's version rule again, since the gate read the
+# records before the deploy: if pre-prod's record was changed in between, it
+# refuses. The release has then still run: the live site is on the new commit,
+# with no tag. The README ("Releases") gives what to do.
 #
 # Nothing else deploys the live Worker or writes the live database: a merge to
 # main reaches pre-prod only, a manual run of deploy.yml offers pre-prod only,
@@ -76,27 +85,7 @@ permissions:
   contents: read
 
 jobs:
-  version:
-    runs-on: ubuntu-latest
-    # Nothing is checked out and no secret is read: the job only looks at the input.
-    permissions: {}
-    env:
-      VERSION: ${{ inputs.version }}
-    steps:
-      # The form is the tool's own (VERSION in backend/src/flags-provider.mjs):
-      # the version, its tag and its heading on the page are then one text. The
-      # whole value must match: bash's =~ ties ^ and $ to the ends of the value,
-      # not to a line of it.
-      - name: Guard
-        run: |
-          if [[ ! "$VERSION" =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]]; then
-            echo "::error title=Not released::The version must be v and three plain numbers, as in v1.0.0: no leading zero, nothing before or after. Nothing was deployed."
-            exit 1
-          fi
-          echo "releasing as $VERSION"
-
   production:
-    needs: version
     # What deploy.yml's job asks for; a called workflow gets no more than this.
     permissions:
       contents: read
@@ -105,6 +94,9 @@ jobs:
     with:
       environment: production
       sha: ${{ inputs.sha }}
+      # to the release gate, which asks pre-prod's release record about it before
+      # anything is deployed
+      version: ${{ inputs.version }}
       pending_ok: false
     secrets: inherit
 
@@ -132,7 +124,7 @@ jobs:
         with:
           node-version: '22'
       - name: Tag the released commit with its version
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-tag@v7.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-tag@v8.0.0
         with:
           sha: ${{ inputs.sha }}
           version: ${{ inputs.version }}
