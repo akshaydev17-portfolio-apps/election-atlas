@@ -99,6 +99,11 @@ checks the registry's shape and that both gates read it.
   can show none of them reaches a document, a log line or a report. The publish job runs against
   a bucket held in memory and the record job against a stand-in GitHub. Nothing is sent to a
   real host, bucket or repository.
+- `test_r2s3.py`: `harvest/r2s3.py`, the publish job's client for R2's S3 API. Its signing is
+  held to the two worked examples of AWS's Signature Version 4 documentation; the rest, and the
+  last class of `test_harvest_publish.py`, talk to `r2_standin.py`, a stand-in for R2's S3 API on
+  this machine whose key is limited to one bucket, as the job's is: it works out each request's
+  signature again, refuses any other bucket and refuses to write over a name when asked not to.
 - the pages' own tests live with the frontend (`frontend/lib/*.test.ts`, run with
   `npm --prefix frontend run test:lib`); India's harvester tests live in
   `countries/IN/tests/` and run with

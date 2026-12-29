@@ -2,20 +2,20 @@
 
     python3 -m unittest discover -s tools -p 'test_*.py'
 
-The bucket is a dict in this process, and the documents are built by the daily
-check from a stand-in sansad.in (tools/mp_standin.py). Nothing is sent to
+The documents are built by the daily check from a stand-in sansad.in
+(tools/mp_standin.py). The bucket is a dict in this process for most tests, so
+that a test can make one write fail; the last class publishes through the real
+client (harvest/r2s3.py) to a stand-in for R2's S3 API (tools/r2_standin.py),
+whose key is limited to one bucket as the job's is. Nothing is sent to
 Cloudflare or to a real host.
 
-What they cannot show: that wrangler, with the token the job is given, reads
-and writes the real bucket, and that its words for a missing object are still
-the ones matched here. The first scheduled run shows both: it reads every
+What they cannot show: that Cloudflare accepts the real token for the real
+bucket. The job's first step shows that on a runner, and each run reads every
 object it wrote back from the bucket and fails if any differs.
 """
 import datetime as dt
 import io
 import json
-import os
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -25,10 +25,14 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / 'tools'))
-from harvest import mpdocs, parliament, publish  # noqa: E402
+from harvest import instances, mpdocs, parliament, publish, r2s3  # noqa: E402
 from mp_standin import MemberList  # noqa: E402
+from r2_standin import KEY_ID, SECRET, R2StandIn  # noqa: E402
 
 DAY = dt.datetime(2026, 12, 30, 21, 17, 0, tzinfo=dt.timezone.utc)
+PREPROD, LIVE = 'election-atlas-docs-preprod', 'election-atlas-docs'
+# what the workflow puts in the publish step's environment; the values are made up
+KEY = {publish.KEY_ID: KEY_ID, publish.SECRET: SECRET, publish.ACCOUNT: '0123456789abcdef0123456789abcdef'}
 
 
 def day(n):
@@ -38,9 +42,12 @@ def day(n):
 class FakeBucket:
     """A bucket in memory that remembers each write, in order."""
 
+    name = PREPROD
+
     def __init__(self):
         self.objects, self.puts, self.gets, self.log = {}, [], [], []
-        self.fail_put = self.fail_get = self.lose = None
+        # part of a key whose write gets no answer / is refused / is done but answered as failed / is kept as other bytes; whose read fails
+        self.fail_put = self.refuse_put = self.lost_put = self.lose = self.fail_get = None
 
     def get(self, key):
         self.gets.append(key)
@@ -49,12 +56,19 @@ class FakeBucket:
             raise publish.Stopped(f'{key} could not be read from the bucket: 500')
         return self.objects.get(key)
 
-    def put(self, key, data):
+    def put(self, key, data, only_if_absent=False):
+        if self.refuse_put and self.refuse_put in key:
+            raise publish.Stopped(f'{key} could not be written to the bucket: 403', refused=True)
         if self.fail_put and self.fail_put in key:
             raise publish.Stopped(f'{key} could not be written to the bucket: 500')
+        if only_if_absent and key in self.objects:
+            raise publish.Stopped(f'{key} could not be written to the bucket: 412', refused=True, exists=True)
         self.puts.append(key)
         self.log.append(('put', key))
         self.objects[key] = b'what the bucket kept instead' if self.lose and self.lose in key else data
+        if self.lost_put and self.lost_put in key:
+            self.lost_put = None
+            raise publish.Stopped(f'{key} could not be written to the bucket: no answer')
 
     def manifest(self):
         return json.loads(self.objects[mpdocs.MANIFEST_KEY])
@@ -77,16 +91,15 @@ class Published(unittest.TestCase):
                                                env={'GITHUB_SHA': 'c' * 40}))
         return out
 
-    def publish(self, n=0, documents=None, argv=None):
+    def publish(self, n=0, documents=None, argv=None, bucket=PREPROD, env=KEY):
         """Harvest and publish on day `n`: (exit status, report, what was printed)."""
         said = []
-        report = Path(self.tmp.name) / f'report{self.runs}-{n}.json'
-        documents = documents or self.harvest(day(n))
-        argv = argv or ['--documents', str(documents)]
-        with mock.patch.dict(os.environ):
-            os.environ.pop('GITHUB_OUTPUT', None)
-            status = publish.main(argv + ['--bucket', 'a-bucket', '--report', str(report)], bucket=self.bucket,
-                                  now=day(n) + dt.timedelta(minutes=3), say=said.append)
+        self.reports = getattr(self, 'reports', 0) + 1
+        report = Path(self.tmp.name) / f'report{self.reports}.json'
+        if argv is None:
+            argv = ['--documents', str(documents or self.harvest(day(n)))]
+        status = publish.main(argv + ['--instance', 'preprod', '--bucket', bucket, '--report', str(report)], bucket=self.bucket,
+                              now=day(n) + dt.timedelta(minutes=3), say=said.append, env=env)
         return status, json.loads(report.read_text()), '\n'.join(said)
 
     def vacate(self, how_many, status='Resigned'):
@@ -140,13 +153,6 @@ class ARunThatFindsNothingNew(Published):
         self.assertEqual(len(self.bucket.puts), 5)
         self.assertIn('nothing new', said)
         self.assertEqual(self.bucket.manifest()['published_at'], '2026-12-30T21:20:00Z')      # and so the fetch time shown stays the last change's
-
-    def test_it_tells_the_workflow_nothing_changed(self):
-        self.publish(0)
-        documents = self.harvest(day(1))
-        with tempfile.NamedTemporaryFile('r+') as output, mock.patch.dict(os.environ, {'GITHUB_OUTPUT': output.name}):
-            publish.main(['--documents', str(documents), '--bucket', 'a-bucket'], bucket=self.bucket, now=day(1), say=lambda line: None)
-            self.assertEqual(output.read(), 'changed=false\n')
 
 
 class AChange(Published):
@@ -227,11 +233,84 @@ class WhatStopsAPublish(Published):
         self.assertIn('read back from the bucket is not what was written', report['failure'])
         self.assertEqual(self.bucket.objects[mpdocs.MANIFEST_KEY], first)
 
-    def test_a_manifest_that_reads_back_differently_fails_the_run(self):
+    def test_a_name_the_bucket_itself_says_is_taken_is_not_written_over(self):
+        # between this run's look and its write somebody else took the name: the bucket refuses the write (If-None-Match)
+        documents = self.harvest(day(0))
+        key = json.loads((documents / mpdocs.INDEX).read_text())['documents']['roster']['key']
+        real_get = self.bucket.get
+
+        def get(asked):
+            found = real_get(asked)
+            if asked == key and key not in self.bucket.objects:
+                self.bucket.objects[key] = b'somebody else got there first'
+            return found
+        self.bucket.get = get
+        status, report, said = self.publish(0, documents=documents)
+        self.assertEqual(status, 1)
+        self.assertIn('nothing is written over', report['failure'])
+        self.assertEqual(self.bucket.objects[key], b'somebody else got there first')
+        self.assertNotIn(mpdocs.MANIFEST_KEY, self.bucket.objects)
+
+
+class TheLastWrite(Published):
+    """The manifest itself. Before it is sent a failure leaves the old set, for certain. Once it is sent, the run must not say so."""
+
+    def test_a_manifest_the_bucket_refuses_leaves_the_old_set_and_says_so(self):
+        self.publish(0)
+        first = self.bucket.objects[mpdocs.MANIFEST_KEY]
+        self.lists.vacate('S15_1', 'Died')
+        self.bucket.refuse_put = 'v1/manifest.json'
+        status, report, said = self.publish(1)
+        self.assertEqual((status, report['changed']), (1, False))
+        self.assertNotIn('manifest', report)
+        self.assertEqual(self.bucket.objects[mpdocs.MANIFEST_KEY], first)
+
+    def test_a_manifest_that_was_written_and_cannot_be_read_back_is_reported_as_possibly_published(self):
+        self.publish(0)
+        self.lists.vacate('S15_1', 'Died')
+        real_get, reads = self.bucket.get, []
+
+        def get(key):
+            reads.append(key)
+            if key == mpdocs.MANIFEST_KEY and len([k for k in reads if k == mpdocs.MANIFEST_KEY]) == 2:    # the first is the read before publishing
+                raise publish.Stopped(f'{key} could not be read from the bucket: no answer')
+            return real_get(key)
+        self.bucket.get = get
+        status, report, said = self.publish(1)
+        self.assertEqual(status, 1)
+        self.assertEqual((report['ok'], report['changed'], report['published']), (False, True, ['roster']))
+        self.assertEqual(report['manifest'], {'stamp': '20261231T212000Z', 'sha256': mpdocs.sha256(self.bucket.objects[mpdocs.MANIFEST_KEY]), 'confirmed': False})
+        self.assertIn('was written and could not be read back', report['failure'])
+        self.assertIn('UNCONFIRMED', said)
+        self.assertEqual(report['seats_changed'], {'roster': ['S15_1']}, 'the record job can still say what this publish changed')
+
+    def test_a_manifest_whose_write_got_no_answer_may_or_may_not_be_published(self):
+        for went_through in (True, False):
+            with self.subTest(went_through=went_through):
+                self.bucket = FakeBucket()
+                setattr(self.bucket, 'lost_put' if went_through else 'fail_put', 'v1/manifest.json')
+                status, report, said = self.publish(0)
+                self.assertEqual((status, report['ok'], report['changed'], report['manifest']['confirmed']), (1, False, True, False))
+                self.assertIn('may or may not have been written', report['failure'])
+                self.assertEqual(mpdocs.MANIFEST_KEY in self.bucket.objects, went_through)
+
+    def test_a_manifest_that_reads_back_as_something_else_is_unconfirmed(self):
         self.bucket.lose = 'v1/manifest.json'
         status, report, said = self.publish(0)
-        self.assertEqual(status, 1)
-        self.assertIn('manifest.json read back', report['failure'])
+        self.assertEqual((status, report['manifest']['confirmed']), (1, False))
+        self.assertIn('reads back as something else', report['failure'])
+
+    def test_a_confirmed_manifest_says_so(self):
+        status, report, said = self.publish(0)
+        self.assertEqual((status, report['manifest']['confirmed']), (0, True))
+
+    def test_a_rollback_whose_manifest_cannot_be_confirmed_says_the_same(self):
+        self.publish(0)
+        self.lists.vacate('S15_1', 'Died')
+        self.publish(1)
+        self.bucket.lost_put = 'v1/manifest.json'
+        status, report, said = self.publish(2, argv=['--rollback-to', '20261230T212000Z'])
+        self.assertEqual((status, report['changed'], report['manifest']['confirmed'], report['rolled_back_to']), (1, True, False, '20261230T212000Z'))
 
     def test_documents_that_are_not_the_ones_their_index_names_are_refused(self):
         documents = self.harvest(day(0))
@@ -289,7 +368,9 @@ class ARosterUnderItsFloor(Published):
         self.vacate(50)
         status, report, said = self.publish(1)
         self.assertEqual(status, 1)                                  # a red run: the alert job opens the issue
-        self.assertEqual(report['held'], {'roster': {'floor': 'sitting-members', 'value': 493, 'days': ['2026-12-31']}})
+        built = report['documents']['roster']['after']
+        self.assertEqual(report['held'], {'roster': {'floor': 'sitting-members', 'value': 493, 'content': built, 'days': ['2026-12-31']}})
+        self.assertNotEqual(built, first['documents']['roster']['content'])
         now = self.bucket.manifest()
         self.assertEqual(now['documents'], first['documents'])       # the roster readers get is the one from before
         self.assertEqual(now['held'], report['held'])
@@ -310,7 +391,7 @@ class ARosterUnderItsFloor(Published):
         self.assertEqual(status, 1)
         self.assertEqual(sorted(self.bucket.manifest()['documents']), ['seats', 'sessions'])
 
-    def test_the_same_value_on_a_second_run_of_the_same_day_does_not_count_twice(self):
+    def test_the_same_roster_on_a_second_run_of_the_same_day_does_not_count_twice(self):
         self.publish(0)
         self.vacate(50)
         self.publish(1)
@@ -320,7 +401,7 @@ class ARosterUnderItsFloor(Published):
         self.assertEqual(len(self.bucket.puts), puts)
         self.assertEqual(self.bucket.manifest()['held']['roster']['days'], ['2026-12-31'])
 
-    def test_the_same_value_on_three_different_days_is_published_on_the_third(self):
+    def test_the_same_roster_on_three_different_days_is_published_on_the_third(self):
         self.publish(0)
         self.vacate(50)
         self.assertEqual(self.publish(1)[0], 1)
@@ -332,9 +413,9 @@ class ARosterUnderItsFloor(Published):
         self.assertEqual(manifest['held'], {})
         roster = json.loads(self.bucket.objects[manifest['documents']['roster']['key']])
         self.assertEqual(sum(1 for seat in roster['data']['seats'].values() if seat['sitting']), 493)
-        self.assertIn('seen on 3 days', said)
+        self.assertIn('the same document was built on 3 days', said)
 
-    def test_another_value_starts_the_count_again(self):
+    def test_another_count_starts_the_days_again(self):
         self.publish(0)
         self.vacate(50)
         self.publish(1)
@@ -342,7 +423,24 @@ class ARosterUnderItsFloor(Published):
         self.vacate(51)
         status, report, said = self.publish(3)
         self.assertEqual(status, 1)
-        self.assertEqual(report['held']['roster'], {'floor': 'sitting-members', 'value': 492, 'days': ['2027-01-02']})
+        self.assertEqual((report['held']['roster']['value'], report['held']['roster']['days']), (492, ['2027-01-02']))
+
+    def test_the_same_count_with_other_seats_empty_is_another_roster_and_starts_the_days_again(self):
+        # 493 sitting members on three days, but on the third a seat is back and another is gone: that roster was seen once
+        self.publish(0)
+        self.vacate(50)
+        self.publish(1)
+        self.publish(2)
+        seats = sorted(uid for state in self.lists.map.values() for uid in state['seats'])
+        self.lists = MemberList()
+        for uid in seats[1:51]:
+            self.lists.vacate(uid, 'Resigned')
+        status, report, said = self.publish(3)
+        self.assertEqual(status, 1, said)
+        self.assertEqual((report['held']['roster']['value'], report['held']['roster']['days']), (493, ['2027-01-02']))
+        self.assertEqual(report['published'], [])
+        published = json.loads(self.bucket.objects[self.bucket.manifest()['documents']['roster']['key']])
+        self.assertEqual(sum(1 for seat in published['data']['seats'].values() if seat['sitting']), 543, 'the roster readers get is still the first')
 
     def test_a_roster_back_over_its_floor_clears_what_was_held(self):
         self.publish(0)
@@ -401,57 +499,145 @@ class ARollback(Published):
             self.bucket.objects[key] = kept
 
 
-class TheBucketThroughWrangler(unittest.TestCase):
-    """What is asked of wrangler, with wrangler itself a function here."""
+class TheGuard(Published):
+    """The job is pre-prod's. It refuses any other bucket before it reads a key or sends a request."""
 
-    def bucket(self, answers):
-        calls = []
+    def test_the_live_bucket_is_refused_whatever_else_is_right(self):
+        documents = self.harvest(day(0))
+        for argv in (['--documents', str(documents)], ['--rollback-to', '20261230T212000Z'], ['--check']):
+            for bucket in (LIVE, 'election-atlas-docs-preprod-2', '', 'ELECTION-ATLAS-DOCS-PREPROD'):
+                with self.subTest(argv=argv[0], bucket=bucket):
+                    status, report, said = self.publish(0, argv=argv, bucket=bucket)
+                    self.assertEqual(status, 1)
+                    self.assertIn('refused: the bucket given is', report['failure'])
+                    self.assertIn(f"the preprod instance writes '{PREPROD}' and nothing else", report['failure'])
+        self.assertEqual((self.bucket.gets, self.bucket.puts), ([], []))
 
-        def run(argv, stdout=None, stderr=None):
-            calls.append(argv)
-            code, out, err = answers(argv)
-            return subprocess.CompletedProcess(argv, code, out, err)
-        return publish.Bucket('a-bucket', run=run), calls
+    def test_there_is_one_instance_and_no_other_can_be_asked_for(self):
+        self.assertEqual(instances.INSTANCES, {'preprod': {'label': 'pre-prod', 'environment': 'preprod', 'bucket': PREPROD}})
+        for instance in ('production', 'live', ''):
+            with self.assertRaises(SystemExit), mock.patch('sys.stderr', io.StringIO()):
+                publish.main(['--check', '--instance', instance, '--bucket', LIVE], bucket=self.bucket, env=KEY)
+            with self.assertRaises(instances.Refused):
+                instances.target(instance, LIVE)
+        for missing in (['--instance', 'preprod'], ['--bucket', PREPROD]):
+            with self.assertRaises(SystemExit), mock.patch('sys.stderr', io.StringIO()):
+                publish.main(['--check', *missing], bucket=self.bucket, env=KEY)        # neither is assumed
+        self.assertEqual(self.bucket.gets, [])
 
-    def test_a_read_asks_for_the_remote_object_and_takes_its_bytes(self):
-        bucket, calls = self.bucket(lambda argv: (0, b'{"a":1}', b''))
-        self.assertEqual(bucket.get('data/mp/v1/manifest.json'), b'{"a":1}')
-        self.assertEqual(calls[0][-6:], ['r2', 'object', 'get', 'a-bucket/data/mp/v1/manifest.json', '--remote', '--pipe'])
-        self.assertEqual(calls[0][:3], ['npx', '--yes', 'wrangler@4.151.1'])
+    def test_the_worker_config_must_bind_that_bucket_for_pre_prod_and_another_for_live(self):
+        def config(preprod, live):
+            return {'r2_buckets': [{'binding': 'DOCS', 'bucket_name': live}], 'd1_databases': [{'binding': 'DB', 'database_name': 'a'}],
+                    'env': {'preprod': {'r2_buckets': [{'binding': 'DOCS', 'bucket_name': preprod}], 'd1_databases': [{'binding': 'DB', 'database_name': 'b'}]}}}
+        self.assertEqual(instances.target('preprod', PREPROD, config(PREPROD, LIVE)), PREPROD)
+        self.assertEqual(instances.target('preprod', PREPROD), PREPROD, 'and the config in this checkout does')
+        for preprod, live, why in ((LIVE, LIVE, 'binds'), ('another-bucket', LIVE, 'binds'), (PREPROD, PREPROD, 'live environment too')):
+            with self.subTest(preprod=preprod, live=live), self.assertRaises(instances.Refused) as raised:
+                instances.target('preprod', PREPROD, config(preprod, live))
+            self.assertIn(why, str(raised.exception))
+        with self.assertRaises(instances.Refused):
+            instances.target('preprod', PREPROD, {'env': {}})
 
-    def test_only_wranglers_words_for_a_missing_object_mean_there_is_none(self):
-        bucket, _ = self.bucket(lambda argv: (1, b'', b'\x1b[31mX [ERROR] The specified key does not exist.\n'))
-        self.assertIsNone(bucket.get('data/mp/v1/manifest.json'))
-        for said in (b'Authentication error [code: 10000]', b'fetch failed', b'', b'The specified bucket does not exist.'):
-            bucket, _ = self.bucket(lambda argv, said=said: (1, b'', said))
-            with self.assertRaises(publish.Stopped):
-                bucket.get('data/mp/v1/manifest.json')
 
-    def test_a_write_sends_the_bytes_as_json_to_the_remote_bucket(self):
-        sent = {}
+class TheKey(Published):
+    """Read from the job's own three variables. One that is missing stops the run by name; nothing else is tried."""
 
-        def answer(argv):
-            sent['bytes'] = Path(argv[argv.index('--file') + 1]).read_bytes()
-            return 0, b'', b''
-        bucket, calls = self.bucket(answer)
-        bucket.put('data/mp/v1/roster.abc.json', b'{"b":2}\n')
-        self.assertEqual(sent['bytes'], b'{"b":2}\n')
-        self.assertEqual(calls[0][3:7], ['r2', 'object', 'put', 'a-bucket/data/mp/v1/roster.abc.json'])
-        self.assertIn('--remote', calls[0])
-        self.assertEqual(calls[0][calls[0].index('--content-type') + 1], 'application/json')
+    def test_a_missing_secret_stops_it_by_name_before_any_request_and_no_other_credential_is_used(self):
+        documents = self.harvest(day(0))
+        deploy_token = {'CLOUDFLARE_API_TOKEN': 'the-deploy-token', 'AWS_ACCESS_KEY_ID': 'x', 'AWS_SECRET_ACCESS_KEY': 'y'}
+        for missing in ([publish.KEY_ID], [publish.SECRET], [publish.ACCOUNT], [publish.KEY_ID, publish.SECRET]):
+            for blank in (None, '', '  '):
+                env = {**KEY, **deploy_token, **{name: blank for name in missing}}
+                env = {name: value for name, value in env.items() if value is not None}
+                for argv in (['--check'], ['--documents', str(documents)], ['--rollback-to', '20261230T212000Z']):
+                    with self.subTest(missing=missing, blank=blank, argv=argv[0]):
+                        status, report, said = self.publish(0, argv=argv, env=env)
+                        self.assertEqual(status, 1)
+                        for name in missing:
+                            self.assertIn(name, report['failure'])
+                        self.assertIn(' not set: ', report['failure'])
+                        self.assertIn('of the GitHub environment preprod', report['failure'])
+                        self.assertNotIn('the-deploy-token', json.dumps(report) + said)
+        self.assertEqual((self.bucket.gets, self.bucket.puts), ([], []))
 
-    def test_a_write_wrangler_refuses_stops_the_run(self):
-        bucket, _ = self.bucket(lambda argv: (1, b'', b'Authentication error'))
-        with self.assertRaises(publish.Stopped):
-            bucket.put('data/mp/v1/roster.abc.json', b'{}')
+    def test_an_account_id_that_is_not_one_stops_it(self):
+        status, report, said = self.publish(0, argv=['--check'], env={**KEY, publish.ACCOUNT: 'not-an-account.example'})
+        self.assertEqual(status, 1)
+        self.assertIn('not 32 hex digits', report['failure'])
+        self.assertEqual(self.bucket.gets, [])
 
-    def test_the_script_names_no_bucket_and_no_environment_of_its_own(self):
-        source = (REPO / 'harvest' / 'publish.py').read_text()
-        self.assertNotIn('election-atlas', source)
-        for word in ('preprod', 'production'):
-            self.assertNotIn(word, source)
-        with self.assertRaises(SystemExit), mock.patch('sys.stderr', io.StringIO()):
-            publish.main(['--documents', 'x'])        # no --bucket: nothing is assumed
+    def test_nothing_of_the_key_is_printed_or_reported(self):
+        status, report, said = self.publish(0)
+        self.assertEqual(status, 0)
+        for value in KEY.values():
+            self.assertNotIn(value, json.dumps(report) + said)
+
+    def test_the_check_reads_the_manifest_once_and_writes_nothing(self):
+        status, report, said = self.publish(0, argv=['--check'])
+        self.assertEqual((status, report), (0, {'ok': True, 'changed': False, 'checked': True}))
+        self.assertIn('no manifest is published yet', said)
+        self.publish(0)
+        gets, puts = len(self.bucket.gets), len(self.bucket.puts)
+        status, report, said = self.publish(1, argv=['--check'])
+        self.assertEqual(status, 0)
+        self.assertIn('its manifest was published 2026-12-30T21:20:00Z', said)
+        self.assertEqual((self.bucket.gets[gets:], len(self.bucket.puts)), ([mpdocs.MANIFEST_KEY], puts))
+
+    def test_the_check_fails_when_the_bucket_cannot_be_read(self):
+        self.bucket.fail_get = 'manifest.json'
+        status, report, said = self.publish(0, argv=['--check'])
+        self.assertEqual(status, 1)
+        self.assertIn('could not be read from the bucket', report['failure'])
+
+
+class ThroughTheRealClient(Published):
+    """The same publish through harvest/r2s3.py to a stand-in for R2's S3 API whose key is limited to one bucket."""
+
+    def serve(self, allowed, fail=None):
+        r2 = R2StandIn(buckets=[PREPROD, LIVE], allowed=allowed, fail=fail)
+        r2.__enter__()
+        self.addCleanup(r2.__exit__, None, None, None)
+        self.bucket = publish.Bucket(r2s3.R2Bucket(r2.endpoint, PREPROD, r2.key_id, r2.secret, sleep=lambda seconds: None))
+        return r2
+
+    def test_a_first_publish_a_change_and_a_run_with_nothing_new(self):
+        r2 = self.serve([PREPROD])
+        self.assertEqual(self.publish(0, argv=['--check'])[0], 0)
+        status, report, said = self.publish(0)
+        self.assertEqual((status, report['published'], report['manifest']['confirmed']), (0, ['roster', 'seats', 'sessions'], True), said)
+        held = r2.objects[PREPROD]
+        manifest = json.loads(held[mpdocs.MANIFEST_KEY])
+        self.assertEqual(sorted(held), sorted([mpdocs.MANIFEST_KEY, 'data/mp/v1/manifests/20261230T212000Z.json',
+                                               *[found['key'] for found in manifest['documents'].values()]]))
+        for kind, found in manifest['documents'].items():
+            self.assertEqual(mpdocs.check_entry(kind, found, held[found['key']]), [])
+        writes = [request for request in r2.requests if request.method == 'PUT']
+        self.assertEqual([request.path for request in writes][-1], f'/{PREPROD}/{mpdocs.MANIFEST_KEY}', 'the manifest last')
+        self.assertEqual([request.headers.get('if-none-match') for request in writes], ['*', '*', '*', '*', None],
+                         'every name but the manifest\'s is written only if the bucket does not hold it')
+        before = len(r2.requests)
+        status, report, said = self.publish(1)
+        self.assertEqual((status, report['changed']), (0, False))
+        self.assertEqual([request.method for request in r2.requests[before:]], ['GET'], 'nothing new: the manifest is read and nothing is written')
+        self.lists.vacate('S15_1', 'Died')
+        status, report, said = self.publish(2)
+        self.assertEqual((status, report['published'], report['seats_changed']), (0, ['roster'], {'roster': ['S15_1']}))
+        self.assertEqual(r2.objects[LIVE], {}, 'the other bucket was never written')
+        self.assertEqual({request.path.split('/')[1] for request in r2.requests}, {PREPROD}, 'nor asked for')
+
+    def test_a_key_that_is_not_for_this_bucket_fails_the_check_and_the_publish_and_writes_nothing(self):
+        r2 = self.serve([LIVE])       # a key made for another bucket
+        for argv in (['--check'], None):
+            status, report, said = self.publish(0, argv=argv)
+            self.assertEqual(status, 1)
+            self.assertIn('status 403 AccessDenied', report['failure'])
+        self.assertEqual((r2.objects[PREPROD], r2.objects[LIVE]), ({}, {}))
+
+    def test_a_write_the_bucket_did_but_answered_as_failed_is_sent_again_found_there_and_kept(self):
+        r2 = self.serve([PREPROD], fail=lambda method, name, key, count: 'lost' if method == 'PUT' and 'roster.' in key and count == 1 else None)
+        status, report, said = self.publish(0)
+        self.assertEqual((status, report['published']), (0, ['roster', 'seats', 'sessions']), said)
+        self.assertEqual(sorted(json.loads(r2.objects[PREPROD][mpdocs.MANIFEST_KEY])['documents']), ['roster', 'seats', 'sessions'])
 
 
 if __name__ == '__main__':

@@ -1,17 +1,36 @@
 #!/usr/bin/env python3
-"""Publish what a Harvester built to one environment's bucket, only where it changed.
+"""Publish what a Harvester built to its instance's bucket, only where it changed.
 
-    python3 harvest/publish.py --documents <directory> --bucket <bucket> [--report <file>]
-    python3 harvest/publish.py --rollback-to 20261230T211700Z --bucket <bucket> [--report <file>]
+    python3 harvest/publish.py --instance preprod --bucket <bucket> --check [--report <file>]
+    python3 harvest/publish.py --instance preprod --bucket <bucket> --documents <directory> [--report <file>]
+    python3 harvest/publish.py --instance preprod --bucket <bucket> --rollback-to 20261230T211700Z [--report <file>]
+
+--instance is the instance of the job (harvest/instances.py; there is one,
+`preprod`) and --bucket the bucket the workflow read from the Worker config
+(`python3 backend/worker_config.py preprod` prints it as R2_BUCKET). Before
+anything else, whichever of the three it is asked to do, it refuses to run
+unless that bucket is the instance's own: the one harvest/instances.py writes
+down for it, which the Worker config must bind in that environment and must not
+bind in the live one.
+
+The key. It reaches the bucket through R2's S3 API (harvest/r2s3.py) with an R2
+token limited to that one bucket, read from three environment variables, which
+the workflow fills from secrets of the instance's GitHub environment:
+
+    MP_HARVEST_R2_ACCESS_KEY_ID        the token's Access Key ID
+    MP_HARVEST_R2_SECRET_ACCESS_KEY    the token's Secret Access Key
+    CLOUDFLARE_ACCOUNT_ID              the account the bucket is in (an id, not a key)
+
+One that is missing stops the run, by name, before any request. No other
+credential is read: not CLOUDFLARE_API_TOKEN, and nothing of wrangler's.
+
+--check does only that much and one read: the guard, the three variables, and
+whether the key can read the bucket's manifest (there, or not there yet). The
+workflow runs it first, so a run with no usable key ends before sansad.in is
+asked anything. It does not show that the key can write.
 
 --documents is a Harvester's output directory: the documents and index.json
-(harvest/mpdocs.py). --bucket is the R2 bucket the Worker of the environment
-binds as DOCS; a workflow takes it from the Worker config
-(`python3 backend/worker_config.py <environment>` prints it as R2_BUCKET). This
-script names no bucket and no environment itself, and writes to the one bucket
-it is given.
-
-What it does, in this order:
+(harvest/mpdocs.py). What it does with it, in this order:
 
   1. Checks the directory against its index: every document's bytes, name and
      content hash must be the ones the index names, and the document must say
@@ -25,17 +44,25 @@ What it does, in this order:
      run did not build.
   4. A document under one of its floors (a roster with fewer sitting members
      than its floor) is held: the manifest keeps the version it has. The same
-     value under the same floor on three different days is taken to be the
-     world and not a fault, and is published on the third. Anything held is
-     written into the manifest's `held`, and the run exits 1 after publishing
-     the rest.
+     document, fact for fact (the same content hash), built on three different
+     days is taken to be the world and not a fault, and is published on the
+     third; a document that differs in any seat starts the count again.
+     Anything held is written into the manifest's `held`, and the run exits 1
+     after publishing the rest.
   5. If nothing is to be published and `held` is what it was, it writes
      nothing at all: no object, no manifest.
   6. Otherwise it writes each changed document under its own name, reads it
      back and compares the bytes; then the manifest under its time, for a
      rollback; then the manifest itself, last, and reads that back. A reader
      sees the old set, whole, until that last write. An object is never
-     written over: a name already in the bucket must hold the same bytes.
+     written over: a name already in the bucket must hold the same bytes, and
+     the bucket itself is asked to refuse a write to a name it holds
+     (If-None-Match).
+
+If the last write, of the manifest itself, gets no answer, or cannot be read
+back, the run cannot tell which set is published. It says exactly that, fails,
+and reports the manifest as written and unconfirmed, so the record job still
+records it. Any failure before that write leaves the manifest as it was.
 
 --rollback-to puts back the set a kept manifest names: every object it names
 must still be in the bucket with the bytes it names, and then that set is
@@ -46,60 +73,88 @@ holds only while the workflow is disabled or the fault is fixed.
 Nothing is ever deleted: superseded documents and kept manifests stay in the
 bucket.
 
-It reaches the bucket through wrangler (the version backend/r2_upload.py pins),
-with CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID from the environment. It
-prints document kinds, hashes and seat ids, never a member's name.
+It prints document kinds, hashes and seat ids, never a member's name, and
+nothing of the key.
 """
 import argparse
 import datetime as dt
 import json
 import os
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 if __package__ in (None, ''):
     sys.path.insert(0, str(REPO))
-sys.path.insert(0, str(REPO / 'backend'))
-from harvest import mpdocs  # noqa: E402
+from harvest import instances, mpdocs, r2s3  # noqa: E402
 from harvest.validate import validate  # noqa: E402
-from r2_upload import WRANGLER  # noqa: E402
 
 DAYS_TO_ACCEPT = 3
-NO_SUCH_OBJECT = 'The specified key does not exist'      # wrangler's words for a key the bucket does not hold
+# the environment variables the key is read from, and nothing else is: the workflow fills them from the instance's GitHub environment
+KEY_ID, SECRET, ACCOUNT = 'MP_HARVEST_R2_ACCESS_KEY_ID', 'MP_HARVEST_R2_SECRET_ACCESS_KEY', 'CLOUDFLARE_ACCOUNT_ID'
 
 
 class Stopped(Exception):
-    """The run cannot go on. Whatever it had written by then is not named by the manifest."""
+    """The run cannot go on, and the manifest is the one it was: whatever the run had written is named by no manifest.
+
+    `refused`: the bucket answered a request and said no, so that request did not take effect.
+    `exists`: the bucket refused a write because it already holds the name.
+    """
+
+    def __init__(self, message, refused=False, exists=False):
+        super().__init__(message)
+        self.refused, self.exists = refused, exists
+
+
+class Unconfirmed(Exception):
+    """The manifest itself was sent and the run cannot tell whether it is the published one. `manifest` is what was sent."""
+
+    def __init__(self, message, manifest):
+        super().__init__(message)
+        self.manifest = manifest
 
 
 class Bucket:
-    """One R2 bucket, through wrangler."""
+    """The instance's bucket (harvest/r2s3.py), with what went wrong put in this job's words."""
 
-    def __init__(self, name, wrangler=WRANGLER, run=subprocess.run):
-        self.name, self._wrangler, self._run = name, list(wrangler), run
+    def __init__(self, store):
+        self.name, self._store = store.name, store
 
     def get(self, key):
-        """The object's bytes; None when the bucket holds no such object. Any other failure raises Stopped."""
-        done = self._run(self._wrangler + ['r2', 'object', 'get', f'{self.name}/{key}', '--remote', '--pipe'],
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if done.returncode == 0:
-            return done.stdout
-        said = done.stderr.decode('utf-8', 'replace') + done.stdout.decode('utf-8', 'replace')
-        if NO_SUCH_OBJECT in said:
-            return None
-        raise Stopped(f'{key} could not be read from the bucket: {said.strip()[-400:]}')
+        """The object's bytes; None when the bucket holds no such object. Any other answer raises Stopped."""
+        try:
+            return self._store.get(key)
+        except r2s3.S3Error as error:
+            raise Stopped(f'{key} could not be read from the bucket: {error}', refused=error.refused) from error
 
-    def put(self, key, data):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'object'
-            path.write_bytes(data)
-            done = self._run(self._wrangler + ['r2', 'object', 'put', f'{self.name}/{key}', '--remote', '--file', str(path),
-                                               '--content-type', 'application/json'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if done.returncode != 0:
-            raise Stopped(f'{key} could not be written to the bucket: {done.stderr.decode("utf-8", "replace").strip()[-400:]}')
+    def put(self, key, data, only_if_absent=False):
+        try:
+            self._store.put(key, data, only_if_absent=only_if_absent)
+        except r2s3.S3Error as error:
+            raise Stopped(f'{key} could not be written to the bucket: {error}', refused=error.refused, exists=error.status == 412) from error
+
+
+def credentials(instance, env):
+    """(account, key id, secret) for the instance's bucket, from the environment. Raises Stopped naming each variable that is missing."""
+    missing = [name for name in (KEY_ID, SECRET, ACCOUNT) if not (env.get(name) or '').strip()]
+    if missing:
+        where = instances.INSTANCES[instance]['environment']
+        raise Stopped(f'{" and ".join(missing)} {"is" if len(missing) == 1 else "are"} not set: the publish key is read from the secrets '
+                      f'{KEY_ID} and {SECRET} of the GitHub environment {where}, with {ACCOUNT} from the same environment, and from nowhere else')
+    return env[ACCOUNT].strip(), env[KEY_ID].strip(), env[SECRET].strip()
+
+
+def open_bucket(instance, bucket, env):
+    """The instance's bucket, behind the guard and with the instance's key. Raises Stopped."""
+    try:
+        name = instances.target(instance, bucket)
+    except instances.Refused as refused:
+        raise Stopped(f'refused: {refused}') from refused
+    account, key_id, secret = credentials(instance, env)
+    try:
+        return Bucket(r2s3.R2Bucket(r2s3.endpoint_of(account), name, key_id, secret))
+    except ValueError as error:
+        raise Stopped(f'the bucket cannot be reached: {error}') from error
 
 
 def load(documents):
@@ -156,12 +211,14 @@ def decide(found, before, held, today):
     if not failed:
         return 'publish', None, ''
     floor = failed[0]
-    same = isinstance(held, dict) and held.get('floor') == floor.get('id') and held.get('value') == floor.get('value')
+    # the same document, not only the same count: 493 members with other seats empty is another document, seen once
+    same = isinstance(held, dict) and held.get('floor') == floor.get('id') and held.get('content') == found['content']
     days = sorted(set((held.get('days') or []) if same else []) | {today})
     what = f'{floor.get("id")} is {floor.get("value")}, under its floor of {floor.get("floor")}'
     if len(days) >= DAYS_TO_ACCEPT:
-        return 'publish', None, f'{what}: seen on {len(days)} days ({", ".join(days)}), so it is published'
-    return 'hold', {'floor': floor.get('id'), 'value': floor.get('value'), 'days': days}, f'{what}: held, day {len(days)} of {DAYS_TO_ACCEPT}'
+        return 'publish', None, f'{what}: the same document was built on {len(days)} days ({", ".join(days)}), so it is published'
+    return ('hold', {'floor': floor.get('id'), 'value': floor.get('value'), 'content': found['content'], 'days': days},
+            f'{what}: held, day {len(days)} of {DAYS_TO_ACCEPT} for this document')
 
 
 def seats_changed(bucket, before, stored):
@@ -187,20 +244,47 @@ def put_checked(bucket, key, data, fresh=True):
             if there != data:
                 raise Stopped(f'{key} is already in the bucket with other bytes; nothing is written over')
             return False
-    bucket.put(key, data)
+    taken = False
+    try:
+        bucket.put(key, data, only_if_absent=fresh)
+    except Stopped as stopped:
+        if not (fresh and stopped.exists):
+            raise
+        # the bucket holds the name after all: a write of this run whose answer was lost, or someone else's. The read-back says which
+        taken = True
     if bucket.get(key) != data:
-        raise Stopped(f'{key} read back from the bucket is not what was written')
+        raise Stopped(f'{key} is already in the bucket with other bytes; nothing is written over' if taken
+                      else f'{key} read back from the bucket is not what was written')
     return True
 
 
 def write_manifest(bucket, manifest, stamp, say):
+    """Keep the manifest under its time, then write it as the current one, last. Raises Stopped, or Unconfirmed once that last write was sent."""
     data = mpdocs.encode(manifest)
     kept = mpdocs.kept_manifest_key(stamp)
     if not put_checked(bucket, kept, data):
         raise Stopped(f'{kept} is already in the bucket')
-    put_checked(bucket, mpdocs.MANIFEST_KEY, data, fresh=False)
+    sent = {'stamp': stamp, 'sha256': mpdocs.sha256(data)}
+    try:
+        bucket.put(mpdocs.MANIFEST_KEY, data)
+    except Stopped as stopped:
+        if stopped.refused:
+            raise
+        raise Unconfirmed(f'{mpdocs.MANIFEST_KEY} may or may not have been written: {stopped}', sent) from stopped
+    try:
+        back = bucket.get(mpdocs.MANIFEST_KEY)
+    except Stopped as stopped:
+        raise Unconfirmed(f'{mpdocs.MANIFEST_KEY} was written and could not be read back, so the new set is probably the published one: {stopped}', sent) from stopped
+    if back != data:
+        raise Unconfirmed(f'{mpdocs.MANIFEST_KEY} was written and reads back as something else', sent)
     say(f'manifest written and read back: {mpdocs.MANIFEST_KEY}, kept as {kept}')
-    return {'stamp': stamp, 'sha256': mpdocs.sha256(data)}
+    return {**sent, 'confirmed': True}
+
+
+def unconfirmed(report, error):
+    """`report` for a run whose manifest was sent and not confirmed: it failed, and it may have published."""
+    report.update(ok=False, changed=True, manifest={**error.manifest, 'confirmed': False}, failure=str(error))
+    return report
 
 
 def publish(documents, bucket, now, say=print):
@@ -241,7 +325,10 @@ def publish(documents, bucket, now, say=print):
         documents_now[kind] = {name: found[name] for name in mpdocs.ENTRY_KEYS}
     manifest = {'schema': mpdocs.SCHEMA, 'published_at': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'harvester': index.get('harvester'),
                 'documents': documents_now, 'held': held}
-    report['manifest'] = write_manifest(bucket, manifest, now.strftime('%Y%m%dT%H%M%SZ'), say)
+    try:
+        report['manifest'] = write_manifest(bucket, manifest, now.strftime('%Y%m%dT%H%M%SZ'), say)
+    except Unconfirmed as error:
+        return unconfirmed(report, error)
     report['changed'] = True
     report['ok'] = not held
     return report
@@ -266,39 +353,58 @@ def rollback(stamp, bucket, now, say=print):
     manifest = {'schema': mpdocs.SCHEMA, 'published_at': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'harvester': old.get('harvester'),
                 'documents': old['documents'], 'held': {}, 'rolled_back_to': stamp}
     before = (current or {}).get('documents', {})
-    return {'ok': True, 'changed': True, 'manifest': write_manifest(bucket, manifest, now.strftime('%Y%m%dT%H%M%SZ'), say),
-            'published': sorted(kind for kind, found in old['documents'].items() if (before.get(kind) or {}).get('content') != found['content']),
-            'same': sorted(kind for kind, found in old['documents'].items() if (before.get(kind) or {}).get('content') == found['content']),
-            'held': {}, 'notes': [f'rolled back to the manifest of {stamp}'], 'seats_changed': {}, 'rolled_back_to': stamp,
-            'documents': {kind: {'before': (before.get(kind) or {}).get('content'), 'after': (old['documents'].get(kind) or {}).get('content')}
-                          for kind in sorted(set(before) | set(old['documents']))}}
+    report = {'ok': True, 'changed': True, 'manifest': None,
+              'published': sorted(kind for kind, found in old['documents'].items() if (before.get(kind) or {}).get('content') != found['content']),
+              'same': sorted(kind for kind, found in old['documents'].items() if (before.get(kind) or {}).get('content') == found['content']),
+              'held': {}, 'notes': [f'rolled back to the manifest of {stamp}'], 'seats_changed': {}, 'rolled_back_to': stamp,
+              'documents': {kind: {'before': (before.get(kind) or {}).get('content'), 'after': (old['documents'].get(kind) or {}).get('content')}
+                            for kind in sorted(set(before) | set(old['documents']))}}
+    try:
+        report['manifest'] = write_manifest(bucket, manifest, now.strftime('%Y%m%dT%H%M%SZ'), say)
+    except Unconfirmed as error:
+        return unconfirmed(report, error)
+    return report
 
 
-def main(argv=None, bucket=None, now=None, say=None):
+def check(bucket, say=print):
+    """Whether the key can read the bucket: its manifest, or that there is none yet. Returns the report. Raises Stopped."""
+    current = read_manifest(bucket)
+    say('the key reads the bucket: ' + ('no manifest is published yet' if current is None else f'its manifest was published {current.get("published_at")}'))
+    return {'ok': True, 'changed': False, 'checked': True}
+
+
+def main(argv=None, bucket=None, now=None, say=None, env=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     what = ap.add_mutually_exclusive_group(required=True)
+    what.add_argument('--check', action='store_true', help='only: the guard, the key, and one read of the bucket')
     what.add_argument('--documents', help='a Harvester\'s output directory: the documents and index.json')
     what.add_argument('--rollback-to', help='the time of a kept manifest, as in its name: 20261230T211700Z')
-    ap.add_argument('--bucket', required=True, help='the R2 bucket to publish to: the one the Worker binds as DOCS in this environment')
+    ap.add_argument('--instance', required=True, choices=sorted(instances.INSTANCES), help='the instance of the job')
+    ap.add_argument('--bucket', required=True, help='the bucket to publish to; it must be the instance\'s own')
     ap.add_argument('--report', help='write what happened here as JSON')
     args = ap.parse_args(argv)
     say = say or (lambda line='': print(line, flush=True))
     now = now or dt.datetime.now(dt.timezone.utc)
-    bucket = bucket or Bucket(args.bucket)
-    say(f'bucket: {args.bucket}')
+    env = os.environ if env is None else env
     try:
-        report = rollback(args.rollback_to, bucket, now, say) if args.rollback_to else publish(args.documents, bucket, now, say)
+        # the guard and the key come first, also when a test hands in a bucket of its own
+        opened = open_bucket(args.instance, args.bucket, env)
+        bucket = bucket or opened
+        say(f'instance: {args.instance}; bucket: {bucket.name}')
+        if args.check:
+            report = check(bucket, say)
+        else:
+            report = rollback(args.rollback_to, bucket, now, say) if args.rollback_to else publish(args.documents, bucket, now, say)
     except Stopped as stopped:
         say(f'STOPPED: {stopped}')
         report = {'ok': False, 'changed': False, 'failure': str(stopped)}
+    if report.get('manifest') and report['manifest'].get('confirmed') is False:
+        say(f'UNCONFIRMED: {report["failure"]}')
     if report['ok'] is False and report.get('held'):
         say(f'HELD: {", ".join(sorted(report["held"]))}. The manifest keeps the version it had.')
     if args.report:
         Path(args.report).parent.mkdir(parents=True, exist_ok=True)
         Path(args.report).write_text(json.dumps(report, indent=1) + '\n', encoding='utf-8')
-    if os.environ.get('GITHUB_OUTPUT'):
-        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
-            out.write(f'changed={"true" if report["changed"] else "false"}\n')
     return 0 if report['ok'] else 1
 
 

@@ -526,6 +526,36 @@ seats another. The MP page's header is therefore read from the Lok Sabha's own m
 live one. The live site has no manifest, so its MP pages show what they showed before: the 2024
 winner. ADR 0006 says how the live instance is to be added when the owner promotes the job.
 
+**Two locks keep it to pre-prod: its key, and a guard in the code.**
+
+- *The key.* The job publishes with an R2 API token of the kind "Object Read & Write", limited
+  to the one bucket `election-atlas-docs-preprod`: it can read and write that bucket's objects and
+  can do nothing else in the account, the live bucket included. It is kept in the GitHub
+  environment `preprod`, in two secrets no other workflow names: `MP_HARVEST_R2_ACCESS_KEY_ID`
+  and `MP_HARVEST_R2_SECRET_ACCESS_KEY` (with the account's id from `CLOUDFLARE_ACCOUNT_ID` of the
+  same environment, which is an id and not a key). The job reads no other credential, and never
+  the deploy token. Cloudflare supports such a token through R2's S3 API only, not through the
+  REST API that wrangler uses, so the publish signs its own requests (`harvest/r2s3.py`) and does
+  not run wrangler.
+- *The guard.* `harvest/publish.py` refuses to do anything unless the bucket it is given is the
+  one `harvest/instances.py` writes down for the `preprod` instance, the Worker config binds
+  that bucket for pre-prod, and the Worker config binds another for the live site.
+
+**The owner makes the key, once; nothing in this repository can.** Until it exists every run
+fails in its first job, saying which secret is missing; sansad.in is asked nothing, nothing is
+published, and the alert issue is opened. The step:
+
+1. Cloudflare dashboard, R2 object storage, "Manage" beside API Tokens: create an **Account API
+   token** with the permission **Object Read & Write**, applied to the one bucket
+   **`election-atlas-docs-preprod`** and no other.
+2. Cloudflare shows an Access Key ID and a Secret Access Key, once. Put them in the GitHub
+   environment `preprod` of this repository as the secrets `MP_HARVEST_R2_ACCESS_KEY_ID` and
+   `MP_HARVEST_R2_SECRET_ACCESS_KEY` (`gh secret set MP_HARVEST_R2_ACCESS_KEY_ID --env preprod`,
+   and the same for the other).
+
+The job touches no D1 database: it reads and writes objects in one bucket and nothing else on
+Cloudflare.
+
 **What is published**, as objects under `data/mp/v1/` in the bucket:
 
 | object | what |
@@ -569,8 +599,11 @@ stops when a request fails after `politefetch.py`'s retries or the host refuses 
 retry, and the host is left alone for the rest of the run); when an answer is not the JSON
 expected; when the member list does not pair one to one with the map's 543 seats; or when a seat
 has two sitting members. A roster with fewer than 500 sitting members is built but **held**: not
-published, the run fails and alerts, and it is published only once the same roster has been built
-on three different days.
+published, the run fails and alerts, and it is published only once the same roster, seat for
+seat, has been built on three different days; a roster that differs in any seat starts the count
+again. If the very last write, of the manifest, gets no answer or cannot be read back, the run
+says that it cannot tell which set is published, fails, and still records the publish, marked
+unconfirmed.
 
 **By hand** (each of these is the owner's to run; none is run by a pull request):
 
@@ -714,14 +747,15 @@ to 9.0.0, what it changes for the atlas and what only the real stores can show.
 | `deploy.yml` | for `preprod`: automatically after a passing push to main, and by hand on main (the only environment a manual run offers; its `copy_live` input asks for the copy of the live database whatever the job would decide). For `production`: only when `release.yml` calls it | checks out the one commit it was given. For `production` only, first asks the release gate, with the release's version, before any file of that commit is run. For `preprod` only, decides, with reads alone, whether `election-atlas-preprod` needs a new copy of the live database, and says which reason applied or that none did, in one line ([When the pre-prod database is copied](#when-the-pre-prod-database-is-copied)). For either, asks Cloudflare's analytics whether the account's D1 rows written are under the monthly threshold and says `yes`, `no` or `not known`, with no figure: a pre-prod run that is about to copy stops there on anything but `yes`, and every other run, every release among them, goes on with a warning ([The guard on rows written](#the-guard-on-rows-written)). For `preprod` only, and only when the decision said so, replaces `election-atlas-preprod` with a copy of the live database (the tool's `seed` step); each copy is scanned for a value shaped like an email address, and neither `seed` nor `migrate` prints a figure about the data. Then, for either, two steps that write the environment's database: the migrations of the commit that the database does not have (the tool's `migrate`), and the documents the commit lists that the database does not hold (`backend/d1/ingest.py`, validated, written by one `wrangler d1 execute --file`; the step says `documents imported: yes` or `none needed` and prints no count). For `preprod` they write the twin; for `production` they write the live database, after the release gate. Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py --commit`: first that the Worker itself names that commit in its answers, waited for within a bound, as the version before can answer for a few seconds after a deploy; then the pages, the old address's redirect, the country list, the release notes, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read from the environment's database in D1's own numbers (`backend/d1/rows_read.py`; the copy's read of the live database is not in them). For `preprod` only, it then sweeps every state page and every MP page of the deployment in a browser, whose requests to the host the sweep's plain client asks (`frontend/sweep/mp-pages.mjs`, above), and writes what the pages show to the job summary; a failed sweep fails the job, and the release gate then refuses the commit. Last, for `preprod` only, a run that copied writes into `election-atlas-preprod` the record the next deploy's decision reads. A pre-prod run reads the live database (one `SELECT` for the decision, and the copy when one is made) and never writes it; only a release writes it, and no other workflow runs a D1 command. A second job, `rows-guard-alert`, runs only when the guard stopped a copy: it opens one issue in this repository, or adds the run to the one already open. Both environments are deployed from main only; `preprod` takes only the commit the run was started on, and refuses to start without the Access service token its smoke check and sweep need |
 | `release.yml` | manual, `sha` = the full commit pre-prod is running, `version` = the release's version, `vX.Y.Z` | calls `deploy.yml` with `production`, that commit and that version: the release gate, which refuses before anything is deployed unless pre-prod's release record holds the commit under exactly that version, then that commit's pending migrations and missing documents into the live database, then the live deploy of exactly that commit; then, only if that succeeded, tags the commit with the version (the tool's `release-tag` step, in the one job of any workflow whose token may write the repository's contents: `contents: write`, used to create that one tag). It is the only thing that writes the live database or deploys the live Worker. See [Releases](#releases) |
 | `harvest-probe.yml` | manual, no inputs | runs `harvest/probe.py` on a GitHub runner: twelve requests to sansad.in and the MPLADS portal through `harvest/politefetch.py`, and one to Cloudflare's trace page for the country the runner's requests leave from. Prints each answer's status, size, time and whether its fields are there, then one table of the twelve; an empty list is "nothing published for this yet" and fails nothing. Fails when a request fails, lacks its fields or is not attempted because of a failure, naming the host and status. Ends itself, table printed, before the job's time limit. No secret, no GitHub environment; it writes nothing |
-| `harvest-parliament.yml` | every day at 21:17 UTC, on `main`; manual, with `rollback_to` | the Parliament-record Harvester, **for pre-prod only**: there is no such job for the live site. Three jobs. `harvest`, with no secret: two requests to sansad.in through `harvest/politefetch.py` (the list of sessions and the list of members), from which it builds the `seats`, `sessions` and `roster` documents, or stops without building any. `publish`: writes the documents that changed to pre-prod's bucket, each under a name made from its own bytes and read back after writing, and the manifest last; a run in which nothing changed writes nothing. `record`: commits one record of the run to the branch `harvest-log` and opens, comments on or closes one issue when the check fails or passes again. A manual run with `rollback_to` asks sansad.in nothing and puts an earlier manifest back. See [The MP documents](#the-mp-documents) |
+| `harvest-parliament.yml` | every day at 21:17 UTC, on `main`; manual, with `rollback_to` | the Parliament-record Harvester, **for pre-prod only**: there is no such job for the live site. Four jobs. `ready`: passes the bucket guard, finds the job's own key and reads pre-prod's bucket with it once; with no key the run ends here, naming the missing secret, and sansad.in is asked nothing. `harvest`, with no secret: two requests to sansad.in through `harvest/politefetch.py` (the list of sessions and the list of members), from which it builds the `seats`, `sessions` and `roster` documents, or stops without building any. `publish`: writes the documents that changed to pre-prod's bucket, each under a name made from its own bytes and read back after writing, and the manifest last; a run in which nothing changed writes nothing. `record`: commits one record of a publish to the branch `harvest-log` and opens, comments on or closes one issue when the check fails or passes again. A manual run with `rollback_to` asks sansad.in nothing and puts an earlier manifest back. See [The MP documents](#the-mp-documents) |
 
-The manual input of `r2-upload.yml` defaults to `preprod`. Its job runs in the GitHub
-environment `production` whichever bucket it fills: it holds the same deploy token, and only
-`deploy.yml`'s job may run in `preprod` (the tool's release gate reads that environment's
-deployment records). The `publish` job of `harvest-parliament.yml` takes the token
-from that environment too, with `deployment: false`, so a daily run adds no deployment record to
-it; the bucket it writes is pre-prod's, named by `backend/worker_config.py preprod`.
+The manual input of `r2-upload.yml` defaults to `preprod`. Its job runs in the GitHub environment
+`production` whichever bucket it fills: it holds the same deploy token, and only
+`deploy.yml`'s job may run in `preprod` (the tool's release gate reads that
+environment's deployment records). `harvest-parliament.yml` holds neither that token nor that
+environment: its `ready` and `publish` jobs name the environment `preprod` with
+`deployment: false`, which gives a job the environment's secrets and makes no deployment record,
+and they read only the job's own key from it (below, "The MP documents").
 
 ### How new data and a migration reach each database
 

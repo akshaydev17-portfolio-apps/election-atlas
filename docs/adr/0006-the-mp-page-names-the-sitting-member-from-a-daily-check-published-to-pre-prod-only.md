@@ -70,14 +70,17 @@ What was known when this was built:
    object, no manifest, no record.
 
 6. **A shrunken roster is held, not published.** Fewer than 500 sitting members: the roster is
-   built, the publish job holds it, the run fails and the alert opens. The same roster seen on
-   three different days is then published without a person.
+   built, the publish job holds it, the run fails and the alert opens. The same roster, seat for
+   seat (the same content hash), built on three different days is then published without a
+   person. A roster with the same count and other seats empty is another roster, and starts the
+   count again.
 
-7. **Three jobs, and the secret is in one step of one of them.** `harvest` has no secret and no
-   write permission and hands on only the documents. `publish` runs in the GitHub environment
-   `production` with `deployment: false` and gives the Cloudflare token to the one step that
-   writes. `record` has the job token with `contents: write` and `issues: write` and nothing
-   else.
+7. **Four jobs, and the key is in one step of each of two.** `ready` checks, before anything is
+   asked of sansad.in, that the job's key is there and reads pre-prod's bucket. `harvest` has no
+   secret and no write permission and hands on only the documents. `publish` writes. Both
+   `ready` and `publish` run in the GitHub environment `preprod` with `deployment: false` and give
+   the key to the one step that uses it. `record` has the job token with `contents: write` and
+   `issues: write` and nothing else. The credential is its own section, below.
 
 8. **A record and an alert.** A run that published leaves one small file on the branch
    `harvest-log`: the manifest's time and hash, each document's hash before and after, the ids of
@@ -105,9 +108,75 @@ What was known when this was built:
 12. **Only the pre-prod instance exists.** `harvest-parliament.yml` runs daily at 21:17 UTC from
     `main` and writes `election-atlas-docs-preprod`. The bucket's name is read from the Worker
     config by the literal command `python3 backend/worker_config.py preprod`. The workflow has no
-    input, matrix or variable that names an environment, `harvest/publish.py` names no bucket, and
-    `harvest/record.py` knows one instance. `backend/test_workflows.py` fails the build if any of
-    that changes.
+    input, matrix or variable that names an environment, and names neither the `production`
+    environment nor any secret of it. `harvest/instances.py` knows one instance and the one
+    bucket it may write. `backend/test_workflows.py` fails the build if any of that changes.
+
+### The credential
+
+The decision was two instances, each writing only its own data. That holds by the key, and by a
+guard in the code as well.
+
+**What Cloudflare offers**, from its documentation, read 2026-12-30:
+
+- R2 API tokens come in four permissions: Admin Read & Write, Admin Read only, Object Read &
+  Write ("Allows the ability to read, write, and list objects in specific buckets.") and Object
+  Read only. The two Object permissions can be limited to chosen buckets: "If you select the
+  Object Read and Write or Object Read permissions, you can scope your token to a set of
+  buckets." (R2, "Authentication", https://developers.cloudflare.com/r2/api/tokens/)
+- Such a token works through R2's S3 API and not otherwise. The same page: "The Object Read &
+  Write and Object Read only permissions are only supported by the S3-compatible API", not the
+  Cloudflare REST API. wrangler's `r2 object` commands use the REST API. So a bucket-limited
+  token cannot be used through wrangler. The page does not mention wrangler by name; that is
+  my reading of those two facts, and it is why the publish does not depend on it.
+- The token gives an Access Key ID and a Secret Access Key, which an S3 client signs with. The
+  endpoint is `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` and "the region for an R2 bucket is
+  `auto`". GetObject and PutObject are implemented, and PutObject honours `If-None-Match`,
+  "evaluated atomically". (R2, "S3 API compatibility",
+  https://developers.cloudflare.com/r2/api/s3/api/)
+- The narrowest permission is therefore: read, write and list the objects of one bucket. There
+  is no narrower one (write without read, or one key prefix of a bucket) on those pages.
+
+**What is built on it.**
+
+- The job publishes through R2's S3 API with its own small client, `harvest/r2s3.py`: two
+  requests, GET and PUT of an object, each signed with AWS Signature Version 4. It does not run
+  wrangler and reads nothing of wrangler's.
+- The key is read from two secrets of the GitHub environment `preprod` that only this workflow
+  names: `MP_HARVEST_R2_ACCESS_KEY_ID` and `MP_HARVEST_R2_SECRET_ACCESS_KEY`. The account's id
+  comes from `CLOUDFLARE_ACCOUNT_ID` of the same environment; it is an id, in every R2 address,
+  and not a key. The job reads no other credential: not `CLOUDFLARE_API_TOKEN`, which is the one
+  deploy token in both environments and can write either bucket, and not the token that passes
+  pre-prod's sign-in gate.
+- With a secret missing the run fails in its first job, naming the secret and the environment.
+  It does not fall back to another credential, asks sansad.in nothing and publishes nothing.
+  The same job fails a key the bucket refuses.
+- The guard: `harvest/publish.py` refuses to do anything unless the bucket it is given is the
+  one `harvest/instances.py` writes down for the instance (`election-atlas-docs-preprod`), the
+  Worker config binds that bucket for pre-prod, and the Worker config binds another for the
+  live site. A key made for the wrong bucket, or a workflow edited to pass another name, each
+  meets the other lock.
+- A write to any name but the manifest's carries `If-None-Match: *`, so the bucket itself
+  refuses to write over a document or a kept manifest.
+
+**The one step that is the owner's** (nothing here creates a token or a secret):
+
+1. In the Cloudflare dashboard, R2 object storage, "Manage" beside API Tokens, create an
+   **Account API token** with the permission **Object Read & Write**, applied to the bucket
+   **`election-atlas-docs-preprod`** only.
+2. Put the Access Key ID and the Secret Access Key it shows into the GitHub environment
+   `preprod` as the secrets **`MP_HARVEST_R2_ACCESS_KEY_ID`** and
+   **`MP_HARVEST_R2_SECRET_ACCESS_KEY`**.
+
+**D1.** The job touches no D1 database. It reads no database and writes none, so no database
+permission is needed and none was looked for.
+
+**What stays wider than one would like, and why.** The GitHub environment `preprod` also holds
+the deploy token and the sign-in token, and a job that names an environment could be edited to
+read any secret in it. The workflow reads only its own three, a test fails the build if it
+names another, and a change to the file goes through review like any other. An environment of
+the job's own, holding only its key, would close that; GitHub's settings are not this change's
+to make.
 
 ### How the live instance is added at promotion (not built)
 
@@ -115,7 +184,10 @@ GitHub runs a schedule from the default branch's file, so "the released version"
 by where the workflow file lives. It is chosen inside the run:
 
 - On the owner's word, a second file, `harvest-parliament-production.yml`, is added to `main` by
-  a pull request. Until that file exists there is nothing to switch on.
+  a pull request, with a second instance in `harvest/instances.py` and a second key: an Object
+  Read & Write token limited to `election-atlas-docs`, in secrets of the `production`
+  environment under names of their own. Until the file, the instance and the key exist there is
+  nothing to switch on, and the pre-prod key cannot write the live bucket.
 - Its first step asks the live site which commit it is running: the `x-atlas-commit` header the
   live Worker puts on every answer (ADR 0005). It checks out exactly that commit and runs that
   commit's `harvest/parliament.py`, `harvest/publish.py` and `harvest/record.py`, with the
@@ -127,7 +199,7 @@ by where the workflow file lives. It is chosen inside the run:
   interface between `main` and the released commit and must not change without both instances
   in mind.
 - Its schedule is staggered from pre-prod's, so the two never ask sansad.in at the same minute.
-  `harvest/record.py` gains the instance `production` in the same pull request.
+  The two instances never hold each other's key.
 
 ### Requests to government hosts
 
@@ -142,22 +214,36 @@ run adds 2. A rollback asks nothing.
 
 ### The first scheduled run, what it needs, and how it is stopped
 
-The workflow starts running at the first 21:17 UTC after it is on `main`. That run:
+The workflow starts running at the first 21:17 UTC after it is on `main`.
 
-1. asks sansad.in its two questions from a GitHub runner and builds the three documents;
-2. finds no manifest in `election-atlas-docs-preprod`, writes the three documents, the kept
-   manifest and then `manifest.json`: five objects, about 125 kB;
-3. creates the branch `harvest-log` with the first record. No issue is opened.
+**If the key does not exist yet**, that run and every run until it does: fails in its first job
+within a minute, saying `MP_HARVEST_R2_ACCESS_KEY_ID and MP_HARVEST_R2_SECRET_ACCESS_KEY are not
+set` and where they are read from; asks sansad.in nothing; publishes nothing; and opens the
+issue "Harvester: Parliament record is failing (pre-prod)", adding a comment each day after.
+Disabling the workflow until the key is made avoids the daily comment.
+
+**With the key in place**, the first run:
+
+1. reads pre-prod's bucket once with the key and finds no manifest;
+2. asks sansad.in its two questions from a GitHub runner and builds the three documents;
+3. writes the three documents, the kept manifest and then `manifest.json`: five objects, about
+   125 kB;
+4. creates the branch `harvest-log` with the first record. No issue is opened, and one opened
+   while the key was missing is closed.
 
 Within five minutes pre-prod's MP pages name the sitting members, provided the merge's own
 pre-prod deploy has gone through (it carries the Worker's new route and the page). If the deploy
 has not gone through, the documents sit in the bucket unread and the pages are unchanged.
 
-It needs, and all of it exists today (read from GitHub's API on 2026-12-29, not created here):
-the bucket `election-atlas-docs-preprod`; the secrets `CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID` in the environment `production`; and a job token that may be granted
-`contents: write` and `issues: write`. The branch `harvest-log` does not exist and the job makes
-it.
+What it needs:
+
+| | today |
+|---|---|
+| the bucket `election-atlas-docs-preprod` | exists |
+| the secret `CLOUDFLARE_ACCOUNT_ID` in the GitHub environment `preprod` | exists (read from GitHub's API on 2026-12-30) |
+| the secrets `MP_HARVEST_R2_ACCESS_KEY_ID` and `MP_HARVEST_R2_SECRET_ACCESS_KEY` in the same environment | **do not exist: the owner's one step, above** |
+| a job token that may be granted `contents: write` and `issues: write` | granted in the file; a repository rule could still refuse |
+| the branch `harvest-log` | does not exist; the job makes it |
 
 It is stopped by `gh workflow disable harvest-parliament.yml`, or by reverting the merge. Either
 leaves the last published roster in place. Deleting `data/mp/v1/manifest.json` from the pre-prod
@@ -173,11 +259,17 @@ bucket puts pre-prod's pages back to the 2024 winner.
 - The date in the header is when the published roster was read. A day on which the list was
   checked and was the same publishes nothing, so the date does not move. It reads as "this is
   the list as of", which is true, and not as "last checked", which the page does not say.
-- The publish job holds the repository's one Cloudflare token, the same that `r2-upload.yml` and
-  `d1-import.yml` hold, and that token can write the live bucket. What keeps the job to pre-prod
-  is that nothing in it names the live bucket, and tests that fail if something does; it is not
-  the credential. A token that can write only the pre-prod bucket, in an environment of its own,
-  would make it the credential too. That is the owner's to create, and nothing here needs it.
+- The job cannot write the live bucket: its key is not good for it, and its code refuses it.
+  It needs a key made by the owner before its first useful run ("The credential").
+- The job's `ready` and `publish` jobs name the GitHub environment `preprod`, which until now
+  only `deploy.yml`'s job did, because the release gate reads that environment's newest
+  deployment record. They say `deployment: false`, which GitHub documents as the way "to use an
+  environment's secrets and variables without creating a deployment object". If that did not
+  hold, a daily run would add a record the gate could read as a deploy. It is the first thing to
+  look at after the first run (below).
+- If the last write of a publish, the manifest's, gets no answer or cannot be read back, the run
+  says it cannot tell which set is published, fails, and still records the publish, marked
+  unconfirmed. The next run settles it either way.
 - Nothing deletes old objects. They are small, and a rollback needs them.
 - The record on `harvest-log` is written only by a run that published, and the roster changes
   a few times a year. GitHub disables schedules in a public repository after 60 days without
@@ -199,8 +291,9 @@ bucket puts pre-prod's pages back to the 2024 winner.
 | two pull requests, readers then job | one | the brief for this step |
 | `publish-preprod` then `publish-production` in one run; new Harvester code soaks one run | one instance, pre-prod's | the owner's answer of 2026-12-29 |
 | the daily check makes 4 requests | 2 | the bills list and the question total feed step 3's documents; asking for them now would fetch what nothing reads |
-| the publish job checks its publish through the pre-prod host with the service token | it reads each object back from the bucket | the service token is in the `preprod` environment, which only `deploy.yml`'s job may use (the release gate reads that environment's deployment records). The Worker's side is covered by its own tests and by the sweep after each deploy |
-| the job runs in a pre-prod environment | the GitHub environment `production`, `deployment: false` | the same reason, and the way `r2-upload.yml` and `d1-import.yml` already write pre-prod |
+| the publish job checks its publish through the pre-prod host with the service token | it reads each object back from the bucket | the job holds one key that does one thing; the token that passes pre-prod's sign-in would let it read all of pre-prod. The bytes read back are the bytes the Worker serves, and the Worker's side is covered by its own tests and by the sweep after each deploy |
+| the job runs in a pre-prod environment | the GitHub environment `preprod`, with `deployment: false` | so that a daily run makes no pre-prod deployment record for the release gate to read |
+| the publish uses the deploy token through wrangler | a key of its own, limited to pre-prod's bucket, through R2's S3 API | "The credential" |
 | "nothing changed" is decided before publishing | in the publish job | the harvest job has no secret and cannot read the bucket |
 | objects under `mp/v1/` | under `data/mp/v1/` | the bucket's keys are atlas-relative paths, as the bill PDFs' are, and the Worker serves a key at its own path |
 | an object's name ends in its content hash | in the hash of its bytes; the content hash decides whether anything changed | two runs that fetch the same list at different times make different bytes; a name made from the bytes can never be written over with other bytes |
@@ -223,14 +316,27 @@ bucket puts pre-prod's pages back to the 2024 winner.
   and each way a run must stop with nothing built: a refused request, a failing one after its
   retries, HTML where JSON is expected, a list cut short, a missing field, a seat that cannot be
   paired, two sitting members, a document the gate refuses.
-- The publish job against a stand-in bucket: a first publish, nothing changed, one document
+- The publish job against a bucket in memory: a first publish, nothing changed, one document
   changed, the manifest last, a read-back that differs, an object already there with other
-  bytes, a held roster and its release on the third day, a rollback and its refusals.
+  bytes, a held roster and its release on the third day, the same count with other seats empty
+  starting the count again, a manifest sent and not confirmed, a rollback and its refusals.
+- The guard and the key: every other bucket name refused for all three commands before any
+  request; a Worker config that binds another bucket for pre-prod, or the same one for live,
+  refused; each missing secret named, with the deploy token present and unused.
+- The S3 client (`harvest/r2s3.py`): its signatures against the two worked examples in AWS's
+  Signature Version 4 documentation, which it reproduces to the digit; and against a stand-in
+  for R2's S3 API whose key is limited to one bucket (`tools/r2_standin.py`), which works each
+  signature out again: a whole publish through the real client, another bucket refused, a wrong
+  secret refused, a missing object told from every other 404, a failure retried, a write the
+  bucket did and reported as failed.
 - The record job against a stand-in GitHub: the branch made, the record, the issue opened,
   commented on and closed, and that an issue somebody else opened is left alone.
 - The workflow file, parsed: its triggers, that it is the only scheduled workflow, that the
-  literal `preprod` reaches `worker_config.py`, that secrets reach one step, that nothing names
-  the live bucket. `actionlint` 1.7.12 accepts the file.
+  literal `preprod` reaches `worker_config.py`, that only the two steps that use the key hold
+  it, that nothing names the `production` environment, the deploy token or the live bucket, and
+  that `deploy.yml`'s job is still the only one that can make a pre-prod deployment record. The
+  key-check step, run for real with no key, fails naming the secrets. `actionlint` 1.7.12
+  accepts the file.
 - The Worker's route in unit tests, and in local workerd with wrangler 4.152.0: pre-prod's
   Worker serves a manifest and a roster put in pre-prod's local bucket, and the live Worker over
   its own empty bucket answers 204.
@@ -249,13 +355,20 @@ bucket puts pre-prod's pages back to the 2024 winner.
 - that a runner reaches sansad.in on this schedule. If a later probe or a run is refused, the
   run stops, publishes nothing and opens the issue; the pages keep what they have. Nothing in
   the job tries another route. The decision then is the owner's (the plan's Q4);
-- that `environment: production` with `deployment: false` gives a scheduled job the two secrets
-  under that environment's branch rule, and adds no deployment record. GitHub's documentation
-  says the secrets are given and no record is made; it does not say how the branch rule applies.
-  Each job also checks that it is on `main`;
-- that the token may read and write objects in the pre-prod bucket through `wrangler r2 object`,
-  and that wrangler 4.151.1 words a missing object as 4.152.0 does. Any other wording stops the
-  run with nothing written, so a wrong guess is loud and harmless;
+- that `environment: preprod` with `deployment: false` gives a scheduled job the secrets under
+  that environment's branch rule, and adds no deployment record. GitHub's documentation says
+  the secrets are given and no record is made; it does not say how the branch rule applies.
+  Each job also checks that it is on `main`. **To look, after the first run:**
+  `gh api 'repos/akshaydev17-portfolio-apps/election-atlas/deployments?environment=preprod&per_page=5'`
+  must show no record made at the time of the harvest run. If it shows one, disable the
+  workflow: the release gate must not read a harvest run as a deploy;
+- that Cloudflare accepts a token limited to one bucket for these two requests, signed as this
+  client signs them, and answers a missing object with 404 and the code NoSuchKey, as its S3
+  API is documented to. The run's first job shows it before sansad.in is asked anything. Any
+  other answer stops the run with nothing written, so a wrong reading of the documentation is
+  loud and harmless;
+- what R2 answers a bucket-limited token asked about another bucket. The stand-in says 403; the
+  job never asks;
 - that the job token may create `harvest-log` and open an issue under this repository's rules;
 - the Worker reading a real bucket, and how soon after a publish a page shows it;
 - how long the run takes on a runner, and what a year of it looks like.
@@ -271,7 +384,14 @@ stale behind a disabled schedule, is caught only by the date in the header.
   and a deploy, and the ruleset on `main` blocks a job from committing there.
 - **One workflow with an `environment` input, or a flag for the live instance.** Rejected: the
   owner asked for the live instance to be absent, not switched off.
-- **A token for the pre-prod bucket only.** Better, and not ours to create. Noted above.
+- **The deploy token, through wrangler, in the `production` environment.** Built first, and
+  replaced: it left the job holding a token that can write the live bucket, with only code
+  between it and the live data.
+- **The AWS CLI or an SDK for the S3 requests.** Rejected: two requests do not need a dependency
+  whose defaults change under the job, and a status code is a firmer way to tell a missing
+  object than a tool's wording.
+- **An environment of the job's own for its key.** Better isolation from the other secrets of
+  `preprod`. It is a GitHub setting, and so the owner's; noted in "The credential".
 - **The sweep asking sansad.in.** Rejected above.
 - **Serving the manifest as a static asset written at deploy.** Rejected: the data would change
   only with a deploy, which is what the plan set out to end.

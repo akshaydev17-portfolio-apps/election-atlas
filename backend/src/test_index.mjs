@@ -761,10 +761,10 @@ test("an MP document names the commit the Worker was deployed from, like every o
   assert.equal(none.headers.get(COMMIT_HEADER), "0123456789abcdef0123456789abcdef01234567");
 });
 
-test("the Worker runs for data/mp/ in both environments, and no file of the build sits under it", async () => {
-  const { readFileSync, existsSync } = await import("node:fs");
-  const config = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
-  assert.equal(config.split('"/elections/india/data/mp/*"').length, 2, "listed once, at the top level, which pre-prod inherits");
+// That the Worker is run for this path in both environments is the resolved config's to show
+// (frontend/shell-contract/config.test.mjs) and local workerd's (contract.test.mjs).
+test("no file of the build sits under data/mp/, and only the MP documents' paths map to a bucket key", async () => {
+  const { existsSync } = await import("node:fs");
   assert.equal(existsSync(new URL("../../data/mp", import.meta.url)), false, "a file there would never be served: the Worker answers the path");
   assert.equal(mpKey(`${MP}manifest.json`), "data/mp/v1/manifest.json");
   assert.equal(mpKey("/elections/india/data/members/ls/2024.json"), null);

@@ -2,13 +2,13 @@
 """After a Harvester's run: write the check record of what it published, and open, add to or close its alert issue.
 
     python3 harvest/record.py --harvester parliament --instance preprod \\
-        --harvest-result success --publish-result success \\
-        [--harvest-report <file>] [--publish-report <file>]
+        --ready-result success --harvest-result success --publish-result success \\
+        [--ready-report <file>] [--harvest-report <file>] [--publish-report <file>]
 
-The two results are GitHub's words for how the jobs before this one ended
-(success, failure, cancelled, skipped); the two reports are what
-harvest/parliament.py and harvest/publish.py wrote with --report, when they got
-that far.
+The three results are GitHub's words for how the jobs before this one ended
+(success, failure, cancelled, skipped); the reports are what
+`harvest/publish.py --check`, harvest/parliament.py and harvest/publish.py
+wrote with --report, when they got that far.
 
 The check record. A run that wrote a manifest leaves one small JSON file on the
 branch `harvest-log`, at <harvester>/<instance>/<year>/<manifest time>.json:
@@ -17,14 +17,18 @@ the seat ids whose entry changed, what is held, the commit of the Harvester and
 the run's address. It is the public, permanent log of what was published and
 when; the bucket keeps the manifests themselves. The branch is made on the
 first record, with no parent: it shares no history with main, and main's rules
-do not cover it. A run that published nothing leaves no record.
+do not cover it. A run that published nothing leaves no record. A run whose
+manifest was sent and could not be confirmed leaves its record too, marked
+`"confirmed": false`: without it a publish that did go through would be in no
+record, since the next run finds nothing new.
 
 The alert issue. One per Harvester and instance, by its title:
 
   * a job failed, or a document is held: the open issue gets a comment, or is
     opened, saying which request or document, with what status, and the run;
-  * the harvest and the publish both succeeded: the open issue, if there is
-    one, gets a comment and is closed;
+    a run with no usable publish key says which secret is missing;
+  * the three jobs all succeeded: the open issue, if there is one, gets a
+    comment and is closed;
   * anything else (a run cancelled, a rollback) leaves the issue as it is.
 
 Only an issue this job's own token opened is touched: one opened by
@@ -47,10 +51,14 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+if __package__ in (None, ''):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from harvest import instances  # noqa: E402
+
 BRANCH = 'harvest-log'
 BOT = 'github-actions[bot]'
 HARVESTERS = {'parliament': 'Parliament record'}
-INSTANCES = {'preprod': 'pre-prod'}     # the instances that exist; there is no other yet
+INSTANCES = {name: found['label'] for name, found in instances.INSTANCES.items()}     # the instances that exist; there is no other yet
 RESULTS = ('success', 'failure', 'cancelled', 'skipped')
 PAGES = 10          # of 100 open issues each, looked through for the alert issue
 TIMEOUT = 30
@@ -60,8 +68,15 @@ class GitHubError(RuntimeError):
     pass
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The job's token goes to the API it was given for and is not carried on to wherever an answer points."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 class GitHub:
-    def __init__(self, api, repository, token, opener=urllib.request.urlopen):
+    def __init__(self, api, repository, token, opener=urllib.request.build_opener(_NoRedirect).open):
         self.base = f'{api.rstrip("/")}/repos/{repository}'
         self._token, self._open = token, opener
 
@@ -139,9 +154,13 @@ def write_record(github, path, record):
 
 # ---- the alert issue ----
 
-def what_failed(harvest_result, publish_result, harvested, published):
+def what_failed(ready_result, harvest_result, publish_result, ready, harvested, published):
     """The lines of an alert: what failed or is held. Empty when nothing did."""
     lines = []
+    if ready_result == 'failure':
+        lines.append('The run stopped before it asked sansad.in anything: the key it publishes with is missing or cannot read the bucket. '
+                     'Nothing was fetched and nothing was published.')
+        lines.append(quoted((ready or {}).get('failure') or 'It did not say why: see the run\'s log.'))
     if harvest_result == 'failure':
         failure = (harvested or {}).get('failure')
         if failure:
@@ -158,8 +177,13 @@ def what_failed(harvest_result, publish_result, harvested, published):
         if held:
             lines.append('Held back, the published version kept: ' + ', '.join(f'**{kind}**' for kind in sorted(held)) + '.')
             lines.append(quoted('\n'.join((published or {}).get('notes', []))))
-        if (published or {}).get('failure') or not held:
-            lines.append('The publish job failed. Whatever it wrote before that is named by no manifest.')
+        if ((published or {}).get('manifest') or {}).get('confirmed') is False:
+            lines.append('The publish job sent the manifest and **could not confirm it**: the new set may be the one the pages now read. '
+                         'Its check record is written and marked unconfirmed. The next run says which set is published: '
+                         'it publishes again if this one did not go through, and finds nothing new if it did.')
+            lines.append(quoted(published.get('failure')))
+        elif (published or {}).get('failure') or not held:
+            lines.append('The publish job failed. The manifest is the one it was: whatever the job wrote before it stopped is named by no manifest.')
             lines.append(quoted((published or {}).get('failure') or 'It did not say why: see the run\'s log.'))
     return lines
 
@@ -176,26 +200,26 @@ def alert_issue(github, wanted):
     return None
 
 
-def alert(github, harvester, instance, harvest_result, publish_result, harvested, published, env):
-    """Open, add to or close the alert issue. Returns what was done, in words."""
+def alert(github, harvester, instance, results, reports, env):
+    """Open, add to or close the alert issue. `results` and `reports` are (ready, harvest, publish). Returns what was done, in words."""
     wanted = title(harvester, instance)
-    failed = what_failed(harvest_result, publish_result, harvested, published)
-    good = harvest_result == 'success' and publish_result == 'success'
+    failed = what_failed(*results, *reports)
+    good = all(result == 'success' for result in results)
     if not failed and not good:
-        return f'the alert issue is left as it is (harvest {harvest_result}, publish {publish_result})'
+        return 'the alert issue is left as it is (ready {}, harvest {}, publish {})'.format(*results)
     issue = alert_issue(github, wanted)
     run = run_url(env)
     if failed:
         body = '\n\n'.join([f'Run: {run}', *failed,
                             f'The pages of {INSTANCES[instance]} keep the last set that was published. The next scheduled run tries again; '
-                            'this issue is closed by the first run that harvests and publishes without a failure.'])
+                            'this issue is closed by the first run whose three jobs all succeed.'])
         if issue:
             github.call('POST', f'/issues/{issue["number"]}/comments', {'body': body})
             return f'a comment added to the alert issue #{issue["number"]}'
         made = github.call('POST', '/issues', {'title': wanted, 'body': body})
         return f'the alert issue opened: #{made["number"]}'
     if issue:
-        github.call('POST', f'/issues/{issue["number"]}/comments', {'body': f'Run: {run}\n\nThe harvest and the publish both succeeded. Closing.'})
+        github.call('POST', f'/issues/{issue["number"]}/comments', {'body': f'Run: {run}\n\nThe key check, the harvest and the publish all succeeded. Closing.'})
         github.call('PATCH', f'/issues/{issue["number"]}', {'state': 'closed', 'state_reason': 'completed'})
         return f'the alert issue #{issue["number"]} closed'
     return 'no alert issue is open, and none is needed'
@@ -205,15 +229,17 @@ def main(argv=None, env=None, github=None, say=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--harvester', required=True, choices=sorted(HARVESTERS))
     ap.add_argument('--instance', required=True, choices=sorted(INSTANCES))
+    ap.add_argument('--ready-result', required=True, choices=RESULTS)
     ap.add_argument('--harvest-result', required=True, choices=RESULTS)
     ap.add_argument('--publish-result', required=True, choices=RESULTS)
+    ap.add_argument('--ready-report')
     ap.add_argument('--harvest-report')
     ap.add_argument('--publish-report')
     args = ap.parse_args(argv)
     env = os.environ if env is None else env
     say = say or (lambda line='': print(line, flush=True))
     github = github or GitHub(env.get('GITHUB_API_URL', 'https://api.github.com'), env.get('GITHUB_REPOSITORY', ''), env.get('GITHUB_TOKEN', ''))
-    harvested, published = read(args.harvest_report), read(args.publish_report)
+    ready, harvested, published = read(args.ready_report), read(args.harvest_report), read(args.publish_report)
     failed = False
     if published and published.get('changed') and published.get('manifest'):
         try:
@@ -224,7 +250,8 @@ def main(argv=None, env=None, github=None, say=None):
     else:
         say('check record: none, no manifest was written by this run')
     try:
-        say('alert: ' + alert(github, args.harvester, args.instance, args.harvest_result, args.publish_result, harvested, published, env))
+        say('alert: ' + alert(github, args.harvester, args.instance, (args.ready_result, args.harvest_result, args.publish_result),
+                              (ready, harvested, published), env))
     except GitHubError as error:
         failed = True
         say(f'alert: the issue could not be read or written ({error})')

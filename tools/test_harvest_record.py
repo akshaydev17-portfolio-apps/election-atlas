@@ -33,6 +33,11 @@ TITLE = 'Harvester: Parliament record is failing (pre-prod)'
 PUBLISHED = {'ok': True, 'changed': True, 'manifest': {'stamp': '20261230T212000Z', 'sha256': 'd' * 64}, 'published': ['roster'], 'same': ['seats', 'sessions'],
              'held': {}, 'notes': [], 'documents': {'roster': {'before': 'a' * 64, 'after': 'b' * 64}}, 'seats_changed': {'roster': ['S15_1']},
              'rolled_back_to': None}
+READY = {'ok': True, 'changed': False, 'checked': True}
+NO_KEY = {'ok': False, 'changed': False, 'failure': 'MP_HARVEST_R2_ACCESS_KEY_ID is not set: the publish key is read from the secrets '
+          'MP_HARVEST_R2_ACCESS_KEY_ID and MP_HARVEST_R2_SECRET_ACCESS_KEY of the GitHub environment preprod'}
+UNCONFIRMED = dict(PUBLISHED, ok=False, manifest={'stamp': '20261230T212000Z', 'sha256': 'd' * 64, 'confirmed': False},
+                   failure='data/mp/v1/manifest.json was written and could not be read back')
 NOTHING_NEW = {'ok': True, 'changed': False, 'manifest': None, 'published': [], 'same': ['roster', 'seats', 'sessions'], 'held': {}, 'notes': []}
 HARVESTED = {'ok': True, 'failure': None, 'requests': [{'what': 'sessions', 'host': 'sansad.in', 'status': 200, 'bytes': 10, 'attempts': 1}]}
 BLOCKED = {'ok': False, 'failure': {'what': 'sessions', 'reason': 'status 403 @someone see https://example.org ```', 'status': 403},
@@ -116,9 +121,10 @@ class Recorded(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 
-    def run_it(self, harvest='success', publish='success', harvested=HARVESTED, published=PUBLISHED):
-        said, argv = [], ['--harvester', 'parliament', '--instance', 'preprod', '--harvest-result', harvest, '--publish-result', publish]
-        for name, report in (('harvest', harvested), ('publish', published)):
+    def run_it(self, harvest='success', publish='success', harvested=HARVESTED, published=PUBLISHED, ready='success', readied=READY):
+        said, argv = [], ['--harvester', 'parliament', '--instance', 'preprod', '--ready-result', ready, '--harvest-result', harvest,
+                          '--publish-result', publish]
+        for name, report in (('ready', readied), ('harvest', harvested), ('publish', published)):
             if report is not None:
                 path = Path(self.tmp.name) / f'{name}.json'
                 path.write_text(json.dumps(report))
@@ -217,7 +223,7 @@ class TheAlertIssue(Recorded):
         status, said = self.run_it(published=NOTHING_NEW)
         self.assertEqual(status, 0)
         self.assertEqual((self.hub.issues[0]['state'], self.hub.issues[0]['state_reason']), ('closed', 'completed'))
-        self.assertIn('both succeeded', self.hub.issues[0]['comments'][-1])
+        self.assertIn('all succeeded', self.hub.issues[0]['comments'][-1])
 
     def test_a_good_run_with_no_issue_open_opens_none(self):
         status, said = self.run_it(published=NOTHING_NEW)
@@ -283,8 +289,57 @@ class TheAlertIssue(Recorded):
     def test_the_only_instance_there_is_is_pre_prod(self):
         self.assertEqual(sorted(record.INSTANCES), ['preprod'])
         with self.assertRaises(SystemExit), mock.patch('sys.stderr', io.StringIO()):
-            record.main(['--harvester', 'parliament', '--instance', 'production', '--harvest-result', 'success', '--publish-result', 'success'],
-                        env=ENV, say=lambda line: None)
+            record.main(['--harvester', 'parliament', '--instance', 'production', '--ready-result', 'success', '--harvest-result', 'success',
+                         '--publish-result', 'success'], env=ENV, say=lambda line: None)
+
+
+class TheTokenGoesNowhereElse(Recorded):
+    def test_a_redirect_from_the_api_is_not_followed(self):
+        with StandIn(lambda request: (200, {'Content-Type': 'application/json'}, b'[]')) as elsewhere:
+            self.hub.answer = lambda request: (302, {'Location': elsewhere.url('/repos/o/r/issues')}, b'')
+            status, said = self.run_it(published=NOTHING_NEW)
+            self.assertEqual(status, 1)
+            self.assertIn('status 302', said)
+            self.assertEqual(elsewhere.requests, [])
+
+
+class TheKeyAndTheLastWrite(Recorded):
+    def test_a_run_with_no_key_opens_the_issue_naming_the_missing_secret_and_says_nothing_was_fetched(self):
+        status, said = self.run_it(ready='failure', readied=NO_KEY, harvest='skipped', publish='skipped', harvested=None, published=None)
+        self.assertEqual(status, 0, said)
+        (issue,) = self.hub.issues
+        self.assertEqual(issue['title'], TITLE)
+        self.assertIn('before it asked sansad.in anything', issue['body'])
+        self.assertIn('MP_HARVEST_R2_ACCESS_KEY_ID is not set', issue['body'])
+        self.assertIn('GitHub environment preprod', issue['body'])
+        self.assertEqual(self.hub.files, {}, 'and no check record')
+
+    def test_a_key_check_that_died_without_a_report_still_opens_the_issue(self):
+        status, said = self.run_it(ready='failure', readied=None, harvest='skipped', publish='skipped', harvested=None, published=None)
+        self.assertIn('It did not say why', self.hub.issues[0]['body'])
+
+    def test_the_issue_stays_open_until_the_key_check_passes_too(self):
+        self.run_it(ready='failure', readied=NO_KEY, harvest='skipped', publish='skipped', harvested=None, published=None)
+        self.run_it(ready='failure', readied=NO_KEY, harvest='skipped', publish='skipped', harvested=None, published=None)
+        self.assertEqual((len(self.hub.issues), len(self.hub.issues[0]['comments']), self.hub.issues[0]['state']), (1, 1, 'open'))
+        self.run_it()
+        self.assertEqual(self.hub.issues[0]['state'], 'closed')
+
+    def test_a_manifest_sent_and_not_confirmed_is_recorded_as_such_and_the_alert_does_not_say_nothing_was_published(self):
+        status, said = self.run_it(publish='failure', published=UNCONFIRMED)
+        self.assertEqual(status, 0, said)
+        ((where, text),) = self.hub.files.items()
+        self.assertEqual(where, ('harvest-log', 'parliament/preprod/2026/20261230T212000Z.json'))
+        self.assertIs(json.loads(text)['manifest']['confirmed'], False)
+        body = self.hub.issues[0]['body']
+        self.assertIn('could not confirm it', body)
+        self.assertIn('was written and could not be read back', body)
+        self.assertNotIn('named by no manifest', body)
+
+    def test_a_publish_that_stopped_before_the_manifest_says_the_manifest_is_the_one_it_was(self):
+        self.run_it(publish='failure', published={'ok': False, 'changed': False, 'failure': 'roster could not be written to the bucket: status 503'})
+        self.assertIn('The manifest is the one it was', self.hub.issues[0]['body'])
+        self.assertEqual(self.hub.files, {})
 
 
 if __name__ == '__main__':
