@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Is the sweep's browser let through Cloudflare to a host's sign-in gate, from here?
+// Which clients reach a host's sign-in gate from here, asked with no token?
 //
 //   npm --prefix frontend run probe:gate -- https://preprod.akshayprabhakant.com
 //   npm --prefix frontend run probe:gate -- https://preprod.akshayprabhakant.com --summary "$GITHUB_STEP_SUMMARY"
@@ -14,49 +14,64 @@
 // it asks one page of the atlas (the first state page, the address the sweep opens
 // first) once as each of three clients and reads only the host's first answer.
 //
-//   1. a plain request, named as the sweep names itself: how backend/smoke.py and
-//      tools/check_provenance.py ask, and they are let through from a GitHub runner;
-//   2. the browser with Chrome's own user agent, which in headless mode says
-//      "HeadlessChrome": how the sweep asked until it named itself. The contrast;
+//   1. a plain request, named as the sweep names itself, as backend/smoke.py and
+//      tools/check_provenance.py ask;
+//   2. the contrast: the browser with Chrome's own user agent, which in headless mode
+//      says "HeadlessChrome", as the sweep asked until it named itself;
 //   3. the browser as the sweep opens every page (mp-pages.mjs `prepare`).
 //
 // A host behind Cloudflare Access redirects a request with no token to its sign-in
-// page. That redirect is the answer wanted here: it is Access's, so the request
-// passed everything Cloudflare runs in front of Access. A 401 or 403 that is not
-// Access's own, or a challenge page, is Cloudflare refusing the client before the
-// gate, and no service token would have helped it. For each client it prints the
-// verdict and the answer's status and headers; for a refusal also what its body
-// says and how to read it (mp-pages.mjs `answerLines`).
+// page, so a client that gets the redirect reached the gate. A 401 or 403 that is not
+// Access's own, or a challenge page, was given before it. For each client it prints
+// the verdict and the answer's status and headers, and what the body says unless the
+// client reached the gate; then which case the three answers make (CLOSING below).
+// Only the contrast refused while the sweep's browser reaches the gate confirms that
+// the user agent is what was refused.
 //
-// It cannot show what the gate makes of the service token: only a pre-prod deploy,
-// which has the token, shows that. And if what refuses a client sits behind the
-// gate, every client here reaches the gate and the probe says so.
-//
-// It exits 1 when the sweep's browser (client 3) is refused before the gate, or is
-// answered with no sign-in asked at all (the address is not behind a gate); 0 when
-// it reaches the gate, and 0 too when the host gave it no answer that can be read
-// either way, which it says; 2 when it could not run (bad arguments, no browser).
+// It is informational: it exits 0 whatever the answers were, and 2 when it could not
+// run (bad arguments, no browser). It cannot show what the gate makes of the service
+// token: only a pre-prod deploy has it.
 // It sends GET requests to the base URL's own origin only: the redirect to the
 // sign-in page is read and not followed.
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ATLAS, CannotRun, USER_AGENT, answerLines, answerOf, cannotRunText, expectedStates, launch, plainRequest, prepare, whoAnswered } from './mp-pages.mjs';
+import { ATLAS, CannotRun, REFUSED, USER_AGENT, answerLines, answerOf, cannotRunText, expectedStates, fenced, launch, leadsTo, prepare } from './mp-pages.mjs';
 
 const VERDICTS = {
-  gate: 'let through to the sign-in gate, which asked for a sign-in',
-  refused: 'REFUSED before the sign-in gate',
-  open: 'ANSWERED WITH NO SIGN-IN: this address is not behind a gate',
+  gate: 'reached the sign-in gate, which asked for a sign-in',
+  refused: 'refused before the sign-in gate',
+  open: 'answered with no sign-in asked',
   unclear: 'no answer that says either way',
 };
 
 /** What an answer to a request with no token means for the client that got it: gate, refused, open or unclear. */
-export function passage(answer) {
-  const { by } = whoAnswered(answer);
-  if (by === 'gate') return 'gate';
-  if (by === 'challenge' || by === 'error' || by === 'unnamed') return 'refused';
-  if (answer.status >= 200 && answer.status < 300) return 'open';
-  return 'unclear';
+export function passage({ status, headers }) {
+  const refused = REFUSED.includes(status);
+  if (status >= 300 && status < 400 && /\/cdn-cgi\/access\/login(\/|$)/.test(leadsTo(headers.location))) return 'gate';
+  if (refused && Object.keys(headers).some((k) => k.startsWith('cf-access-'))) return 'gate';
+  if (headers['x-site-shell'] !== undefined) return 'open';
+  if (refused || headers['cf-mitigated'] === 'challenge') return 'refused';
+  return status >= 200 && status < 300 ? 'open' : 'unclear';
+}
+
+/** Which case the clients' verdicts, { plain, contrast, sweep }, make: a key of CLOSING. */
+export function caseOf({ plain, contrast, sweep }) {
+  if (sweep === 'refused') return 'refused';
+  if (sweep === 'gate' && contrast === 'refused') return 'confirmed';
+  const all = [plain, contrast, sweep];
+  if (all.every((v) => v === 'gate')) return 'undecided';
+  return all.includes('open') ? 'open' : 'unclear';
+}
+
+/* One GET of `url` with no browser, following no redirect: the answer, or status 0 and why there was none. */
+async function plainRequest(url, timeout) {
+  try {
+    const res = await fetch(url, { headers: { 'user-agent': USER_AGENT }, redirect: 'manual', signal: AbortSignal.timeout(timeout) });
+    return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() };
+  } catch (e) {
+    return { status: 0, headers: {}, body: String(e?.cause?.message ?? e?.message ?? e) };
+  }
 }
 
 /*
@@ -91,28 +106,28 @@ async function askedByBrowser(browser, url, dress, timeout) {
 
 /**
  * Ask the first state page of the atlas at `base` as each client, with no token.
- * Returns { url, clients: [{ name, agent, sweeps, answer, verdict }], verdict }:
- * `verdict` is the sweep's own browser's.
+ * Returns { url, clients: [{ key, name, agent, answer, verdict }], found }: `found`
+ * is the case the three verdicts make (caseOf).
  */
 export async function probe({ base, browser, timeout = 30000, dataDir }) {
   const origin = new URL(base).origin;
   const url = `${origin}${ATLAS}state/?${new URLSearchParams({ s: expectedStates(dataDir)[0].S })}`;
-  const clients = [];
-  const plain = await plainRequest(url, {}, timeout);
-  clients.push({ name: 'a plain request, named as the sweep is', agent: USER_AGENT, sweeps: false, answer: plain });
-  for (const [name, sweeps, dress] of [
-    ['the browser, with Chrome\'s own user agent', false, async () => {}],
-    ['the browser, as the sweep opens every page', true, (page) => prepare(page, { origin })],
-  ]) clients.push({ name, sweeps, ...await askedByBrowser(browser, url, dress, timeout) });
-  for (const c of clients) c.verdict = passage(c.answer);
-  return { url, clients, verdict: clients.find((c) => c.sweeps).verdict };
+  const clients = [
+    { key: 'plain', name: 'a plain request, named as the sweep is', agent: USER_AGENT, answer: await plainRequest(url, timeout) },
+    { key: 'contrast', name: 'the browser, with Chrome\'s own user agent', ...await askedByBrowser(browser, url, async () => {}, timeout) },
+    { key: 'sweep', name: 'the browser, as the sweep opens every page', ...await askedByBrowser(browser, url, (page) => prepare(page, { origin }), timeout) },
+  ].map((c) => ({ ...c, verdict: passage(c.answer) }));
+  return { url, clients, found: caseOf(Object.fromEntries(clients.map((c) => [c.key, c.verdict]))) };
 }
 
 const CLOSING = {
-  gate: 'The sweep\'s browser is let through to the sign-in gate from here. What the gate makes of the service token only a pre-prod deploy shows.',
-  refused: 'The sweep\'s browser is refused before the sign-in gate from here: a pre-prod deploy\'s sweep, asked from a runner like this one, would be refused the same way whatever its token.',
-  open: 'The sweep\'s browser was answered with no sign-in asked: this address is not behind a gate.',
-  unclear: 'The host gave the sweep\'s browser no answer that says whether it would be let through: nothing is shown either way.',
+  confirmed: 'Under Chrome\'s own user agent the browser was refused before the sign-in gate, and as the sweep opens pages it reached the gate: '
+    + 'the user-agent explanation is confirmed at the edge from here.',
+  undecided: 'All three clients reached the sign-in gate: nothing refused a headless browser with no token from here, '
+    + 'so the user-agent explanation is neither confirmed nor ruled out.',
+  refused: 'The sweep\'s browser was refused before the sign-in gate from here, under the user agent the sweep sends.',
+  open: 'No sign-in was asked of at least one client: it was answered as if this address were behind no gate.',
+  unclear: 'No readable result: the answers do not show whether the user agent decides who reaches the sign-in gate from here.',
 };
 
 const blocks = (result) => result.clients.map((c) => [
@@ -121,9 +136,9 @@ const blocks = (result) => result.clients.map((c) => [
   ...answerLines(c.answer).filter((l) => c.verdict !== 'gate' || l.startsWith('answered')).map((l) => `  ${l}`),
 ]);
 
-/** The printed result: each client's verdict and answer, then what it means for the sweep. */
+/** The printed result: each client's verdict and answer, then which case they make. */
 export function report(result) {
-  return [`gate probe: ${result.url}, asked with no service token`, '', ...blocks(result).flatMap((b) => [...b, '']), CLOSING[result.verdict]].join('\n');
+  return [`gate probe: ${result.url}, asked with no service token`, '', ...blocks(result).flatMap((b) => [...b, '']), CLOSING[result.found]].join('\n');
 }
 
 /** The same, as Markdown for a workflow's job summary. */
@@ -131,11 +146,9 @@ export function summary(result) {
   return [
     '### Sign-in gate probe',
     '',
-    `\`${result.url}\`, asked with no service token: ${result.verdict === 'gate' ? CLOSING.gate : `**${CLOSING[result.verdict]}**`}`,
+    `\`${result.url}\`, asked with no service token: ${CLOSING[result.found]}`,
     '',
-    '```text',
-    ...blocks(result).flatMap((b, i) => [...(i ? [''] : []), ...b]).map((l) => l.replace(/```/g, '`\u200b``')),
-    '```',
+    ...fenced(blocks(result).flatMap((b, i) => [...(i ? [''] : []), ...b])),
     '',
   ].join('\n');
 }
@@ -166,7 +179,6 @@ async function main(argv, env) {
     // under `npm --prefix frontend run`, the directory the command was typed in is INIT_CWD
     if (opts.summary) appendFileSync(resolve(env.INIT_CWD ?? process.cwd(), opts.summary), summary(result));
     console.log(report(result));
-    return ['refused', 'open'].includes(result.verdict) ? 1 : 0;
   } finally {
     await browser.close();
   }
@@ -174,7 +186,7 @@ async function main(argv, env) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   main(process.argv.slice(2), process.env).then(
-    (code) => process.exit(code),
+    () => process.exit(0),
     (e) => {
       console.error(e instanceof CannotRun ? cannotRunText('gate probe', e) : e);
       process.exit(2);

@@ -81,13 +81,10 @@
 // says "HeadlessChrome", and with that the first pre-prod deploy's sweep was
 // answered 403 at its first page from a GitHub runner (README, "The MP page sweep").
 //
-// When the host answers a page 401 or 403 the sweep stops and prints what a reader
-// needs to see who refused it: the request and what it carried, the answer's status
-// and its server, cf-ray, cf-mitigated and content-type headers, whether Cloudflare
-// Access or the Worker gave it, the first 300 characters of what its body says, how
-// to read those, and what the same address answers a plain request with the same
-// token. The same is printed, once, for the first file a page asked for that was
-// answered 401 or 403. No value of the service token is ever printed.
+// When the host answers a page 401 or 403 the sweep stops and prints the request and
+// what it carried, the answer's status and the headers that tell who gave it, and
+// the first 300 characters of what its body says. No value of the service token is
+// ever printed. The README's "The MP page sweep" says how to read them.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -109,8 +106,8 @@ const CLIP = 90;
 // "a descriptive User-Agent header that identifies your application. You do not need
 // to impersonate a browser" (developers.cloudflare.com/waf/tools/browser-integrity-check/).
 export const USER_AGENT = 'election-atlas-sweep/1';
-// The answers that mean "you may not have this", from the gate or from in front of it.
-const REFUSED = [401, 403];
+// The answers that mean "you may not have this".
+export const REFUSED = [401, 403];
 // How much of a refusal's body is printed.
 const BODY_CLIP = 300;
 
@@ -210,12 +207,12 @@ const readSeatPage = (clip) => {
   };
 };
 
-/* ── an answer that refuses, and who gave it ──────────────────────────── */
+/* ── an answer that refuses ───────────────────────────────────────────── */
 
 const strike = (text, secrets) => secrets.filter(Boolean).reduce((t, s) => t.split(s).join('***'), String(text));
 
 /** What an HTML or text body says: its text without markup, scripts or styles, on one line. */
-export function said(body) {
+function said(body) {
   return String(body ?? '')
     .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, ' ')
     .replace(/<!--[\s\S]*?-->/g, ' ')
@@ -226,7 +223,7 @@ export function said(body) {
 }
 
 /** Where a redirect leads, without its query: the Access login's carries a signed state nobody needs to read. */
-function leadsTo(location) {
+export function leadsTo(location) {
   try {
     const u = new URL(location);
     return u.origin + u.pathname;
@@ -235,153 +232,56 @@ function leadsTo(location) {
   }
 }
 
-/**
- * Who gave an answer, read from the answer alone. `answer` is { status, headers, body },
- * the headers by lower-case name; status 0 is no answer at all, its body the reason.
- * Returns { by, reading }: `by` is
- *
- *   'gate'       Cloudflare Access: its redirect to the sign-in page, or its own refusal
- *                (the cf-access-* headers it puts on one)
- *   'worker'     the atlas's Worker, composed by site-shell (x-site-shell)
- *   'challenge'  a Cloudflare challenge page (cf-mitigated: challenge)
- *   'error'      a Cloudflare error page that gives its number (1010, 1020, …)
- *   'unnamed'    a refusal that says nothing of who gave it
- *   'none'       no answer
- *   'other'      anything else
- *
- * What each means is Cloudflare's own documentation, read on 2026-12-29 (README,
- * "The MP page sweep"), and what the pre-prod gate was seen to answer that day.
- */
-export function whoAnswered({ status, headers = {}, body = '' }) {
-  const has = (prefix) => Object.keys(headers).some((k) => k.startsWith(prefix));
-  if (!status) return { by: 'none', reading: `no answer: ${said(body) || 'the request did not complete'}` };
-  if (status >= 300 && status < 400 && /\/cdn-cgi\/access\/login(\/|$)/.test(leadsTo(headers.location))) {
-    return { by: 'gate', reading: 'Cloudflare Access redirected to its sign-in page: the request passed Cloudflare\'s edge and reached the gate, which was shown no service token it accepts' };
-  }
-  if (REFUSED.includes(status) && has('cf-access-')) {
-    return {
-      by: 'gate',
-      reading: 'Cloudflare Access gave this answer itself (its cf-access-* headers are on it): the request passed Cloudflare\'s edge and the gate did not accept '
-        + 'the service token, which is not set, wrong, expired, or admitted by no Service Auth policy of the app',
-    };
-  }
-  if (headers['x-site-shell'] !== undefined) return { by: 'worker', reading: 'the atlas\'s Worker gave this answer (x-site-shell is on it): the request passed Cloudflare\'s edge and the sign-in gate' };
-  if ((headers['cf-mitigated'] ?? '').toLowerCase() === 'challenge') {
-    return {
-      by: 'challenge',
-      reading: 'a Cloudflare challenge page, given in front of the sign-in gate (cf-mitigated: challenge): the zone challenged this client instead of answering it. '
-        + 'Bot Fight Mode gives such challenges and no rule can skip it; a rule whose action is a challenge gives them too',
-    };
-  }
-  const code = said(body).match(/\berror(?:\s+code)?:?\s+(1\d{3})\b/i)?.[1];
-  if (code === '1010') {
-    return {
-      by: 'error',
-      reading: 'Cloudflare error 1010, given in front of the sign-in gate: access denied "based on your browser\'s signature", which is the Browser Integrity Check\'s refusal. '
-        + 'Cloudflare\'s remedy for an automated client is a descriptive User-Agent, which this sweep sends',
-    };
-  }
-  if (code === '1020') {
-    return { by: 'error', reading: 'Cloudflare error 1020, given in front of the sign-in gate: a security feature configured on the zone blocked the request (not a WAF custom or managed rule: those give no 1020)' };
-  }
-  if (code) return { by: 'error', reading: `Cloudflare error ${code}, given in front of the sign-in gate` };
-  if (REFUSED.includes(status)) {
-    return { by: 'unnamed', reading: 'a refusal given in front of the sign-in gate (no cf-access-* header, no x-site-shell) that does not say what gave it' };
-  }
-  return { by: 'other', reading: `an answer of ${status} that is neither the gate's nor the Worker's` };
-}
-
 /*
  * A refusal page tells its reader their own address ("Your IP address: …"). The
  * sweep's output is a public run's log, or is pasted from a laptop, so the address
- * is left out; the zone's owner has it in the event the Ray ID leads to.
+ * is left out.
  */
 const IPV4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])/g;
 const IPV6 = /(?<![\w:])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])/gi;
 const withoutAddresses = (text) => text.replace(IPV4, '(an IP address)')
   .replace(IPV6, (m) => (/^\d{1,2}:\d{2}(:\d{2})?$/.test(m) || !/[0-9a-f]/i.test(m) ? m : '(an IP address)'));
 
-const SHOWN = ['server', 'cf-ray', 'cf-mitigated', 'content-type'];
+const SHOWN = ['server', 'cf-ray', 'cf-mitigated', 'content-type', 'x-site-shell'];
 const row = (label, text) => `${label.padEnd(14)} ${text}`;
 
-/* An answer's status and the headers that say who gave it, on one line. */
-function statusLine({ status, headers = {} }, secrets) {
-  if (!status) return 'no answer';
+/**
+ * An answer, { status, headers, body } with the headers by lower-case name, as lines
+ * to print: its status and the headers that tell who gave it, and the first 300
+ * characters of what its body says. Status 0 is no answer at all, its body the
+ * reason. Every value in `secrets` is struck out, and an IP address out of the body.
+ */
+export function answerLines({ status, headers, body }, secrets = []) {
+  const text = withoutAddresses(strike(said(body), secrets));
+  if (!status) return [row('answered', `no answer: ${text || 'the request did not complete'}`)];
   const access = Object.keys(headers).filter((k) => k.startsWith('cf-access-')).sort();
-  return strike([
+  const answered = [
     String(status),
     ...(headers.location ? [`location: ${leadsTo(headers.location)}`] : []),
     ...SHOWN.map((name) => `${name}: ${headers[name] ?? '(none)'}`),
-    `x-site-shell: ${headers['x-site-shell'] ?? '(none)'}`,
     `cf-access-*: ${access.length ? `${access.join(', ')} (set)` : '(none)'}`,
-  ].join('; '), secrets);
-}
-
-/**
- * An answer as lines to print: its status and headers, the first 300 characters of
- * what its body says, how to read them, and where the zone's owner can look it up.
- * Every value in `secrets` is struck out of all of it, and an IP address out of the
- * body.
- */
-export function answerLines(answer, secrets = []) {
-  const who = whoAnswered(answer);
-  const text = withoutAddresses(strike(said(answer.body), secrets));
-  const ray = answer.headers?.['cf-ray'];
+  ].join('; ');
+  const clipped = text.length > BODY_CLIP ? ` (the first ${BODY_CLIP} of ${text.length} characters)` : '';
   return [
-    row('answered', statusLine(answer, secrets)),
-    ...(answer.status ? [row('body', answer.body == null ? '(not read)' : text ? `"${text.slice(0, BODY_CLIP)}"${text.length > BODY_CLIP ? ` (the first ${BODY_CLIP} of ${text.length} characters)` : ''}` : '(empty)')] : []),
-    row('reading', strike(who.reading, secrets)),
-    ...(ray && !['gate', 'worker'].includes(who.by)
-      ? [row('look up', `the zone's Security > Analytics > Events, filtered by Ray ID ${strike(ray.split('-')[0], secrets)}: the entry names the service that acted (on the Free plan the log is sampled, so it may be missing)`)]
-      : []),
+    row('answered', strike(answered, secrets)),
+    row('body', body == null ? '(not read)' : text ? `"${text.slice(0, BODY_CLIP)}"${clipped}` : '(empty)'),
   ];
 }
 
-/**
- * One GET of `url` with no browser, following no redirect, as backend/smoke.py asks:
- * the answer, or status 0 and why there was none. It names itself as the sweep does.
- */
-export async function plainRequest(url, headers = {}, timeout = 15000) {
-  try {
-    const res = await fetch(url, { headers: { 'user-agent': USER_AGENT, ...headers }, redirect: 'manual', signal: AbortSignal.timeout(timeout) });
-    return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() };
-  } catch (e) {
-    return { status: 0, headers: {}, body: String(e?.cause?.message ?? e?.message ?? e) };
-  }
-}
-
-/** A browser's response as an answer. `page`: the page it is the document of, whose text stands in for a body that cannot be read. */
-export async function answerOf(res, page = null) {
-  let body = null;
-  try {
-    body = await res.text();
-  } catch {
-    if (page) body = await page.content().catch(() => null);
-  }
+/** A browser's response as an answer. `page` is the page it is the document of, whose text stands in for a body that cannot be read. */
+export async function answerOf(res, page) {
+  const body = await res.text().catch(() => page.content().catch(() => null));
   return { status: res.status(), headers: res.headers(), body };
 }
 
-/*
- * A refused request as lines to print: which request it was and what it carried, the
- * answer, and what the same address answers a plain request with the same token.
- */
-async function refusal(run, res, { visit, page = null }) {
+/* A refused page as lines to print: the request, what it carried, and the answer. */
+async function refusal(run, res, page) {
   const req = res.request();
-  const url = res.url();
-  const sent = headersFor(url, req.headers(), run.origin, run.gate);
   const secrets = Object.values(run.gate);
-  const token = Object.keys(run.gate).length > 0;
-  const carried = token && Object.keys(run.gate).every((name) => sent[name]);
-  const nth = run.nth.get(res);
-  const answer = await answerOf(res, page);
-  const plain = await plainRequest(url, headersFor(url, {}, run.origin, run.gate));
   return [
-    row('the request', strike(`${req.method()} ${url.slice(run.origin.length)}: ${page ? 'the page\'s own address' : `a file the page asked for (${req.resourceType()})`}, `
-      + `visit ${visit} of the page${nth ? `; answer ${nth} of this run from the host` : ''}`, secrets)),
-    row('sent with', strike(`user-agent "${sent['user-agent'] ?? '(none)'}"; ${carried ? 'the service token\'s two headers' : token ? 'NOT the service token\'s two headers, though both values are set' : 'no service token (its two values are not both set)'}`, secrets)),
-    ...answerLines(answer, secrets),
-    row('plain request', `the same address, asked once with no browser, the same user agent and ${token ? 'the same token' : 'no token'}: ${statusLine(plain, secrets)}`),
-    row('', strike(whoAnswered(plain).reading, secrets)),
+    row('the request', strike(`${req.method()} ${res.url().slice(run.origin.length)}: the page's own address`, secrets)),
+    row('sent with', strike(`user-agent "${req.headers()['user-agent'] ?? '(none)'}"; ${secrets.length ? 'the service token\'s two headers' : 'no service token (its two values are not both set)'}`, secrets)),
+    ...answerLines(await answerOf(res, page), secrets),
   ];
 }
 
@@ -415,21 +315,11 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const page = await run.context.newPage();
     const failed = [];
-    const reading = [];
     try {
       await prepare(page, run);
       page.on('response', (r) => {
-        const ours = r.url().startsWith(`${run.origin}/`);
-        if (ours) {
-          run.requests[r.fromCache() ? 'cached' : 'sent']++;
-          run.nth.set(r, run.requests.sent + run.requests.cached);
-        }
+        if (r.url().startsWith(`${run.origin}/`)) run.requests[r.fromCache() ? 'cached' : 'sent']++;
         if (r.status() >= 400 && r.url().startsWith(run.origin + ATLAS)) failed.push(`${r.status()} ${r.url().slice(run.origin.length)}`);
-        // the first file a page asked for that the host refused: described once, for the report
-        if (ours && REFUSED.includes(r.status()) && !r.request().isNavigationRequest() && !run.refused) {
-          run.refused = refusal(run, r, { visit: attempt + 1 }).catch(() => null);
-          reading.push(run.refused);
-        }
       });
       page.on('requestfailed', (r) => {
         if (r.url().startsWith(run.origin + ATLAS)) failed.push(`${r.failure()?.errorText} ${r.url().slice(run.origin.length)}`);
@@ -442,7 +332,7 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
       }
       if (res && REFUSED.includes(res.status())) {
         throw new CannotRun(`${url} answered ${res.status()}: the host refused this client or its service token`,
-          await refusal(run, res, { visit: attempt + 1, page }));
+          await refusal(run, res, page));
       }
       const isReady = await page.waitForSelector(ready, { timeout: run.timeout }).then(() => true, () => false);
       if (isReady && idle) await page.waitForNetworkIdle({ timeout: run.timeout }).catch(() => {});
@@ -453,7 +343,6 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
       if (e instanceof CannotRun) throw e;
       last = { ready: false, status: 0, failed: [...failed], error: String(e?.message ?? e).split('\n')[0] };
     } finally {
-      await Promise.all(reading); // a refused file's body is read while its page is still open
       await page.close().catch(() => {});
     }
   }
@@ -478,12 +367,10 @@ async function pool(items, n, task) {
 
 /**
  * Sweep the atlas at `base`. Returns { base, at, states, seats, unknown, renamed,
- * totals, run, refused, failures }; throws CannotRun when the host refuses the
- * browser a page.
+ * totals, run, failures }; throws CannotRun when the host refuses the browser a page.
  * `run` is what the sweep cost: { ms, pages, concurrency, requests: { sent, cached } },
  * the requests being the answers the host's own origin gave, over the network or
- * from the browser's cache. `refused` is null, or the lines that describe the first
- * file a page asked for that the host answered 401 or 403.
+ * from the browser's cache.
  */
 export async function sweep({ base, browser, gate = {}, states = null, concurrency = 4, timeout = 30000, dataDir = DATA_DIR, log = () => {} }) {
   const origin = new URL(base).origin;
@@ -499,7 +386,7 @@ export async function sweep({ base, browser, gate = {}, states = null, concurren
   }
 
   const context = await browser.createBrowserContext();
-  const run = { origin, context, gate, timeout, requests: { sent: 0, cached: 0 }, nth: new WeakMap(), refused: null };
+  const run = { origin, context, gate, timeout, requests: { sent: 0, cached: 0 } };
   const started = Date.now();
   try {
     // 2. the state pages, and the seat links each gives
@@ -603,7 +490,7 @@ export async function sweep({ base, browser, gate = {}, states = null, concurren
       ms: Date.now() - started, pages: statePages.length + seats.length + unknown.length + renamed.length, concurrency,
       requests: { ...run.requests },
     };
-    return { base: origin, at: new Date().toISOString(), states: stateRows, seats, unknown, renamed, totals, run: cost, refused: await run.refused, failures };
+    return { base: origin, at: new Date().toISOString(), states: stateRows, seats, unknown, renamed, totals, run: cost, failures };
   } finally {
     await context.close().catch(() => {});
   }
@@ -638,9 +525,7 @@ function closing(result) {
   ];
 }
 
-const REFUSED_FILE = 'the first file a page asked for that the host answered 401 or 403:';
-
-/** The printed report: one row per state, the totals, what the run cost, then every failure, then the first refused file if there was one. */
+/** The printed report: one row per state, the totals, what the run cost, then every failure. */
 export function report(result, failures = result.failures) {
   const rows = countRows(result);
   const widths = COLUMNS.map(([head, key]) => Math.max(head.length, ...rows.map((r) => String(r[key]).length)));
@@ -655,12 +540,11 @@ export function report(result, failures = result.failures) {
     '',
     failures.length ? `${failures.length} failure${failures.length === 1 ? '' : 's'}:` : 'no failures',
     ...failures.map((f) => `  ${f}`),
-    ...(result.refused ? ['', REFUSED_FILE, ...result.refused.map((l) => `  ${l}`)] : []),
   ].join('\n');
 }
 
 /* Lines as a Markdown code block, which keeps their columns and renders nothing in them. */
-const fenced = (lines) => ['```text', ...lines.map((l) => l.replace(/```/g, '`\u200b``')), '```'];
+export const fenced = (lines) => ['```text', ...lines.map((l) => l.replace(/```/g, '`\u200b``')), '```'];
 
 /** The same, as Markdown for a workflow's job summary. */
 export function summary(result, failures = result.failures) {
@@ -681,7 +565,6 @@ export function summary(result, failures = result.failures) {
     `|${COLUMNS.map((_, i) => (i ? ' ---: ' : ' --- ')).join('|')}|`,
     ...rows.map((r) => row(COLUMNS.map(([, key]) => (r.state === 'All' ? `**${r[key]}**` : r[key])))),
     ...(failures.length ? ['', 'Failures:', '', ...failures.map((f) => `- ${cell(f)}`)] : []),
-    ...(result.refused ? ['', `${REFUSED_FILE[0].toUpperCase()}${REFUSED_FILE.slice(1)}`, '', ...fenced(result.refused)] : []),
     '',
   ].join('\n');
 }
