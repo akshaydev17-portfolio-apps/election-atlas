@@ -38,7 +38,9 @@
 //     that seat (it says which seat it drew, by the map's id) and fetch nothing of the
 //     atlas's that fails (a page with a failed request, here and in every other step,
 //     is opened once more, and fails only if the second visit has one too), and list as
-//     many assembly seats as the assembly map gives the seat. What each section shows is recorded, one record per seat, in the shape
+//     many assembly seats as the assembly map gives the seat. A page is read, and closed,
+//     when everything it has asked the host for is answered: its party's symbol is asked
+//     for in the step that draws the seat. What each section shows is recorded, one record per seat, in the shape
 //     of the hand-run sweep of 2026-12-28: S, c, uid, name, ready, head, hero, fund,
 //     rec, ac, news, mlaLinks, len; and beside those what the record's text amounts
 //     to: named, hasParty, hasFund, hasRec, hasNews.
@@ -369,6 +371,40 @@ export async function prepare(page, { origin, gate = {}, through = null, stopped
   return async () => {};
 }
 
+/*
+ * Run in the page: resolves when every image the page has begun to fetch has arrived
+ * or failed, or `ms` have passed. One that waits to be scrolled to (loading="lazy")
+ * has asked for nothing yet.
+ */
+const imagesArrived = (ms) => Promise.race([
+  Promise.all([...document.images].filter((img) => !img.complete && img.loading !== 'lazy').map((img) => new Promise((arrived) => {
+    img.addEventListener('load', () => arrived(), { once: true });
+    img.addEventListener('error', () => arrived(), { once: true });
+  }))),
+  new Promise((late) => { setTimeout(late, ms); }),
+]).then(() => {});
+
+/** The requests a page has made to the host and has no whole answer to yet: `asked` and `answered` keep it, `left` waits on it. */
+function unanswered() {
+  const requests = new Set();
+  let wake = () => {};
+  return {
+    asked: (request) => { requests.add(request); },
+    answered: (request) => { if (requests.delete(request) && !requests.size) wake(); },
+    /** Resolves with the requests still unanswered: none, or the ones left once `ms` have passed. */
+    async left(ms) {
+      const until = Date.now() + ms;
+      // a redirect is answered and asked again in one step, so "none" is looked at again after every wake
+      while (requests.size && Date.now() < until) {
+        let timer;
+        await new Promise((woken) => { wake = woken; timer = setTimeout(woken, until - Date.now()); });
+        clearTimeout(timer);
+      }
+      return [...requests];
+    },
+  };
+}
+
 /**
  * Open `url`, wait for `ready` (a selector), and return `read()` run in the page
  * with what went wrong on the way. The page is opened once more when it did not get
@@ -376,12 +412,21 @@ export async function prepare(page, { origin, gate = {}, through = null, stopped
  * answer), and what the second visit found is what is returned. `arg` is handed to
  * `read`; with `idle`, the page is read only when its network has gone idle, or the
  * timeout has passed: for a page that goes on fetching once it is ready.
+ *
+ * A page that is ready is read, and then closed, only when everything it has asked
+ * the host for is answered. An MP page asks for its party's symbol in the same step
+ * that marks it ready, so that request is on the way at that moment. Closed then,
+ * the page would never say what the symbol was answered with: a missing symbol
+ * would pass, the browser's own count of the host's answers would lack one, and
+ * the plain client would not send a request still waiting its turn. A request of
+ * the atlas's with no answer when the timeout has passed is a failed request.
  */
 async function visit(run, url, ready, read, { arg, idle = false } = {}) {
   let last;
   for (let attempt = 0; attempt < 2; attempt++) {
     const page = await run.context.newPage();
     const failed = [];
+    const waiting = unanswered();
     // the browser's ids of the requests the plain client asked for this page, and why it
     // had no answer for one when the browser's name for the failure does not say
     const asked = new Set();
@@ -405,6 +450,8 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
     };
     try {
       letGo = await prepare(page, { origin: run.origin, gate: run.gate, through, stopped: () => !!run.stopped });
+      page.on('request', (r) => { if (r.url().startsWith(`${run.origin}/`)) waiting.asked(r); });
+      page.on('requestfinished', (r) => waiting.answered(r));
       page.on('response', (r) => {
         const ours = r.url().startsWith(`${run.origin}/`);
         if (ours && r.fromCache()) run.requests.cached++;
@@ -416,6 +463,7 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
         if (ours && run.client && !r.fromCache() && !asked.has(r.request().id)) failed.push(`asked by the browser itself, not the plain client: ${r.url().slice(run.origin.length)}`);
       });
       page.on('requestfailed', (r) => {
+        waiting.answered(r);
         if (!r.url().startsWith(run.origin + ATLAS)) return;
         const why = whys.has(r.id) ? ` (the plain client: ${strike(whys.get(r.id), Object.values(run.gate))})` : '';
         failed.push(`${r.failure()?.errorText} ${r.url().slice(run.origin.length)}${why}`);
@@ -430,6 +478,15 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
       if (run.stopped) throw await run.stopped;
       const isReady = await page.waitForSelector(ready, { timeout: run.timeout }).then(() => true, () => false);
       if (isReady && idle) await page.waitForNetworkIdle({ timeout: run.timeout }).catch(() => {});
+      if (isReady) {
+        // The page's own word first: an image it is still fetching is a request it has made, whether or not the browser has
+        // said so here yet. With the gate's headers to add, the browser tells of a request only once it has stopped it.
+        const from = Date.now();
+        await page.evaluate(imagesArrived, run.timeout);
+        for (const r of await waiting.left(Math.max(0, run.timeout - (Date.now() - from)))) {
+          if (r.url().startsWith(run.origin + ATLAS)) failed.push(`no answer in ${run.timeout / 1000} s ${r.url().slice(run.origin.length)}`);
+        }
+      }
       const shown = await page.evaluate(read, arg);
       last = { ready: isReady, status: res?.status() ?? 0, ...shown, failed: [...failed] };
     } catch (e) {
@@ -473,7 +530,11 @@ async function pool(run, items, n, task) {
  * `run` is what the sweep cost and how it asked: { ms, pages, concurrency,
  * requests: { sent, cached }, asked, withheld }. The requests are the answers the
  * host's own origin gave, to the plain client or to the browser, and the ones the
- * browser's cache gave in its place; `asked` is 'plain client' or 'browser';
+ * browser's cache gave in its place. A page that got ready is closed with none of
+ * its requests unanswered, unless one outlasts the timeout, so each is counted. A
+ * page closed with a request on the way (it did not get ready, or the timeout
+ * passed) leaves that one to be counted when the plain client is answered, and
+ * uncounted when the browser itself was asking. `asked` is 'plain client' or 'browser';
  * `withheld` is the requests that were not reads and so were never sent,
  * [{ request, count }].
  */

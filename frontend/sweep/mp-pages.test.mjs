@@ -192,6 +192,8 @@ test('five states swept through the plain client and again by the browser itself
 /* ── it fails on each thing broken ────────────────────────────────────── */
 
 const GOA = ['IN-GA'];
+/* Where the parties' symbols are: North Goa's page shows the BJP's, South Goa's the INC's. */
+const SYMBOLS = '/elections/india/data/photos/parties/';
 const goaMap = () => JSON.parse(JSON.stringify(expectedStates().find((s) => s.S === 'IN-GA')));
 
 /* Punjab with one file broken, that only Gurdaspur's page reads, on that page's
@@ -291,6 +293,41 @@ for (const { how: mode, direct } of MODES) {
     }));
     const result = await sweep({ base: site.origin, browser, direct, states: GOA, timeout: 8000 });
     assert.ok(result.failures.some((f) => f.includes('request failed: 404 /elections/india/data/parties.json')), result.failures.join('\n'));
+  });
+
+  /* An MP page asks for its party's symbol in the step that marks it ready: held back, its answer is still on the way then. */
+  test(`a party's symbol that is answered late is waited for: the page is closed with nothing unanswered, and every answer of the host is counted (${mode})`, async () => {
+    const site = await serving(standIn(DIST, {
+      replace: (path) => (path.startsWith(SYMBOLS) ? { status: 200, type: 'image/png', body: readFileSync(join(DIST, path)), after: 300 } : null),
+    }));
+    const result = await sweep({ base: site.origin, browser, direct, states: GOA, timeout: 8000 });
+    assert.deepEqual(result.failures, []);
+    // each of Goa's two seats asked for its member's party's symbol, once
+    assert.deepEqual(site.seen.filter((r) => r.path.startsWith(SYMBOLS)).map((r) => r.path).sort(), [`${SYMBOLS}BJP.png`, `${SYMBOLS}INC.png`]);
+    assert.equal(result.run.requests.sent, site.seen.length, 'the requests counted are the ones the host answered');
+    assert.equal(site.seen.some((r) => r.headers['sec-fetch-mode']), direct, 'and each was asked by whoever asks in this mode');
+  });
+
+  test(`a party's symbol the deployment does not have is a failure of the seat that shows it, also when the answer is late (${mode})`, async () => {
+    const site = await serving(standIn(DIST, {
+      replace: (path) => (path === `${SYMBOLS}BJP.png` ? { status: 404, type: 'text/plain', body: 'Not Found', after: 300 } : null),
+    }));
+    const result = await sweep({ base: site.origin, browser, direct, states: GOA, timeout: 8000 });
+    assert.deepEqual(result.failures, [`seat IN-GA North Goa (/elections/india/mp/?s=IN-GA&c=northgoa): request failed: 404 ${SYMBOLS}BJP.png`]);
+    assert.equal(site.seen.filter((r) => r.path === '/elections/india/mp/?s=IN-GA&c=northgoa').length, 2, 'the page is opened once more');
+    assert.equal(result.totals.opened, 2, 'the seat is drawn all the same');
+  });
+
+  test(`a party's symbol that is not answered in time is a failure of the seat that shows it (${mode})`, async () => {
+    const site = await serving(standIn(DIST, {
+      replace: (path) => (path === `${SYMBOLS}BJP.png` ? { status: 200, type: 'image/png', body: readFileSync(join(DIST, path)), after: 9000 } : null),
+    }));
+    const result = await sweep({ base: site.origin, browser, direct, states: GOA, timeout: 4000 });
+    // the browser waits as long as the page may take, and the plain client gives a request that long too: whichever says so first
+    const said = direct ? /^no answer in 4 s$/ : /^(no answer in 4 s|net::ERR_TIMED_OUT)$/;
+    const about = result.failures.map((f) => f.match(/^seat IN-GA North Goa \(\/elections\/india\/mp\/\?s=IN-GA&c=northgoa\): request failed: (.+?) \/elections\/india\/data\/photos\/parties\/BJP\.png/)?.[1]);
+    assert.ok(about.length > 0 && about.every((why) => said.test(why ?? '')), result.failures.join('\n'));
+    assert.equal(site.seen.filter((r) => r.path === '/elections/india/mp/?s=IN-GA&c=northgoa').length, 2, 'the page is opened once more, and no third time');
   });
 
   for (const { how, answer, said } of BROKEN) {
@@ -726,16 +763,40 @@ test('what a page asked and had not been sent is called off with the page, and t
   }
 });
 
-test('a page closed while its files are on the way: the browser asks the host for none of them itself, and each is counted when it is answered', async () => {
-  // a seat's page is done with once it is drawn, and its party's symbol, held back here, is then still on the way
+test('a page closed while a file is on the way: the browser asks the host for none of it itself, and it is counted when it is answered', async () => {
+  // The sweep closes no page that is ready with a request unanswered. A page that did not get ready, or one open when the sweep is
+  // stopped, is still closed that way: here South Goa's page, closed by hand once it is drawn, its party's symbol held back.
+  const held = `${SYMBOLS}INC.png`;
   const site = await serving(standIn(DIST, {
-    replace: (path) => (path.startsWith('/elections/india/data/photos/') ? { status: 200, type: 'image/png', body: readFileSync(join(DIST, path)), after: 800 } : null),
+    replace: (path) => (path === held ? { status: 200, type: 'image/png', body: readFileSync(join(DIST, path)), after: 800 } : null),
   }));
-  const result = await sweep({ base: site.origin, browser, states: ['IN-PB'] });
-  assert.deepEqual(result.failures, []);
-  assert.ok(site.seen.some((r) => r.path.startsWith('/elections/india/data/photos/')), 'the pages ask for files that are held back');
-  assert.deepEqual(site.seen.filter((r) => headerNames(r) !== PLAIN_HEADERS).map((r) => r.path), [], 'every request was the plain client\'s');
-  assert.equal(result.run.requests.sent, site.seen.length);
+  const client = await PlainClient.start({ origin: site.origin, headers: { 'user-agent': USER_AGENT } });
+  const context = await browser.createBrowserContext();
+  try {
+    const page = await context.newPage();
+    let closed = false;
+    const counted = [];
+    const letGo = await prepare(page, {
+      origin: site.origin,
+      through: { client, answered: ({ url }, answer) => { if (!answer.failed) counted.push({ path: url.slice(site.origin.length), status: answer.status, closed }); } },
+    });
+    await page.goto(`${site.origin}/elections/india/mp/?s=IN-GA&c=southgoa`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.page[data-loaded="seat"]');
+    while (!site.seen.some((r) => r.path === held)) await wait(10);
+    await letGo();
+    await page.close();
+    closed = true;
+    await client.idle();
+    // long enough for a request Chrome sent itself when the page closed to arrive
+    await wait(300);
+    assert.equal(site.seen.filter((r) => r.path === held).length, 1, 'the file was asked for once');
+    assert.deepEqual(site.seen.filter((r) => headerNames(r) !== PLAIN_HEADERS).map((r) => r.path), [], 'every request was the plain client\'s');
+    assert.deepEqual(counted.at(-1), { path: held, status: 200, closed: true }, 'its answer came after the page was closed');
+    assert.equal(counted.length, site.seen.length, 'and every answer of the host was counted');
+  } finally {
+    await context.close();
+    await client.close();
+  }
 });
 
 for (const { how, refuses, says } of [

@@ -160,6 +160,14 @@ more, and the failure is reported only if the second visit has one too. A page w
 on both visits still fails the pre-prod job and blocks the release until the pre-prod deploy is
 run again.
 
+A page is read, and then closed, only when everything it has asked the host for is answered. An MP
+page asks for its party's symbol in the same step that draws the seat, so the symbol's request is
+on the way at the moment the page says it is drawn. Read and closed at that moment, the page never
+said what the symbol was answered with: a symbol the deployment lacks passed, with `--direct` the
+count of the host's answers was one short for each such page, and the plain client did not send a
+symbol's request that was still waiting its turn. A request of the atlas's that has no answer when
+the page's 30 s have passed is a failed request.
+
 It prints one row per state and the totals, counted over the whole run: seats, seat links found,
 pages opened, and how many pages show a member's name, a party, the development fund, the
 Parliament record, assembly seats and news; then how long the run took and how many requests
