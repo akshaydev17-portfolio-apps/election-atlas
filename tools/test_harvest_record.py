@@ -125,9 +125,9 @@ class Recorded(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 
-    def run_it(self, harvest='success', publish='success', harvested=HARVESTED, published=PUBLISHED, ready='success', readied=READY):
+    def run_it(self, harvest='success', publish='success', harvested=HARVESTED, published=PUBLISHED, ready='success', readied=READY, rollback_to=''):
         said, argv = [], ['--harvester', 'parliament', '--instance', 'preprod', '--ready-result', ready, '--harvest-result', harvest,
-                          '--publish-result', publish]
+                          '--publish-result', publish, f'--rollback-to={rollback_to}']
         for name, report in (('ready', readied), ('harvest', harvested), ('publish', published)):
             if report is not None:
                 path = Path(self.tmp.name) / f'{name}.json'
@@ -377,6 +377,57 @@ class TheKeyAndTheLastWrite(Recorded):
         self.run_it(publish='failure', published={'ok': False, 'changed': False, 'failure': 'roster could not be written to the bucket: status 503'})
         self.assertIn('The manifest is the one it was', self.hub.issues[0]['body'])
         self.assertEqual(self.hub.files, {})
+
+
+class ARollbackThatFailed(Recorded):
+    TO = '20261229T212000Z'
+    UNKNOWN = 'not known whether the rollback took effect'
+
+    def alerted(self, **run):
+        self.hub = FakeGitHub()
+        status, said = self.run_it(**{'harvest': 'skipped', 'harvested': None, 'rollback_to': self.TO, **run})
+        self.assertEqual(status, 0, said)
+        (issue,) = self.hub.issues
+        for wrong in ('tries again', 'The next run', 'settles it', 'finds nothing new', 'publishes again'):
+            self.assertNotIn(wrong, issue['body'])
+        self.assertIn('the next scheduled run does not retry it: it publishes what sansad.in says then, which undoes a rollback', issue['body'])
+        self.assertIn('run the rollback again and disable the workflow', issue['body'])
+        self.assertNotIn(self.TO, said)
+        return issue['body']
+
+    def test_with_no_report_its_outcome_is_not_known(self):
+        for ended in ('failure', 'cancelled'):
+            with self.subTest(publish=ended):
+                body = self.alerted(publish=ended, published=None)
+                self.assertIn(self.UNKNOWN, body)
+                self.assertIn(f'`rolled_back_to` in the bucket\'s `manifest.json` is `{self.TO}`', body)
+                self.assertNotIn('The manifest is the one it was', body)
+
+    def test_with_a_manifest_not_confirmed_its_outcome_is_not_known_and_it_is_recorded(self):
+        for ended in ('failure', 'cancelled'):
+            with self.subTest(publish=ended):
+                body = self.alerted(publish=ended, published=dict(UNCONFIRMED, rolled_back_to=self.TO))
+                self.assertIn(self.UNKNOWN, body)
+                self.assertIn('was written and could not be read back', body)
+                (text,) = self.hub.files.values()
+                self.assertEqual((json.loads(text)['rolled_back_to'], json.loads(text)['manifest']['confirmed']), (self.TO, False))
+
+    def test_one_that_stopped_before_the_manifest_is_known_to_have_changed_nothing(self):
+        body = self.alerted(publish='failure', published={'ok': False, 'changed': False, 'failure': 'the bucket holds no such manifest'})
+        self.assertIn('The manifest is the one it was', body)
+        self.assertNotIn(self.UNKNOWN, body)
+
+    def test_one_that_had_no_key_is_not_said_to_be_tried_again(self):
+        self.assertIn('is not set', self.alerted(ready='failure', readied=NO_KEY, publish='skipped', published=None))
+
+    def test_a_daily_publish_is_still_settled_by_the_next_run(self):
+        for published, says in ((None, 'The next run settles it'), (UNCONFIRMED, 'The next run says which set is published')):
+            self.hub = FakeGitHub()
+            self.run_it(publish='failure', published=published)
+            body = self.hub.issues[0]['body']
+            self.assertIn(says, body)
+            self.assertIn('The next scheduled run tries again', body)
+            self.assertNotIn('rollback', body)
 
 
 class AnAnswerCutShort(Recorded):

@@ -3,12 +3,13 @@
 
     python3 harvest/record.py --harvester parliament --instance preprod \\
         --ready-result success --harvest-result success --publish-result success \\
-        [--ready-report <file>] [--harvest-report <file>] [--publish-report <file>]
+        [--ready-report <file>] [--harvest-report <file>] [--publish-report <file>] [--rollback-to <time>]
 
 The three results are GitHub's words for how the jobs before this one ended
 (success, failure, cancelled, skipped); the reports are what
 `harvest/publish.py --check`, harvest/parliament.py and harvest/publish.py
-wrote with --report, when they got that far.
+wrote with --report, when they got that far. --rollback-to is what the run was
+started with: empty for a daily run.
 
 The check record. A run that wrote a manifest leaves one small JSON file on the
 branch `harvest-log`, at <harvester>/<instance>/<year>/<manifest time>.json:
@@ -35,6 +36,10 @@ The alert issue. One per Harvester and instance, by its title:
     one or the other) and there is no report of it: the same, and the issue
     says that it is not known whether the manifest was written, and that the
     next run settles it;
+  * the run was a rollback that failed: the issue says whether it is known to
+    have changed nothing, or is not known to have taken effect or not. No
+    later run retries it or settles it: the next scheduled run publishes what
+    the source says then, which undoes a rollback that did take effect;
   * the three jobs all succeeded: the open issue, if there is one, gets a
     comment and is closed;
   * anything else (a run cancelled before the publish, a rollback that
@@ -170,7 +175,7 @@ def write_record(github, path, record):
 
 # ---- the alert issue ----
 
-def what_failed(ready_result, harvest_result, publish_result, ready, harvested, published):
+def what_failed(ready_result, harvest_result, publish_result, ready, harvested, published, rollback_to=None):
     """The lines of an alert: what failed or is held. Empty when nothing did."""
     lines = []
     if ready_result == 'failure':
@@ -198,12 +203,18 @@ def what_failed(ready_result, harvest_result, publish_result, ready, harvested, 
         lines.append('The **roster** was built and was published.')
     elif unbuilt and 'roster' in done.get('same', []):
         lines.append('The **roster** was built and is the same as the published one, which stays.')
-    if publish_result == 'failure':
+    unknown = ('It is **not known whether the rollback took effect**: if it did, `rolled_back_to` in the bucket\'s `manifest.json` '
+               f'is `{rollback_to}`.')
+    unconfirmed = (done.get('manifest') or {}).get('confirmed') is False
+    if rollback_to and unconfirmed and publish_result in ('failure', 'cancelled'):
+        lines.append(f'The publish job sent the manifest of a rollback and could not confirm it. {unknown} Its check record is written and marked unconfirmed.')
+        lines.append(quoted(done.get('failure')))
+    elif publish_result == 'failure':
         held = done.get('held') or {}
         if held:
             lines.append('Held back, the published version kept: ' + ', '.join(f'**{kind}**' for kind in sorted(held)) + '.')
             lines.append(quoted('\n'.join(done.get('notes', []))))
-        if (done.get('manifest') or {}).get('confirmed') is False:
+        if unconfirmed:
             lines.append('The publish job sent the manifest and **could not confirm it**: the new set may be the one the pages now read. '
                          'Its check record is written and marked unconfirmed. The next run says which set is published: '
                          'it publishes again if this one did not go through, and finds nothing new if it did.')
@@ -214,7 +225,9 @@ def what_failed(ready_result, harvest_result, publish_result, ready, harvested, 
         elif published is not None and not (held or done.get('unbuilt')):
             lines.append('The publish job failed, and its report names no failure: see the run\'s log.')
     if publish_result in ('failure', 'cancelled') and published is None:
-        lines.append(f'The publish job ended as `{publish_result}` and left no report that could be read, so it is **not known whether the manifest was written**. '
+        left = f'The publish job ended as `{publish_result}` and left no report that could be read'
+        lines.append(f'{left}. {unknown} See the run\'s log.' if rollback_to else
+                     f'{left}, so it is **not known whether the manifest was written**. '
                      'The next run settles it: it finds nothing new if the set was published, and publishes if it was not. See the run\'s log.')
     return lines
 
@@ -231,19 +244,21 @@ def alert_issue(github, wanted):
     return None
 
 
-def alert(github, harvester, instance, results, reports, env):
+def alert(github, harvester, instance, results, reports, env, rollback_to=None):
     """Open, add to or close the alert issue. `results` and `reports` are (ready, harvest, publish). Returns what was done, in words."""
     wanted = title(harvester, instance)
-    failed = what_failed(*results, *reports)
+    failed = what_failed(*results, *reports, rollback_to)
     good = all(result == 'success' for result in results)
     if not failed and not good:
         return 'the alert issue is left as it is (ready {}, harvest {}, publish {})'.format(*results)
     issue = alert_issue(github, wanted)
     run = run_url(env)
     if failed:
-        body = '\n\n'.join([f'Run: {run}', *failed,
-                            f'The pages of {INSTANCES[instance]} keep the last set that was published. The next scheduled run tries again; '
-                            'this issue is closed by the first run whose three jobs all succeed.'])
+        after = ('This run was a rollback, and the next scheduled run does not retry it: it publishes what sansad.in says then, which undoes a rollback '
+                 'that did take effect. To put the set back for as long as you want it, run the rollback again and disable the workflow right after it; '
+                 if rollback_to else
+                 f'The pages of {INSTANCES[instance]} keep the last set that was published. The next scheduled run tries again; ')
+        body = '\n\n'.join([f'Run: {run}', *failed, after + 'this issue is closed by the first run whose three jobs all succeed.'])
         if issue:
             github.call('POST', f'/issues/{issue["number"]}/comments', {'body': body})
             return f'a comment added to the alert issue #{issue["number"]}'
@@ -266,6 +281,7 @@ def main(argv=None, env=None, github=None, say=None):
     ap.add_argument('--ready-report')
     ap.add_argument('--harvest-report')
     ap.add_argument('--publish-report')
+    ap.add_argument('--rollback-to', help='the kept manifest this run was asked to put back; empty for a daily run')
     args = ap.parse_args(argv)
     env = os.environ if env is None else env
     say = say or (lambda line='': print(line, flush=True))
@@ -284,7 +300,7 @@ def main(argv=None, env=None, github=None, say=None):
         say('check record: none, no manifest was written by this run')
     try:
         say('alert: ' + alert(github, args.harvester, args.instance, (args.ready_result, args.harvest_result, args.publish_result),
-                              (ready, harvested, published), env))
+                              (ready, harvested, published), env, args.rollback_to))
     except GitHubError as error:
         failed = True
         say(f'alert: the issue could not be read or written ({error})')

@@ -1921,7 +1921,8 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
         self.assertNotIn('environment', job)
         (step,) = [step for step in job['steps'] if 'run' in step]
         self.assertEqual(step['env'], {'GITHUB_TOKEN': '${{ github.token }}', 'READY_RESULT': '${{ needs.ready.result }}',
-                                       'HARVEST_RESULT': '${{ needs.harvest.result }}', 'PUBLISH_RESULT': '${{ needs.publish.result }}'})
+                                       'HARVEST_RESULT': '${{ needs.harvest.result }}', 'PUBLISH_RESULT': '${{ needs.publish.result }}',
+                                       'ROLLBACK_TO': '${{ inputs.rollback_to }}'})
         (records,) = [words for words in commands(step['run']) if 'harvest/record.py' in words]
         self.assertEqual(records[records.index('--instance') + 1], 'preprod')
         self.assertEqual(records[records.index('--harvester') + 1], 'parliament')
@@ -1934,6 +1935,11 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
         (download,) = [step for step in job['steps'] if step.get('uses', '').startswith('actions/download-artifact@')]
         self.assertLess(job['steps'].index(download), job['steps'].index(step))
         self.assertEqual(step.get('if'), '${{ always() }}', 'a download that failed does not keep the alert from being handled')
+        for rollback in ('', '20261230T212000Z'):
+            with self.subTest(rollback=rollback):
+                self.record_step_run(job, step, download, rollback)
+
+    def record_step_run(self, job, step, download, rollback):
         with tempfile.TemporaryDirectory() as tmp:
             stub = Path(tmp) / 'bin'
             stub.mkdir()
@@ -1944,9 +1950,10 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
             reports = {name: where / f'{name}-report.json' for name in ('ready', 'harvest', 'publish')}
             reports['harvest'].write_text('{"ok":false,"failure":{"what":"seats","reason":"lists 79 seats"}}')     # the only one that was written
             done = run_step(job, step, {'PATH': f'{stub}:{os.environ["PATH"]}', 'RUNNER_TEMP': tmp, 'READY_RESULT': 'success', 'HARVEST_RESULT': 'failure',
-                                        'PUBLISH_RESULT': 'skipped'}, tmp)
+                                        'PUBLISH_RESULT': 'skipped', 'ROLLBACK_TO': rollback}, tmp)
             self.assertEqual((done.returncode, done.stdout), (0, ''), done.stderr)
             argv = (Path(tmp) / 'argv').read_text().split()
+            self.assertIn(f'--rollback-to={rollback}', argv)
             for name, result in (('ready', 'success'), ('harvest', 'failure'), ('publish', 'skipped')):
                 self.assertEqual(argv[argv.index(f'--{name}-result') + 1], result)
                 self.assertEqual(argv[argv.index(f'--{name}-report') + 1], str(reports[name]))

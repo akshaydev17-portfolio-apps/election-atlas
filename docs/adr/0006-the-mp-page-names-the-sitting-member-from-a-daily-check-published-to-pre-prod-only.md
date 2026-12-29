@@ -310,7 +310,10 @@ bucket puts pre-prod's pages back to the 2024 winner.
   look at after the first run (below).
 - If the last write of a publish, the manifest's, gets no answer or cannot be read back, the run
   says it cannot tell which set is published, fails, and still records the publish, marked
-  unconfirmed. The next run settles it either way.
+  unconfirmed. After a daily publish the next run settles it either way. After a rollback it does
+  not: the next scheduled run does not retry the rollback, and publishes what sansad.in says then,
+  which undoes a rollback that did take effect. The alert says so, and that `rolled_back_to` in
+  the manifest tells whether it did.
 - Nothing deletes old objects. They are small, and a rollback needs them.
 - The record on `harvest-log` is written only by a run that published, and the roster changes
   a few times a year. GitHub disables schedules in a public repository after 60 days without
