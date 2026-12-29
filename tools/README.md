@@ -91,6 +91,14 @@ checks the registry's shape and that both gates read it.
   the run limit, the one client string). `test_harvest_probe.py`: `harvest/probe.py` sends its
   twelve requests, judges each answer and fails by host and status. Both talk to
   `standin.py`, a server on this machine, and send nothing to a real host.
+- `test_harvest_parliament.py`, `test_harvest_publish.py`, `test_harvest_record.py`: the
+  Parliament-record Harvester (`harvest/parliament.py`, `publish.py`, `record.py`; the README's
+  "The MP documents"). The daily check runs against `mp_standin.py`, a stand-in sansad.in on
+  this machine whose member list is made-up members ("Member 1" …) for the atlas map's real
+  seats, spelled as sansad.in spelled them on 2026-12-29, with made-up personal fields so a test
+  can show none of them reaches a document, a log line or a report. The publish job runs against
+  a bucket held in memory and the record job against a stand-in GitHub. Nothing is sent to a
+  real host, bucket or repository.
 - the pages' own tests live with the frontend (`frontend/lib/*.test.ts`, run with
   `npm --prefix frontend run test:lib`); India's harvester tests live in
   `countries/IN/tests/` and run with

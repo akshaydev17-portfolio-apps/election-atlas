@@ -1,0 +1,200 @@
+name: Harvest Parliament (pre-prod)
+
+# The Parliament-record Harvester's daily check, for PRE-PROD ONLY: who sits for
+# each Lok Sabha seat today, read from sansad.in and published to the pre-prod
+# bucket, where the pre-prod MP pages read it. docs/adr/0006 says why it is
+# built this way.
+#
+# There is no live instance. No job, input, variable or flag here can make this
+# workflow write the live bucket: the one bucket it writes is the one the Worker
+# config gives for the literal word `preprod` in the publish job's first step.
+# The live instance is to be a second workflow file, added on the owner's word
+# when this one is promoted (docs/adr/0006, "How the live instance is added").
+#
+# Started by its schedule, daily at 21:17 UTC (02:47 in India), and by hand:
+#
+#   gh workflow run harvest-parliament.yml --ref main
+#   gh workflow run harvest-parliament.yml --ref main -f rollback_to=20261230T212000Z
+#
+# A schedule runs the file on main, at main's newest commit. Every job refuses
+# any other branch.
+#
+# Three jobs:
+#
+#   harvest   No secret, no GitHub environment, a token that can read this
+#             repository. harvest/parliament.py makes TWO requests to sansad.in
+#             (the session list, then the member list), one at a time and 1.5 s
+#             apart, under the client string of harvest/config.json
+#             (harvest/politefetch.py). No answer, 408, 429 or 5xx is retried 3
+#             times, 30, 60 and 120 s apart or later if the host asks; a refusal
+#             (403, 404, any other status) is not retried. It builds the `seats`,
+#             `sessions` and `roster` documents, passes each through the
+#             provenance gate (harvest/validate.py) and hands them on as an
+#             artifact. A member's row on sansad.in also holds an address,
+#             telephone numbers and family details: none of that is put in a
+#             document, an artifact or the log.
+#   publish   The only job with the Cloudflare token. harvest/publish.py checks
+#             the documents against their index, compares them with the bucket's
+#             manifest and writes only what changed: each changed document under
+#             a name of its own, read back and compared, then the manifest, last.
+#             Nothing new writes nothing. A roster with fewer sitting members
+#             than its floor is held back and the job fails. With `rollback_to`
+#             it fetches nothing and puts back the set a kept manifest names.
+#   record    Runs whatever happened. harvest/record.py writes the check record
+#             of a publish to the branch `harvest-log`, and opens, adds to or
+#             closes the one alert issue. Its token can write this repository's
+#             contents and issues and nothing else; it holds no Cloudflare
+#             secret and reads no bucket.
+#
+# The publish job's GitHub environment is `production`, with `deployment: false`.
+# The Cloudflare token is kept in the two GitHub environments and nowhere else;
+# no job outside deploy.yml may declare `environment: preprod` (the release gate
+# reads GitHub's newest preprod deployment record, and any job with that
+# environment makes one); `production` holds the same narrow token, as it does
+# for r2-upload.yml and d1-import.yml when they fill pre-prod. `deployment:
+# false` gives the job the environment's secrets without a deployment record, so
+# a daily run does not show as a daily deployment to production. The name of the
+# GitHub environment is where the token is kept. It is not what is written.
+#
+# One run at a time; a run that is waiting is not cancelled.
+#
+# To stop it: `gh workflow disable harvest-parliament.yml`, or revert the commit
+# that added this file. The pre-prod pages then keep the last set published. To
+# take that away too, the manifest is removed from the bucket by hand, and the
+# pages fall back to the 2024 result (README, "The MP documents").
+
+on:
+  schedule:
+    - cron: '17 21 * * *'
+  workflow_dispatch:
+    inputs:
+      rollback_to:
+        description: 'Leave empty for a normal run. To roll back: the time of a kept manifest, as in its name (20261230T212000Z). Nothing is fetched.'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harvest-parliament-preprod
+  cancel-in-progress: false
+
+jobs:
+  harvest:
+    if: ${{ github.ref == 'refs/heads/main' && !inputs.rollback_to }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      report: ${{ steps.report.outputs.report }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Two requests to sansad.in, and the seats, sessions and roster documents
+        run: python3 harvest/parliament.py --out "$RUNNER_TEMP/mp/documents" --report "$RUNNER_TEMP/mp/harvest-report.json"
+      - name: What happened, for the record job
+        id: report
+        if: ${{ always() }}
+        run: |
+          if [ -s "$RUNNER_TEMP/mp/harvest-report.json" ]; then
+            echo "report=$(jq -c . "$RUNNER_TEMP/mp/harvest-report.json")" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mp-documents
+          path: ${{ runner.temp }}/mp/documents
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: harvest
+    if: ${{ always() && github.ref == 'refs/heads/main' && (needs.harvest.result == 'success' || inputs.rollback_to) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # `production` is where the Cloudflare token is kept, not what is written: see the header.
+    environment:
+      name: production
+      deployment: false
+    outputs:
+      report: ${{ steps.report.outputs.report }}
+    env:
+      ROLLBACK_TO: ${{ inputs.rollback_to }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: The pre-prod bucket's name, from the Worker config
+        run: |
+          python3 backend/worker_config.py preprod | tee -a "$GITHUB_ENV"
+          test "${PIPESTATUS[0]}" = 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Refuse a config whose pre-prod environment could touch a live resource
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v2.0.0
+        with:
+          domain: akshayprabhakant.com
+          path: |
+            /elections
+            /work/election-atlas
+      - uses: actions/download-artifact@v8
+        if: ${{ !inputs.rollback_to }}
+        with:
+          name: mp-documents
+          path: ${{ runner.temp }}/mp/documents
+      - name: Publish what changed to the pre-prod bucket, the manifest last
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$ROLLBACK_TO" ]; then
+            python3 harvest/publish.py --rollback-to "$ROLLBACK_TO" --bucket "$R2_BUCKET" --report "$RUNNER_TEMP/mp/publish-report.json"
+          else
+            python3 harvest/publish.py --documents "$RUNNER_TEMP/mp/documents" --bucket "$R2_BUCKET" --report "$RUNNER_TEMP/mp/publish-report.json"
+          fi
+      - name: What happened, for the record job
+        id: report
+        if: ${{ always() }}
+        run: |
+          if [ -s "$RUNNER_TEMP/mp/publish-report.json" ]; then
+            echo "report=$(jq -c . "$RUNNER_TEMP/mp/publish-report.json")" >> "$GITHUB_OUTPUT"
+          fi
+
+  record:
+    needs: [harvest, publish]
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The check record goes to the branch `harvest-log` and the alert to one issue.
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Write the check record, and open, add to or close the alert issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HARVEST_RESULT: ${{ needs.harvest.result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          HARVEST_REPORT: ${{ needs.harvest.outputs.report }}
+          PUBLISH_REPORT: ${{ needs.publish.outputs.report }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/mp"
+          printf '%s' "$HARVEST_REPORT" > "$RUNNER_TEMP/mp/harvest-report.json"
+          printf '%s' "$PUBLISH_REPORT" > "$RUNNER_TEMP/mp/publish-report.json"
+          python3 harvest/record.py --harvester parliament --instance preprod \
+            --harvest-result "$HARVEST_RESULT" --publish-result "$PUBLISH_RESULT" \
+            --harvest-report "$RUNNER_TEMP/mp/harvest-report.json" --publish-report "$RUNNER_TEMP/mp/publish-report.json"

@@ -30,11 +30,12 @@ import { gzipSync } from 'node:zlib';
 import puppeteer from 'puppeteer-core';
 import { parseArgs as probeArgs, passage, probe, report as probeReport, summary as probeSummary } from './gate-probe.mjs';
 import {
-  CannotRun, NO_SUCH_SEAT, USER_AGENT, accessHeaders, answerLines, cannotRunSummary, cannotRunText, expectedStates, headersFor, parseArgs,
-  prepare, report, summary, sweep, unmet,
+  CannotRun, NO_SITTING_MEMBER, NO_SUCH_SEAT, USER_AGENT, accessHeaders, againstRoster, answerLines, cannotRunSummary, cannotRunText, expectedStates,
+  headersFor, parseArgs, prepare, report, summary, sweep, unmet,
 } from './mp-pages.mjs';
+import { NO_SITTING_MEMBER as PAGE_SAYS, vacantLine } from '../lib/mp.ts';
 import { AT_ONCE, PlainClient } from './plain-client.mjs';
-import { otherHost, standIn } from './stand-in.mjs';
+import { MP_MANIFEST, otherHost, standIn } from './stand-in.mjs';
 
 const DIST = process.env.SMOKE_DIST ?? fileURLToPath(new URL('../../dist/', import.meta.url));
 const CHROME = process.env.CHROME_PATH
@@ -112,7 +113,12 @@ test('the whole sweep over the assembled site, through the plain client: 36 stat
   assert.equal(result.seats.length, 543);
   const seat = (S, c) => result.seats.find((r) => r.S === S && r.c === c);
   assert.deepEqual(Object.keys(seat('IN-WB', 'krishnanagar')),
-    ['S', 'c', 'uid', 'name', 'ready', 'opened', 'head', 'hero', 'fund', 'rec', 'ac', 'news', 'mlaLinks', 'len', 'named', 'hasParty', 'hasFund', 'hasRec', 'hasNews']);
+    ['S', 'c', 'uid', 'name', 'ready', 'opened', 'head', 'hero', 'fund', 'rec', 'ac', 'news', 'mlaLinks', 'len', 'named', 'hasParty', 'hasFund', 'hasRec', 'hasNews', 'roster']);
+  // the stand-in publishes no roster, as an environment no Harvester has published to: every page names the 2024 winner, and nothing failed
+  assert.deepEqual(result.roster, { published: [] });
+  assert.ok(result.seats.every((r) => r.roster === null));
+  assert.match(report(result), /\nno roster is published at this host: each seat page names the 2024 winner, and says so\n/);
+  assert.ok(site.seen.some((r) => r.path === MP_MANIFEST), 'each page asks which roster is published');
   assert.equal(seat('IN-WB', 'krishnanagar').hero,
     'MM | View official photo on sansad.in ↗ | ALL INDIA TRINAMOOL CONGRESS | Mahua Moitra | WON THE SEAT · 2024 GENERAL ELECTION');
   // a seat with nothing collected says so in both sections
@@ -383,6 +389,108 @@ for (const { how: mode, direct } of MODES) {
  * itself (fetch, in the page) and says what it was given. Asked through the plain
  * client and asked by the browser, the page must be given the same.
  */
+/* ── a roster published at the host ───────────────────────────────────────
+   The stand-in then answers the manifest's address and the roster's as the Worker
+   answers them from the bucket (backend/src/mpdocs.js). The rosters are made up,
+   for the map's own seats: "Member S05_1" sits for S05_1. */
+const ROSTER = 'data/mp/v1/roster.0123456789ab.json';
+const ROSTER_PATH = `/elections/india/${ROSTER}`;
+const sitting = (uid) => ({ sitting: { mpsno: 9000, name: `Member ${uid}`, party: { short: 'MUP', name: 'Made Up Party' } }, others: [] });
+/* A sitting member for every seat of `states`, but for the seats `change` gives another entry (null: no entry at all). */
+const rosterFor = (states, change = {}) => Object.fromEntries(expectedStates().filter((s) => states.includes(s.S)).flatMap((s) => s.seats)
+  .filter((x) => change[x.uid] !== null).map((x) => [x.uid, change[x.uid] ?? sitting(x.uid)]));
+const rosterBody = (seats) => JSON.stringify({
+  schema: 'mp/v1', kind: 'roster', provenance: 'published',
+  source: { publisher: 'sansad', url: 'https://sansad.in/api_ls/member', sha256: 'a'.repeat(64), fetched_at: '2026-12-30T21:17:05Z' },
+  data: { loksabha: 18, seats },
+});
+const MANIFEST = { status: 200, body: JSON.stringify({ schema: 'mp/v1', published_at: '2026-12-30T21:20:00Z', held: {},
+  documents: { roster: { key: ROSTER, fetched_at: '2026-12-30T21:17:05Z' } } }) };
+/* `roster(n)` is the answer to the n-th read of the roster (from 1): a page's own read, or the sweep's. */
+const publishing = (roster) => {
+  let reads = 0;
+  return (path) => (path === MP_MANIFEST ? MANIFEST : path === ROSTER_PATH ? roster(++reads) : null);
+};
+const VACANT = { sitting: null, others: [{ mpsno: 9002, name: 'Member Two', status: 'Died' }] };
+
+test('a page against the roster\'s entry for its seat: the name letter for letter, the party\'s full name, or that nobody sits', () => {
+  const entry = sitting('S05_1');
+  const shown = { name: 'Member S05_1', role: 'SITTING MEMBER · LOK SABHA', party: 'MADE UP PARTY', monogram: true };
+  assert.deepEqual(againstRoster(entry, shown), []);
+  assert.deepEqual(againstRoster(entry, { ...shown, name: 'Member S05_2' }), ['the header names "Member S05_2"; the roster\'s sitting member is "Member S05_1"']);
+  assert.deepEqual(againstRoster(entry, { ...shown, name: 'MEMBER S05_1' }), ['the header names "MEMBER S05_1"; the roster\'s sitting member is "Member S05_1"']);
+  assert.deepEqual(againstRoster(entry, { ...shown, party: 'MUP' }), ['the header\'s party is "MUP"; the roster\'s is "Made Up Party"']);
+  assert.deepEqual(againstRoster(entry, { ...shown, monogram: false }), ['the roster has a sitting member and the page draws no monogram']);
+  // nobody sits: the page's own sentence (lib/mp.ts) passes, and a page that still draws a member does not
+  assert.equal(NO_SITTING_MEMBER, PAGE_SAYS);
+  const empty = { name: PAGE_SAYS, role: vacantLine(VACANT.others), party: '', monogram: false };
+  assert.deepEqual(againstRoster(VACANT, empty), []);
+  assert.deepEqual(againstRoster({ sitting: null, others: [...VACANT.others, { mpsno: 9003, name: 'Member Three', status: 'Resigned' }] },
+    { ...empty, role: vacantLine([...VACANT.others, { mpsno: 9003, name: 'Member Three', status: 'Resigned' }]) }), []);
+  assert.deepEqual(againstRoster(VACANT, { ...empty, name: 'Member Two' }), ['the roster has no sitting member for this seat and the header says "Member Two"']);
+  assert.deepEqual(againstRoster(VACANT, { ...empty, role: 'Last member: Somebody Else (died)' }),
+    ['the header does not say "Member Two (died)", whom the roster still has for this seat']);
+  assert.deepEqual(againstRoster(VACANT, { ...empty, monogram: true }), ['the roster has no sitting member for this seat and the page draws a member or a party']);
+  for (const none of [undefined, null, 'x', {}]) assert.deepEqual(againstRoster(none, shown), ['the roster it names has no entry for this seat']);
+});
+
+for (const { how: mode, direct } of MODES) {
+  test(`a roster published: every seat page shows its own entry, a seat with no sitting member says so, and the roster is read a few times, not once a page (${mode})`, async () => {
+    const states = ['IN-GA', 'IN-ML', 'IN-KL'];
+    const body = rosterBody(rosterFor(states, { S15_1: VACANT }));
+    const site = await serving(standIn(DIST, { replace: publishing(() => ({ status: 200, body })) }));
+    const result = await sweep({ base: site.origin, browser, direct, states });
+    assert.deepEqual(result.failures, []);
+    assert.deepEqual(result.roster, { published: [ROSTER] });
+    assert.equal(result.seats.length, 24);
+    assert.ok(result.seats.every((r) => r.roster === ROSTER));
+    const seat = (uid) => result.seats.find((r) => r.uid === uid);
+    assert.match(seat('S05_1').hero, /^MS \| View official photo on sansad\.in ↗ \| MADE UP PARTY \| Member S05_1 \| SITTING MEMBER · LOK SABHA \| 2024 general election: won by /);
+    assert.match(seat('S15_1').hero, /^No sitting member \| Last member: Member Two \(died\), per the Lok Sabha’s member list\. \| 2024 general election: won by /);
+    assert.deepEqual([seat('S15_1').named, seat('S15_1').hasParty], [false, false]);
+    assert.deepEqual([result.totals.named, result.totals.party], [23, 23], 'every seat but the one nobody sits for');
+    assert.match(report(result), /\nroster data\/mp\/v1\/roster\.0123456789ab\.json: every seat page shows its entry, the sitting member and party or that the seat has none\n/);
+    assert.match(summary(result), /\n- roster data\/mp\/v1\/roster\.0123456789ab\.json: every seat page shows its entry/);
+    // the sweep's own reads of the roster: at most one for each page open when the first was read, never one a page
+    const reads = site.seen.filter((r) => r.path === ROSTER_PATH).length;
+    assert.ok(reads >= 1 && reads <= 24 + 4, `${reads} reads of the roster for 24 pages`);
+  });
+
+  test(`a seat page that names another member than the published roster's is a failure (${mode})`, async () => {
+    // one page at a time: the first page reads a roster, and what the host publishes when the sweep reads it is another
+    const before = rosterBody(rosterFor(GOA, { S05_1: { sitting: { mpsno: 9001, name: 'Member Before', party: { short: 'OLD', name: 'Old Party' } }, others: [] } }));
+    const now = rosterBody(rosterFor(GOA));
+    const site = await serving(standIn(DIST, { replace: publishing((n) => ({ status: 200, body: n === 1 ? before : now })) }));
+    const result = await sweep({ base: site.origin, browser, direct, states: GOA, concurrency: 1, timeout: 8000 });
+    const where = 'seat IN-GA North Goa (/elections/india/mp/?s=IN-GA&c=northgoa)';
+    assert.deepEqual(result.failures, [
+      `${where}: the header names "Member Before"; the roster's sitting member is "Member S05_1"`,
+      `${where}: the header's party is "OLD PARTY"; the roster's is "Made Up Party"`,
+    ]);
+    assert.match(report(result), /\nroster data\/mp\/v1\/roster\.0123456789ab\.json: not every seat page shows its entry \(the failures below say which\)\n/);
+  });
+
+  test(`a seat page that falls back to the 2024 winner beside pages that read the roster is a failure (${mode})`, async () => {
+    // the roster has no entry for South Goa: its page shows what it showed before there was a roster
+    const body = rosterBody(rosterFor(GOA, { S05_2: null }));
+    const site = await serving(standIn(DIST, { replace: publishing(() => ({ status: 200, body })) }));
+    const result = await sweep({ base: site.origin, browser, direct, states: GOA, timeout: 8000 });
+    assert.deepEqual(result.failures, [`roster: 1 seat page names no roster though the host publishes ${ROSTER}: IN-GA South Goa`]);
+    assert.deepEqual(result.seats.map((r) => r.roster), [ROSTER, null]);
+    assert.match(result.seats[1].hero, /WON THE SEAT · 2024 GENERAL ELECTION$/);
+  });
+
+  test(`a roster a page names that the host then does not give the sweep is a failure (${mode})`, async () => {
+    const body = rosterBody(rosterFor(['IN-SK']));
+    // each page's own read is answered; the sweep's, which follows the first page's, is not
+    const site = await serving(standIn(DIST, { replace: publishing((n) => (n % 2 ? { status: 200, body } : { status: 404, body: 'Not Found' })) }));
+    const result = await sweep({ base: site.origin, browser, direct, states: ['IN-SK'], concurrency: 1, timeout: 8000 });
+    assert.ok(result.failures.includes(`seat IN-SK Sikkim (/elections/india/mp/?s=IN-SK&c=sikkim): the roster the page names could not be read from the host: ${ROSTER}`),
+      result.failures.join('\n'));
+    assert.ok(result.failures.some((f) => f.includes(`request failed: 404 ${ROSTER_PATH}`)), result.failures.join('\n'));
+  });
+}
+
 test('a page is given what the host answered, through the plain client as from the host itself: status, content type, body, a redirect, an error, no answer', async () => {
   const data = '/elections/india/data/';
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');

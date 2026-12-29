@@ -1,19 +1,23 @@
-// The member page names a member only on evidence: the Sansad record, else the
+// The member page names a member only on evidence: the published roster (the
+// sitting member and party as the Lok Sabha's member list gives them, or that
+// the seat has no sitting member), else the Sansad record, else the
 // 2024 winner (said to be the general-election winner), else "not available
-// yet" and nobody. A seat resolves through the state's own geometry, never
+// yet" and nobody. The rosters here are made up, in the shape the Harvester
+// writes (harvest/parliament.py), for real seats of the map: no real member's
+// row is in this file. A seat resolves through the state's own geometry, never
 // through how the result file spells it, and an address that names no seat of
 // that geometry gets no page of its own: the page says so and lists the seats.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fold, notAvailable, seatFold } from './atlas.ts';
 import {
-  MPLADS_MISSING, RECORD_MISSING, RENAMED_SEATS, ageFrom, answerOf, assemblySeats, caveatText, constituencyOf, filterQuestions, filterWorks,
-  findSeat, fmtDate, fundModel, noSeatText, noStateText, pageOf, parseQuery, recordModel, resolveMember, seatKey,
-  seatsHeading, splitReply, stageKey, stageLabel, stateSeats, tile, winnerOf,
-  type AcTopo, type DetailDoc, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcTopo,
+  MPLADS_MISSING, MP_MANIFEST, RECORD_MISSING, RENAMED_SEATS, ageFrom, answerOf, asRoster, assemblySeats, caveatText, constituencyOf, filterQuestions,
+  filterWorks, findSeat, fmtDate, fundModel, noSeatText, noStateText, pageOf, parseQuery, partyCodeFor, readOn, recordModel, resolveMember,
+  rosterRef, seatHolder, seatKey, seatsHeading, splitReply, stageKey, stageLabel, stateSeats, tile, vacantLine, winnerOf,
+  type AcTopo, type DetailDoc, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcTopo, type SeatHolder,
 } from './mp.ts';
 import { readData } from './testData.ts';
-import type { Availability, RegionsDoc } from './types.ts';
+import type { Availability, PartiesDoc, RegionsDoc } from './types.ts';
 
 const NOW = new Date(2026, 10, 2);
 const avail = readData<Availability>('availability.json');
@@ -229,6 +233,179 @@ test('with neither record nor result the page names nobody and says the result i
   assert.equal(noNumber.profileURL, 'https://sansad.in/ls/members');
 });
 
+/* ── the roster ───────────────────────────────────────────────────────── */
+const parties = readData<PartiesDoc>('parties.json').parties;
+const ROSTER_KEY = 'data/mp/v1/roster.0123456789ab.json';
+const manifestOf = (roster: unknown) => ({ schema: 'mp/v1', published_at: '2026-12-30T21:20:00Z', documents: { roster }, held: {} });
+const rosterOf = (seats: Record<string, unknown>) => ({
+  schema: 'mp/v1', kind: 'roster', provenance: 'published',
+  source: { publisher: 'sansad', url: 'https://sansad.in/api_ls/member?lang=en&loksabha=18&page=1&size=600', sha256: 'a'.repeat(64), fetched_at: '2026-12-30T21:17:05Z' },
+  data: { loksabha: 18, seats },
+});
+const GORAKHPUR = 'S24_64';
+const sits = (name: string, short: string, party: string, mpsno = 9001): SeatHolder => ({ sitting: { mpsno, name, party: { short, name: party } }, others: [] });
+function rostered(S: string, C: string, holder: SeatHolder | null, par: ParliamentDoc | null = null, results: DetailDoc | null = detail) {
+  const seat = findSeat(pcsOf(S), S, C);
+  assert.ok(seat, `${S} ${C}`);
+  return resolveMember({
+    par, seat, winner: winnerOf(results, seat.unique_id), lsMember: members.members?.[seat.unique_id] ?? null,
+    regionName: 'the state', now: NOW, holder, listFetchedAt: '2026-12-30T21:17:05Z', parties,
+  });
+}
+
+test('the manifest names the roster by its path under the atlas root, and anything else names none', () => {
+  assert.equal(MP_MANIFEST, 'mp/v1/manifest.json');
+  assert.deepEqual(rosterRef(manifestOf({ key: ROSTER_KEY, fetched_at: '2026-12-30T21:17:05Z', sha256: 'b'.repeat(64) })),
+    { key: ROSTER_KEY, fetchedAt: '2026-12-30T21:17:05Z' });
+  assert.deepEqual(rosterRef(manifestOf({ key: ROSTER_KEY })), { key: ROSTER_KEY, fetchedAt: '' });
+  const refused = [
+    'https://example.org/roster.0123456789ab.json', '//example.org/data/mp/v1/roster.0123456789ab.json', '/data/mp/v1/roster.0123456789ab.json',
+    'data/mp/v1/../../state-legislation/roster.0123456789ab.json', 'data/mp/v1/seats.0123456789ab.json', 'data/mp/v1/roster.json',
+    'data/mp/v1/roster.0123456789AB.json', 'data/mp/v2/roster.0123456789ab.json', `${ROSTER_KEY}?x=1`, '', 7, null,
+  ];
+  for (const key of refused) assert.equal(rosterRef(manifestOf({ key })), null, String(key));
+  for (const manifest of [null, undefined, '', [], {}, { schema: 'mp/v1' }, { schema: 'mp/v1', documents: {} }, { schema: 'mp/v1', documents: { roster: null } },
+    { ...manifestOf({ key: ROSTER_KEY }), schema: 'mp/v2' }, { documents: { roster: { key: ROSTER_KEY } } }]) {
+    assert.equal(rosterRef(manifest), null, JSON.stringify(manifest));
+  }
+});
+
+test('a document is a roster only in the shape the Harvester writes, and a seat\'s entry is read whole or not at all', () => {
+  const roster = asRoster(rosterOf({
+    [GORAKHPUR]: sits('Member One', 'BJP', 'Bharatiya Janata Party'),
+    S15_1: { sitting: null, others: [{ mpsno: 9002, name: 'Member Two', status: 'Died' }] },
+    S24_1: { sitting: { mpsno: 9003, name: 'Member Three' }, others: [] },                                   // no party
+    S24_2: { sitting: { mpsno: '9004', name: 'Member Four', party: { short: 'X', name: 'Party X' } }, others: [] },   // a number as text
+    S24_3: { sitting: null, others: [{ mpsno: 9005, name: 'Member Five' }] },                                // no status
+    S24_4: { sitting: { mpsno: 9006, name: '  ', party: { short: 'X', name: 'Party X' } }, others: [] },      // no name
+    S24_5: { sitting: null },                                                                                // no list of others
+    S24_6: 'Member Six',
+  }));
+  assert.ok(roster);
+  assert.deepEqual(seatHolder(roster, GORAKHPUR), sits('Member One', 'BJP', 'Bharatiya Janata Party'));
+  assert.deepEqual(seatHolder(roster, 'S15_1'), { sitting: null, others: [{ mpsno: 9002, name: 'Member Two', status: 'Died' }] });
+  for (const uid of ['S24_1', 'S24_2', 'S24_3', 'S24_4', 'S24_5', 'S24_6', 'S99_9', 'constructor', '__proto__']) assert.equal(seatHolder(roster, uid), null, uid);
+  assert.equal(seatHolder(null, GORAKHPUR), null);
+  const good = rosterOf({});
+  for (const doc of [null, 'x', [], {}, { ...good, kind: 'seats' }, { ...good, schema: 'mp/v2' }, { ...good, provenance: 'draft' }, { ...good, data: null },
+    { ...good, data: { seats: [] } }, { ...good, data: {} }]) {
+    assert.equal(asRoster(doc), null, JSON.stringify(doc));
+  }
+});
+
+test('with a roster the page names the sitting member and party as the Lok Sabha\'s member list gives them', () => {
+  const m = rostered('IN-UP', 'aligarh', sits('Member One', 'Made Up (X)', 'Made Up Party (X)', 9001));
+  assert.equal(m.evidence, 'roster');
+  assert.equal(m.nameLine, 'Member One');                 // the list's own text, character for character
+  assert.equal(m.name, 'Member One');
+  assert.equal(m.partyLabel, 'Made Up Party (X)');        // the list's full name, never a bare code
+  assert.equal(m.party, '', 'no entry of the atlas is this party: no colour of another party, and no symbol');
+  assert.equal(m.roleLine, 'Sitting member · Lok Sabha');
+  assert.equal(m.mpsno, '9001');
+  assert.equal(m.profileURL, 'https://sansad.in/ls/members/biography/9001?locale=en');
+  assert.equal(m.listLine, 'Member and party, per the Lok Sabha’s member list, read 31 Dec 2026');
+  assert.equal(m.constituency, 'Aligarh');
+});
+
+test('the list\'s name is shown as it is: no case changed, no word dropped', () => {
+  for (const name of ['D K Member', 'Dr. Member McName', 'MEMBER O’Name', 'Shri Member']) {
+    assert.equal(rostered('IN-UP', 'aligarh', sits(name, 'X', 'Party X')).nameLine, name);
+  }
+});
+
+test('the roster decides who is named, not the 2024 result and not the members file', () => {
+  const winner = winnerOf(detail, findSeat(upPcs, 'IN-UP', 'aligarh')!.unique_id)!;
+  const before = memberFor('IN-UP', 'aligarh', null, upPcs);
+  const m = rostered('IN-UP', 'aligarh', sits('Member One', 'X', 'Party X', 9001));
+  assert.notEqual(m.nameLine, before.nameLine);
+  assert.notEqual(m.mpsno, before.mpsno, 'the member number is the roster\'s, not the 2024 winner\'s');
+  // the 2024 result stays, as a line of its own that says what it is
+  assert.equal(m.result2024, `2024 general election: won by ${before.displayName} (${parties.find(p => p.code === winner.p)?.name ?? winner.p})`);
+  assert.match(m.result2024, /^2024 general election: won by \S/);
+  assert.notEqual(m.roleLine, 'Won the seat · 2024 general election');
+});
+
+test('a seat with no 2024 result in the data still names its sitting member, and shows no 2024 line', () => {
+  const m = rostered('IN-GJ', 'surat', sits('Member One', 'X', 'Party X'));
+  assert.equal(winnerOf(detail, findSeat(pcsOf('IN-GJ'), 'IN-GJ', 'surat')!.unique_id), null, 'Surat was returned unopposed: the data holds no poll');
+  assert.equal(m.nameLine, 'Member One');
+  assert.equal(m.partyLabel, 'Party X');
+  assert.equal(m.result2024, '');
+});
+
+test('a seat with no sitting member says so, and names the member the list still has with the list\'s own word', () => {
+  const died = rostered('IN-ML', 'shillong', { sitting: null, others: [{ mpsno: 9002, name: 'Member Two', status: 'Died' }] });
+  assert.equal(died.evidence, 'vacant');
+  assert.equal(died.nameLine, 'No sitting member');
+  assert.equal(died.roleLine, 'Last member: Member Two (died), per the Lok Sabha’s member list.');
+  assert.deepEqual([died.name, died.party, died.partyLabel, died.mpsno], ['', '', '', ''], 'no monogram, no party and no profile of a member who does not sit');
+  assert.equal(died.profileURL, 'https://sansad.in/ls/members');
+  assert.equal(died.listLine, 'The list was read on 31 Dec 2026');
+  assert.match(died.result2024, /^2024 general election: won by /);
+  assert.equal(rostered('IN-JK', 'srinagar', { sitting: null, others: [{ mpsno: 9003, name: 'Member Three', status: 'Resigned' }] }).roleLine,
+    'Last member: Member Three (resigned), per the Lok Sabha’s member list.');
+});
+
+test('with more than one former member and nobody sitting, all are named: the list gives no dates to say who was last', () => {
+  const others = [{ mpsno: 9002, name: 'Member Two', status: 'Died' }, { mpsno: 9007, name: 'Member Seven', status: 'Resigned' }];
+  assert.equal(vacantLine(others), 'Former members: Member Two (died), Member Seven (resigned), per the Lok Sabha’s member list.');
+  assert.equal(vacantLine([]), 'Per the Lok Sabha’s member list.');
+});
+
+test('after a by-election the header is the new sitting member\'s, whoever the list still has beside them', () => {
+  const m = rostered('IN-KL', 'wayanad', { sitting: { mpsno: 9010, name: 'Member Ten', party: { short: 'X', name: 'Party X' } },
+    others: [{ mpsno: 9009, name: 'Member Nine', status: 'Resigned' }] });
+  assert.equal(m.evidence, 'roster');
+  assert.equal(m.nameLine, 'Member Ten');
+  assert.equal(m.mpsno, '9010');
+  assert.doesNotMatch(m.roleLine + m.listLine, /Member Nine/);
+});
+
+test('a party gets the atlas\'s colour and symbol only when the list\'s short name is its code and the full names are the same words', () => {
+  const bjp = parties.find(p => p.code === 'BJP')!;
+  assert.equal(partyCodeFor({ short: 'BJP', name: bjp.name }, parties), 'BJP');
+  assert.equal(partyCodeFor({ short: 'BJP', name: bjp.name.toUpperCase() }, parties), 'BJP');
+  assert.equal(partyCodeFor({ short: 'BJP', name: 'Another Party Altogether' }, parties), '', 'the same letters, another party');
+  assert.equal(partyCodeFor({ short: 'bjp', name: bjp.name }, parties), '', 'letter for letter');
+  assert.equal(partyCodeFor({ short: 'Ind.', name: 'Independent' }, parties), '');
+  assert.equal(partyCodeFor({ short: '', name: '' }, parties), '');
+  const m = rostered('IN-UP', 'aligarh', sits('Member One', 'BJP', bjp.name));
+  assert.deepEqual([m.party, m.partyLabel], ['BJP', bjp.name]);
+});
+
+test('the Sansad record\'s age is shown only for the member the record is of', () => {
+  const same = rostered('IN-UP', 'gorakhpur', sits('Member One', 'X', 'Party X', Number(gorakhpurPar.mpsno)), gorakhpurPar);
+  assert.match(same.roleLine, /^MP · Lok Sabha · Age \d+$/);
+  assert.equal(same.nameLine, 'Member One', 'and still the roster names them');
+  const other = rostered('IN-UP', 'gorakhpur', sits('Member One', 'X', 'Party X', 9001), gorakhpurPar);
+  assert.equal(other.roleLine, 'Sitting member · Lok Sabha', 'another member number: the record is not this member\'s');
+});
+
+test('with no roster the page is what it was: the record, else the 2024 winner, said to be so', () => {
+  const seat = findSeat(upPcs, 'IN-UP', 'aligarh')!;
+  const args = { par: null, seat, winner: winnerOf(detail, seat.unique_id), lsMember: members.members?.[seat.unique_id] ?? null, regionName: 'Uttar Pradesh', now: NOW };
+  const before = resolveMember(args);
+  assert.deepEqual(resolveMember({ ...args, holder: null, listFetchedAt: '', parties: [] }), before);
+  assert.equal(before.evidence, 'winner');
+  assert.equal(before.roleLine, 'Won the seat · 2024 general election');
+  assert.deepEqual([before.listLine, before.result2024], ['', '']);
+  // the party label is the atlas's name for the winner's code, or the bare code when it has none: as before the roster
+  const named = resolveMember({ ...args, parties });
+  assert.equal(named.partyLabel, parties.find(p => p.code === named.party)?.name ?? named.party);
+  assert.equal(resolveMember({ ...args, parties: [] }).partyLabel, before.party);
+  assert.equal(memberFor('IN-UP', 'gorakhpur', gorakhpurPar, upPcs).evidence, 'record');
+});
+
+test('the day a list was read is the day in India, and a time that cannot be read is no day', () => {
+  assert.equal(readOn('2026-12-30T21:17:05Z'), '31 Dec 2026');       // 02:47 the next morning in India
+  assert.equal(readOn('2026-12-30T10:00:00Z'), '30 Dec 2026');
+  assert.equal(readOn(''), '');
+  assert.equal(readOn('yesterday'), '');
+  const m = resolveMember({ par: null, seat: findSeat(upPcs, 'IN-UP', 'aligarh')!, winner: null, lsMember: null, regionName: 'Uttar Pradesh', now: NOW,
+    holder: sits('Member One', 'X', 'Party X') });
+  assert.equal(m.listLine, 'Member and party, per the Lok Sabha’s member list');
+});
+
 test('age counts a birthday only once it has passed', () => {
   assert.equal(ageFrom('17-Jul-1969', new Date(2026, 6, 16)), 56);
   assert.equal(ageFrom('17-Jul-1969', new Date(2026, 6, 17)), 57);
@@ -245,6 +422,10 @@ test('the caveat always credits the ECI for the result, then only the sources th
   assert.equal(caveatText(false, true),
     eci + 'Figures from official sources: MPLADS (eSAKSHI portal). Where a section says “not available yet”, that data has not been added.');
   assert.match(caveatText(true, false), /^Result: Election Commission of India statistical reports\. Figures from official sources: the Lok Sabha record \(sansad\.in\)\. Every question and bill/);
+  // with a roster the page says whose word the member and party are
+  assert.equal(caveatText(false, false, true),
+    eci + 'Sitting member and party: the Lok Sabha’s member list (sansad.in). Where a section says “not available yet”, that data has not been added.');
+  assert.equal(caveatText(false, false, false), caveatText(false, false));
 });
 
 test('a missing section says "not available yet" and carries no figure', () => {

@@ -22,6 +22,13 @@
 //     Every other file under that prefix (the bill index and manifest JSON) is a
 //     static asset and falls through to it.
 //
+//   /elections/india/data/mp/*
+//     The MP documents the scheduled Harvesters publish to this environment's
+//     bucket (mpdocs.js): the manifest that names the current set, and each
+//     document under a name that holds its hash. With no manifest published yet
+//     the manifest's address answers 204 and the MP page shows what it showed
+//     before there was a roster.
+//
 //   /work/election-atlas, /work/election-atlas/*
 //     The atlas's old address. Every URL there answers a permanent redirect (308)
 //     to the same path under /elections/india/, query kept, so old links, deep
@@ -71,6 +78,7 @@
 // the script.
 
 import { switches } from "./flags.js";
+import { MP_PREFIX, serveMpDoc } from "./mpdocs.js";
 import { NOTES_PATH, withNotes } from "./release-notes.js";
 import { tailFiles, tailFor, tailQuery, withTail } from "./sitepath.js";
 import { named } from "./version.js";
@@ -106,6 +114,7 @@ async function answer(request, env, url, file) {
   if (url.pathname.startsWith(DOCS_PREFIX) && url.pathname.endsWith(".pdf")) {
     return servePdf(request, env, url);
   }
+  if (url.pathname.startsWith(MP_PREFIX)) return serveMpDoc(request, env, url);
   if (url.pathname === LIST_ROOT) {
     const [res, refetch] = await listPage(request, env, url);
     return withShell(res, env, refetch, "atlas", (page) => page);

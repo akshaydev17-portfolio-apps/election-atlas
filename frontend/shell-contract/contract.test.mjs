@@ -7,11 +7,12 @@
 //   SITE_THEMES_DIR=/path/to/site-themes npm run test:shell
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { before, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { APP, DIST, PREPROD, SHELL, THROWING_SHELL, logMatching, shellAssetBase, siteThemes, startSession, unboundConfig } from './session.mjs';
+import { APP, DIST, PREPROD, SHELL, THROWING_SHELL, logMatching, putLocally, shellAssetBase, siteThemes, startSession, unboundConfig } from './session.mjs';
 
 const ROOT = '/elections/india/';
 const SITE = join(DIST, 'elections/india');
@@ -263,4 +264,51 @@ test('site-shell throws: fail open to the page as built', async (t) => {
     assert.equal(await res.text(), asBuilt(file), path);
   }
   assert.match(await logMatching(s, /fault: compose threw/), /fault: compose threw/);
+});
+
+/* The MP documents (backend/src/mpdocs.js), read from each Worker's own bucket in
+   local workerd. Only pre-prod has a Harvester (harvest-parliament.yml), so only
+   pre-prod's bucket is given a manifest here: the live Worker, over its own
+   bucket, must go on answering that nothing is published. The documents are
+   made up. */
+test('the MP documents: pre-prod serves the manifest and the roster published to its bucket; the live Worker, with none in its own, answers 204', async (t) => {
+  const manifestPath = `${ROOT}data/mp/v1/manifest.json`;
+  const rosterKey = 'data/mp/v1/roster.0123456789ab.json';
+  const published = {
+    'data/mp/v1/manifest.json': JSON.stringify({ schema: 'mp/v1', documents: { roster: { key: rosterKey } } }),
+    [rosterKey]: JSON.stringify({ schema: 'mp/v1', kind: 'roster', provenance: 'published', data: { loksabha: 18, seats: {} } }),
+    'data/mp/v1/manifests/20261230T212000Z.json': '{}',
+  };
+  const files = mkdtempSync(join(tmpdir(), 'atlas-mp-'));
+  t.after(() => rmSync(files, { recursive: true, force: true }));
+  const config = unboundConfig();
+  Object.entries(published).forEach(([key, body], i) => {
+    writeFileSync(join(files, String(i)), body);
+    putLocally(config, 'election-atlas-docs-preprod', key, join(files, String(i)), PREPROD);
+  });
+  const [twin, live] = [await session(t, [config], PREPROD), await session(t, [config])];
+
+  const manifest = await fetch(twin.origin + manifestPath);
+  assert.equal(manifest.status, 200);
+  assert.equal(manifest.headers.get('content-type'), 'application/json; charset=utf-8');
+  assert.equal(manifest.headers.get('cache-control'), 'public, max-age=300');
+  assert.equal(await manifest.text(), published['data/mp/v1/manifest.json']);
+  const roster = await fetch(`${twin.origin}${ROOT}${rosterKey}`);
+  assert.equal(roster.status, 200);
+  assert.equal(roster.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+  assert.equal(await roster.text(), published[rosterKey]);
+  const head = await fetch(`${twin.origin}${ROOT}${rosterKey}`, { method: 'HEAD' });
+  assert.deepEqual([head.status, head.headers.get('content-length')], [200, String(published[rosterKey].length)]);
+  // what only the job reads, and what the bucket does not hold
+  assert.equal((await fetch(`${twin.origin}${ROOT}data/mp/v1/manifests/20261230T212000Z.json`)).status, 404, 'a manifest kept for a rollback is not served');
+  assert.equal((await fetch(`${twin.origin}${ROOT}data/mp/v1/roster.ffffffffffff.json`)).status, 404);
+  assert.equal((await fetch(twin.origin + manifestPath, { method: 'POST' })).status, 405);
+
+  // the live Worker reads its own bucket, which nothing was published to
+  const none = await fetch(live.origin + manifestPath);
+  assert.equal(none.status, 204);
+  assert.equal(await none.text(), '');
+  assert.equal((await fetch(`${live.origin}${ROOT}${rosterKey}`)).status, 404, 'pre-prod\'s roster is not in the live bucket');
+  // and a data file of the build beside them is still the asset layer's
+  assert.equal((await fetch(`${live.origin}${ROOT}data/regions.json`)).status, 200);
 });

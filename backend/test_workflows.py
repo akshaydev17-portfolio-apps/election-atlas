@@ -50,6 +50,7 @@ except ImportError as error:  # pragma: no cover
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
+from harvest import parliament  # noqa: E402
 from harvest.probe import RUN_LIMIT  # noqa: E402
 sys.path.insert(0, str(REPO / 'backend' / 'd1'))
 import export as d1_export  # noqa: E402
@@ -57,11 +58,12 @@ import migrations as d1_migrations  # noqa: E402
 import test_d1 as d1_fixture  # noqa: E402
 
 WORKFLOWS = REPO / '.github' / 'workflows'
-ALL = ('ci.yml', 'deploy.yml', 'harvest-probe.yml', 'r2-upload.yml', 'release.yml')
+ALL = ('ci.yml', 'deploy.yml', 'harvest-parliament.yml', 'harvest-probe.yml', 'r2-upload.yml', 'release.yml')
 # The workflows whose own steps build, deploy or write on Cloudflare. release.yml's deploy job
 # and the deploy job of ci.yml call deploy.yml: its steps are theirs. release.yml's own steps
 # tag the commit after the deploy (AReleaseIsTaggedWithItsVersion).
-WITH_STEPS = ('ci.yml', 'deploy.yml', 'r2-upload.yml')
+WITH_STEPS = ('ci.yml', 'deploy.yml', 'harvest-parliament.yml', 'r2-upload.yml')
+HARVEST = 'harvest-parliament.yml'
 DEPLOY = './.github/workflows/deploy.yml'
 GATE_READS = {'contents': 'read', 'deployments': 'read'}
 A_SHA = 'a379796bf8a5fb7bcc877c2ee05ee8fc8bfa5a5e'
@@ -475,6 +477,8 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
         self.assertEqual(declared, {
             'ci.yml': {},
             'deploy.yml': {'deploy': '${{ inputs.environment }}'},
+            # where the Cloudflare token is kept, with no deployment record: TheParliamentHarvestWritesPreProdOnly
+            'harvest-parliament.yml': {'publish': {'name': 'production', 'deployment': False}},
             'harvest-probe.yml': {},
             'r2-upload.yml': {'upload': 'production'},
             'release.yml': {'tag': 'production'},
@@ -709,6 +713,10 @@ class TheLiveSiteMovesOnlyByARelease(unittest.TestCase):
                     self.assertNotIn('production', given(name), 'ci.yml hands a job the live environment')
                 elif name == 'deploy.yml':
                     self.assertEqual(started_by, ['workflow_call', 'workflow_dispatch'])
+                elif name == HARVEST:
+                    # the one schedule: it deploys nothing and calls no workflow (TheParliamentHarvestWritesPreProdOnly)
+                    self.assertEqual(started_by, ['schedule', 'workflow_dispatch'])
+                    self.assertEqual([job_name for job_name, job in jobs(name).items() if 'uses' in job], [])
                 else:
                     self.assertEqual(started_by, ['workflow_dispatch'], 'started by hand only')
 
@@ -792,6 +800,7 @@ class TheLiveSiteMovesOnlyByARelease(unittest.TestCase):
         self.assertEqual(writers, {
             ('deploy.yml', ALERT): ({'issues': 'write'}, True),
             ('release.yml', 'tag'): ({'contents': 'write'}, True),
+            (HARVEST, 'record'): ({'contents': 'write', 'issues': 'write'}, True),
             ('ci.yml', 'deploy-preprod'): ({'issues': 'write'}, False),
             ('release.yml', 'production'): ({'issues': 'write'}, False),
         })
@@ -1726,6 +1735,199 @@ class TheHarvestProbeIsStartedByHandAndWritesNothing(unittest.TestCase):
         minutes = jobs(self.NAME)['probe']['timeout-minutes']
         self.assertLessEqual(minutes, 60)
         self.assertGreaterEqual(minutes * 60 - RUN_LIMIT, 5 * 60, 'time left for the setup steps and for printing the table')
+
+
+class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
+    """harvest-parliament.yml is the one workflow a schedule starts. It sends two requests a day to
+    sansad.in and writes one bucket: pre-prod's. No live instance exists, and nothing in the file
+    (no input, no variable, no expression) can point it at the live bucket."""
+
+    NAME = HARVEST
+
+    def test_a_daily_schedule_and_a_person_start_it_and_the_only_thing_to_fill_in_is_a_rollback(self):
+        started_by = triggers(self.NAME)
+        self.assertEqual(sorted(started_by), ['schedule', 'workflow_dispatch'])
+        self.assertEqual(started_by['schedule'], [{'cron': '17 21 * * *'}], 'once a day, and not at the start of an hour')
+        self.assertEqual(started_by['workflow_dispatch'], {'inputs': {'rollback_to': {
+            'description': started_by['workflow_dispatch']['inputs']['rollback_to']['description'], 'required': False, 'type': 'string', 'default': ''}}})
+
+    def test_it_is_the_only_workflow_a_schedule_starts(self):
+        self.assertEqual([name for name in ALL if 'schedule' in triggers(name)], [self.NAME])
+
+    def test_every_job_refuses_any_branch_but_main(self):
+        self.assertEqual(sorted(jobs(self.NAME)), ['harvest', 'publish', 'record'])
+        for job_name, job in jobs(self.NAME).items():
+            with self.subTest(job=job_name):
+                self.assertIn("github.ref == 'refs/heads/main' &&" if job_name != 'record' else "&& github.ref == 'refs/heads/main'", job['if'])
+                self.assertNotIn('||', job['if'].split("github.ref == 'refs/heads/main'")[0], 'main is required, not one of two ways in')
+
+    def test_the_bucket_is_the_one_the_worker_config_names_for_the_literal_word_preprod(self):
+        job, step = named(self.NAME, "The pre-prod bucket's name, from the Worker config")
+        self.assertEqual(commands(step['run'])[0], ['python3', 'backend/worker_config.py', 'preprod'])
+        self.assertNotIn('ENVIRONMENT', job.get('env', {}))
+        # whatever the runner's environment says, the names written are pre-prod's
+        for environment in ('production', 'preprod', ''):
+            with self.subTest(environment=environment), tempfile.TemporaryDirectory() as tmp:
+                github_env = Path(tmp) / 'env'
+                github_env.touch()
+                done = run_step(job, step, {'ENVIRONMENT': environment, 'R2_BUCKET': 'election-atlas-docs', 'GITHUB_ENV': str(github_env)}, workdir(job, step))
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(github_env.read_text().splitlines(),
+                                 ['D1_DATABASE=election-atlas-preprod', 'R2_BUCKET=election-atlas-docs-preprod', 'WRANGLER_ENV=--env preprod'])
+
+    def test_nothing_in_the_file_names_the_live_environment_but_where_the_token_is_kept(self):
+        doc = workflow(self.NAME)
+        self.assertEqual([value for value in values(doc) if 'production' in value], ['production'])
+        self.assertEqual(doc['jobs']['publish']['environment'], {'name': 'production', 'deployment': False})
+        self.assertEqual([value for value in values(doc) if 'inputs.' in value and 'inputs.rollback_to' not in value], [])
+        self.assertEqual([value for value in values(doc) if 'vars.' in value], [], 'no repository or environment variable decides anything')
+        self.assertNotIn('env', doc)
+
+    def test_the_publish_is_given_that_bucket_and_no_step_runs_wrangler_itself(self):
+        job, step = named(self.NAME, 'Publish what changed to the pre-prod bucket, the manifest last')
+        publishes = [words for words in commands(step['run']) if 'harvest/publish.py' in words]
+        self.assertEqual(len(publishes), 2, 'a normal run and a rollback')
+        for words in publishes:
+            self.assertEqual(words[words.index('--bucket') + 1], '$R2_BUCKET')
+            self.assertEqual(words.count('--bucket'), 1)
+        self.assertEqual(wrangler(self.NAME), [])
+        self.assertEqual([words for _, _, s in steps(self.NAME) for words in commands(s.get('run', '')) if 'harvest/publish.py' in words], publishes)
+        names = index(self.NAME, 'publish', lambda s: s.get('name') == "The pre-prod bucket's name, from the Worker config")
+        checks = index(self.NAME, 'publish', lambda s: tool_action(s) == 'check-env')
+        writes = index(self.NAME, 'publish', lambda s: s.get('name') == step['name'])
+        self.assertLess(names, checks)
+        self.assertLess(checks, writes, 'the config is checked before anything is written')
+
+    def test_only_the_publish_step_holds_the_cloudflare_token_and_no_job_holds_the_service_token(self):
+        secrets = [(job_name, step.get('name'), value) for job_name, job in jobs(self.NAME).items() for step in job['steps']
+                   for value in values(step.get('env')) + values(step.get('with')) if 'secrets.' in value]
+        self.assertEqual(secrets, [
+            ('publish', 'Publish what changed to the pre-prod bucket, the manifest last', '${{ secrets.CLOUDFLARE_API_TOKEN }}'),
+            ('publish', 'Publish what changed to the pre-prod bucket, the manifest last', '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}')])
+        self.assertEqual([value for value in values(workflow(self.NAME)) if 'secrets.' in value], [value for _, _, value in secrets], 'and none is set on a job')
+        self.assertEqual([job_name for job_name, job in jobs(self.NAME).items() if 'environment' in job], ['publish'])
+
+    def test_the_job_that_asks_sansad_holds_no_secret_and_can_only_read_the_repository(self):
+        job = jobs(self.NAME)['harvest']
+        self.assertNotIn('permissions', job)
+        self.assertNotIn('environment', job)
+        self.assertNotIn('env', job)
+        self.assertEqual(workflow(self.NAME)['permissions'], {'contents': 'read'})
+        for step in job['steps']:
+            self.assertNotIn('env', step)
+        asks = [words for step in job['steps'] for words in commands(step.get('run', '')) if words[:1] == ['python3']]
+        self.assertEqual(asks, [['python3', 'harvest/parliament.py', '--out', '$RUNNER_TEMP/mp/documents', '--report', '$RUNNER_TEMP/mp/harvest-report.json']])
+        for name in ALL:
+            for job_name, job, step in steps(name):
+                if (name, job_name) != (self.NAME, 'harvest'):
+                    self.assertNotIn('harvest/parliament.py', step.get('run', ''), f'{name} {job_name}: a second place the requests are sent from')
+
+    def test_only_the_built_documents_leave_the_harvest_job(self):
+        uploads = [step for _, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/upload-artifact@')]
+        self.assertEqual([step['with'] for step in uploads],
+                         [{'name': 'mp-documents', 'path': '${{ runner.temp }}/mp/documents', 'if-no-files-found': 'error', 'retention-days': 7}])
+        self.assertNotIn('if', uploads[0], 'nothing is handed on from a harvest that failed')
+        self.assertEqual([job_name for job_name, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/upload-artifact@')], ['harvest'])
+        downloads = [(job_name, step['with']) for job_name, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/download-artifact@')]
+        self.assertEqual(downloads, [('publish', {'name': 'mp-documents', 'path': '${{ runner.temp }}/mp/documents'})])
+
+    def test_no_script_has_an_expression_written_into_it(self):
+        for job_name, _, step in steps(self.NAME):
+            with self.subTest(job=job_name, step=step.get('name')):
+                self.assertNotIn('${{', step.get('run', ''), 'an input or an output reaches a script through its environment, never as its text')
+        self.assertEqual(jobs(self.NAME)['publish']['env'], {'ROLLBACK_TO': '${{ inputs.rollback_to }}'})
+
+    def test_no_checkout_leaves_the_token_behind(self):
+        checkouts = [step for _, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/checkout@')]
+        self.assertEqual([step.get('with') for step in checkouts], [{'persist-credentials': False}] * 3)
+
+    def test_the_record_job_runs_whatever_happened_and_can_write_contents_and_issues_only(self):
+        job = jobs(self.NAME)['record']
+        self.assertEqual(job['needs'], ['harvest', 'publish'])
+        self.assertTrue(job['if'].startswith('${{ always() &&'))
+        self.assertEqual(job['permissions'], {'contents': 'write', 'issues': 'write'})
+        self.assertNotIn('environment', job)
+        (step,) = [step for step in job['steps'] if 'run' in step]
+        self.assertEqual(step['env'], {'GITHUB_TOKEN': '${{ github.token }}', 'HARVEST_RESULT': '${{ needs.harvest.result }}',
+                                       'PUBLISH_RESULT': '${{ needs.publish.result }}', 'HARVEST_REPORT': '${{ needs.harvest.outputs.report }}',
+                                       'PUBLISH_REPORT': '${{ needs.publish.outputs.report }}'})
+        (records,) = [words for words in commands(step['run']) if 'harvest/record.py' in words]
+        self.assertEqual(records[records.index('--instance') + 1], 'preprod')
+        self.assertEqual(records[records.index('--harvester') + 1], 'parliament')
+        for other in ('harvest', 'publish'):
+            self.assertNotIn('permissions', jobs(self.NAME)[other], f'{other}: its token reads the repository and nothing else')
+
+    def test_the_record_step_hands_the_two_reports_to_the_script_as_they_were_written(self):
+        job = jobs(self.NAME)['record']
+        (step,) = [step for step in job['steps'] if 'run' in step]
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / 'bin'
+            stub.mkdir()
+            (stub / 'python3').write_text('#!/bin/sh\nprintf \'%s\\n\' "$@" > "$RUNNER_TEMP/argv"\n')
+            (stub / 'python3').chmod(0o755)
+            harvested = '{"ok":false,"failure":{"what":"sessions","reason":"status 403 $(id) `id` \\"quoted\\""}}'
+            done = run_step(job, step, {'PATH': f'{stub}:{os.environ["PATH"]}', 'RUNNER_TEMP': tmp, 'HARVEST_RESULT': 'failure', 'PUBLISH_RESULT': 'skipped',
+                                        'HARVEST_REPORT': harvested, 'PUBLISH_REPORT': ''}, tmp)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual((Path(tmp) / 'mp' / 'harvest-report.json').read_text(), harvested)
+            self.assertEqual((Path(tmp) / 'mp' / 'publish-report.json').read_text(), '')
+            argv = (Path(tmp) / 'argv').read_text().split()
+            self.assertEqual(argv[argv.index('--harvest-result') + 1], 'failure')
+            self.assertEqual(argv[argv.index('--publish-result') + 1], 'skipped')
+
+    def test_a_report_reaches_the_record_job_as_one_line_and_a_job_that_wrote_none_hands_on_nothing(self):
+        for job_name, file in (('harvest', 'harvest-report.json'), ('publish', 'publish-report.json')):
+            job = jobs(self.NAME)[job_name]
+            (step,) = [step for step in job['steps'] if step.get('id') == 'report']
+            self.assertEqual(step['if'], '${{ always() }}')
+            self.assertEqual(job['outputs'], {'report': '${{ steps.report.outputs.report }}'})
+            for written in ('{\n "ok": false,\n "failure": {"reason": "two\\nlines"}\n}\n', None):
+                with self.subTest(job=job_name, written=written), tempfile.TemporaryDirectory() as tmp:
+                    output = Path(tmp) / 'output'
+                    output.touch()
+                    if written:
+                        (Path(tmp) / 'mp').mkdir()
+                        (Path(tmp) / 'mp' / file).write_text(written)
+                    done = run_step(job, step, {'RUNNER_TEMP': tmp, 'GITHUB_OUTPUT': str(output)}, tmp)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertEqual(output.read_text(), 'report={"ok":false,"failure":{"reason":"two\\nlines"}}\n' if written else '')
+
+    def test_the_publish_waits_for_a_harvest_that_succeeded_or_a_rollback_and_a_rollback_fetches_nothing(self):
+        all_jobs = jobs(self.NAME)
+        self.assertEqual(all_jobs['publish']['needs'], 'harvest')
+        self.assertEqual(all_jobs['publish']['if'], "${{ always() && github.ref == 'refs/heads/main' && (needs.harvest.result == 'success' || inputs.rollback_to) }}")
+        self.assertEqual(all_jobs['harvest']['if'], "${{ github.ref == 'refs/heads/main' && !inputs.rollback_to }}")
+        (download,) = [step for step in all_jobs['publish']['steps'] if step.get('uses', '').startswith('actions/download-artifact@')]
+        self.assertEqual(download['if'], '${{ !inputs.rollback_to }}')
+
+    def test_both_ways_of_running_the_publish_step_reach_the_script(self):
+        job, step = named(self.NAME, 'Publish what changed to the pre-prod bucket, the manifest last')
+        for rollback, want in (('', ['--documents', '{tmp}/mp/documents']), ('20261230T212000Z', ['--rollback-to', '20261230T212000Z'])):
+            with self.subTest(rollback=rollback), tempfile.TemporaryDirectory() as tmp:
+                stub = Path(tmp) / 'bin'
+                stub.mkdir()
+                (stub / 'python3').write_text('#!/bin/sh\nprintf \'%s\\n\' "$@" > "$RUNNER_TEMP/argv"\n')
+                (stub / 'python3').chmod(0o755)
+                done = run_step(job, step, {'PATH': f'{stub}:{os.environ["PATH"]}', 'RUNNER_TEMP': tmp, 'ROLLBACK_TO': rollback, 'R2_BUCKET': 'the-bucket'}, tmp)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual((Path(tmp) / 'argv').read_text().split(),
+                                 ['harvest/publish.py', *[word.format(tmp=tmp) for word in want], '--bucket', 'the-bucket', '--report', f'{tmp}/mp/publish-report.json'])
+
+    def test_one_run_at_a_time_and_the_harvest_ends_itself_before_the_job_is_cancelled(self):
+        self.assertEqual(workflow(self.NAME)['concurrency'], {'group': 'harvest-parliament-preprod', 'cancel-in-progress': False})
+        minutes = jobs(self.NAME)['harvest']['timeout-minutes']
+        self.assertGreaterEqual(minutes * 60 - parliament.RUN_LIMIT, 5 * 60, 'time left for the setup steps and for handing the documents on')
+        for job in jobs(self.NAME).values():
+            self.assertLessEqual(job['timeout-minutes'], 30)
+            for step in job['steps']:
+                self.assertNotIn('continue-on-error', step)
+
+    def test_the_scripts_that_run_name_one_instance_and_no_bucket(self):
+        from harvest import record
+        self.assertEqual(sorted(record.INSTANCES), ['preprod'])
+        for script in ('parliament.py', 'publish.py', 'record.py', 'mpdocs.py', 'seatmatch.py'):
+            source = (REPO / 'harvest' / script).read_text(encoding='utf-8')
+            self.assertIsNone(RESOURCE.search(source), f'harvest/{script} names a database, bucket or Worker')
 
 
 if __name__ == '__main__':

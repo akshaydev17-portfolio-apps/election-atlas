@@ -64,7 +64,7 @@ class StandIn:
                         standin.in_flight -= 1
                         request.ended = time.monotonic()
 
-            do_GET = do_POST = handle_one
+            do_GET = do_POST = do_PUT = do_PATCH = handle_one
 
             def log_message(self, *args):
                 pass

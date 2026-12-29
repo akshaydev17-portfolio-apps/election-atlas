@@ -2,10 +2,17 @@
 // directory the way the Worker's asset layer serves it (a directory URL serves its
 // index.html), optionally behind a stand-in for the Access sign-in gate, optionally
 // with a stand-in for Cloudflare's edge in front of that gate, and optionally with
-// some answers replaced, to break one thing at a time.
+// some answers replaced, to break one thing at a time. One address is the Worker's
+// and not the asset layer's: the manifest of the MP documents, read from the
+// bucket (backend/src/mpdocs.js). Here it answers as the Worker does over a bucket
+// no Harvester has published to, 204 with no body, unless `replace` gives it a
+// manifest.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
+
+/** Where the MP page asks which roster is published. */
+export const MP_MANIFEST = '/elections/india/data/mp/v1/manifest.json';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
@@ -48,6 +55,7 @@ export async function standIn(root, { replace = () => null, gate = null, edge = 
       setTimeout(() => res.writeHead(swapped.status, { 'content-type': swapped.type ?? 'application/json' }).end(swapped.body ?? ''), swapped.after ?? 0);
       return;
     }
+    if (url.pathname === MP_MANIFEST) { res.writeHead(204).end(); return; }
     let file = join(root, normalize(decodeURIComponent(url.pathname)));
     if (!file.startsWith(root)) { res.writeHead(400).end(); return; }
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');

@@ -57,7 +57,7 @@ history, no bill PDFs and no stored portraits. `CONTEXT.md` defines the terms us
 | `frontend/landing/` | the `/elections` country list: its renderer, card pictures, outlines (`outlines.json`, keyed by ISO code), search aliases and font; and the release-notes page as built, with no notes in it; `backend/build_site.py --db` runs it over the countries `backend/d1/countries.py` derives from D1 |
 | `data/` | data the pages read that is not in D1: geometry, regions, parties, MPLADS, Sansad records, member directory, bill indexes, `manifest.json`, `availability.json` |
 | `countries/IN/` | everything India-specific: `sources.json` (the publisher registry and each election's source and cross-check), `harvest/` (the harvesters, `countries/IN/harvest/README.md`), `inputs/` (import inputs) and `tests/` |
-| `harvest/` | country-neutral harvest code: fetch-and-hash plumbing, the registry reader and the per-record gate `harvest/validate.py`; `topology.py`, which builds the assembly maps from a publisher's polygons; `politefetch.py`, the requests of the scheduled Harvesters (one at a time per host, 1.5 s apart, a request retried 3 times when it got no complete answer or 408, 429 or 5xx, which can pass, and not when the host refused it, as with 403 or 404, so as not to press a host that said no; a host left alone after five failed requests in a row, under the one client string of `config.json`); and `probe.py`, which asks sansad.in and the MPLADS portal twelve things and says whether each answered as expected, had nothing published yet or failed |
+| `harvest/` | country-neutral harvest code: fetch-and-hash plumbing, the registry reader and the per-record gate `harvest/validate.py`; `topology.py`, which builds the assembly maps from a publisher's polygons; `politefetch.py`, the requests of the scheduled Harvesters (one at a time per host, 1.5 s apart, a request retried 3 times when it got no complete answer or 408, 429 or 5xx, which can pass, and not when the host refused it, as with 403 or 404, so as not to press a host that said no; a host left alone after five failed requests in a row, under the one client string of `config.json`); `probe.py`, which asks sansad.in and the MPLADS portal twelve things and says whether each answered as expected, had nothing published yet or failed; and the Parliament-record Harvester: `parliament.py` (the daily check), `seatmatch.py`, `mpdocs.py`, `publish.py` and `record.py` (below, "The MP documents") |
 | `tools/` | the repo-wide gates and builders: the provenance gate and its negative tests, `build-availability.py` (`tools/README.md`) |
 | `backend/` | the Cloudflare Worker, its D1 schema, import and export, and the deploy checks |
 | `flags.json` | the feature switches the atlas declares (none yet); not published. See [Feature switches and the release notes](#feature-switches-and-the-release-notes) |
@@ -75,6 +75,7 @@ history, no bill PDFs and no stored portraits. `CONTEXT.md` defines the terms us
 - **`data/geo/areas.json` lists the territories drawn as insets.** A state whose territory lies in parts far apart (today Puducherry: Puducherry, Karaikal, Mahe and Yanam) is drawn on its state page as one named inset a part, each to its own scale; the file names each part, gives one point inside it, and records where the names come from. A state absent from it is drawn in one frame. Every map of a state page also zooms: a click or tap on a seat drawn smaller than 24 CSS px zooms in on it instead of acting on it (`frontend/lib/mapview.ts`; `docs/adr/0010-assembly-maps-for-every-legislature.md`, "Seats too small to read").
 - **A nation's V-Dem regime tier is frontend config, not data the pages fetch.** `frontend/lib/regime.ts` holds each nation's Regimes of the World tier (V-Dem v16, 2026; data year 2025, as Our World in Data publishes it) and V-Dem's four tier definitions, for the pill on each country's card on `/elections` and the dialog behind it (the country list's renderer reads that module by the card's ISO code, so `build_site.py` runs it under node's type stripping; the nation page itself shows no pill). It is neither in D1 nor under `data/`: the provenance gate is for government-published election facts, and a V-Dem rating is a research classification with its own source, cited in that file.
 - **`data/members/ls/2024.json` stays committed and is not in D1.** Its source block names the Sansad directory without a sha256, so it passes `check_provenance.py` but not `harvest/validate.py` until it is re-harvested.
+- **The MP documents live in the environment's R2 bucket, under `data/mp/v1/`, and only pre-prod's has any.** A scheduled Harvester writes them, not a deploy: see [The MP documents](#the-mp-documents).
 - **The state bill PDFs live in the R2 bucket `election-atlas-docs`.** They are stored under their atlas-relative path, and the Worker streams them with Range support at their old URLs. Each bill manifest (`data/state-legislation/IN-XX/bills/manifest.json`) records the source URL, sha256, size and fetch time of every PDF.
 
 ## The provenance gate
@@ -208,6 +209,15 @@ to expect from the checkout's maps (36 states and territories, 543 seats), and t
    seats, and draw no member and no section;
 4. opens each renamed address: the page must draw the seat it was renamed to.
 
+A seat page that names a roster (below, "The MP documents") is held to it: the sweep reads that
+roster from the host and the page's header must be the roster's entry for its own seat, the
+sitting member's name letter for letter with the party's full name, or "No sitting member" and
+every former member the roster still lists for the seat. Once any page names a roster, a page
+that names none is a failure. A host with no roster published fails nothing: the run prints that
+each page names the 2024 winner. The run prints which of the two it found, as a sentence, and adds
+no count for it. This compares the pages with what the Harvester published, not with sansad.in:
+the sweep asks sansad.in nothing.
+
 A page one of whose atlas requests fails (an answer of 400 or above, or no answer) is opened once
 more, and the failure is reported only if the second visit has one too. A page whose request fails
 on both visits still fails the pre-prod job and blocks the release until the pre-prod deploy is
@@ -252,9 +262,12 @@ also needs `python3`, for the plain client that asks the host for the browser (b
 is run with `--direct`.
 
 What a run costs our own host: 617 pages, at most 4 open at a time, in one browser profile,
-reading only (no form, no POST), about 11,500 requests, about 19 a page. Only the 617 page requests
-run the Worker; the chunks and data files are answered as static assets (`backend/wrangler.jsonc`,
-`run_worker_first`). The plain client makes a connection for every request, at most 8 at a time,
+reading only (no form, no POST), about 11,500 requests, about 19 a page. The page requests run the
+Worker, and so does one more request of each MP page: which roster is published
+(`data/mp/v1/manifest.json`, read from the bucket), and with one published the roster itself, which
+a browser then keeps. The chunks and data files are answered as static assets
+(`backend/wrangler.jsonc`, `run_worker_first`). The figures in this paragraph were measured before
+the MP pages asked for the manifest, so a run now makes about 580 requests more than they say. The plain client makes a connection for every request, at most 8 at a time,
 asks for no compression and keeps no cache, so every file a page asks for is fetched whole each
 time: over the assembled site on a laptop the whole sweep asked 11,474 times for 655 MB (249 MB of
 script and style chunks, 399 MB of data files) in 28 s. With `--direct` the browser asked for the
@@ -501,6 +514,84 @@ Cloudflare documents); checks that a page is handed what the host answered, that
 which is not a read is withheld and counted, and that nothing is sent once the sweep has stopped; and runs the gate probe against the same. CI runs it
 on every pull request.
 
+## The MP documents
+
+Who sits for a Lok Sabha seat changes between elections: a member dies or resigns, a by-election
+seats another. The MP page's header is therefore read from the Lok Sabha's own member list
+(sansad.in), which a scheduled Harvester checks once a day, and not from the 2024 result. ADR
+0006 records the decisions and what is still unproven.
+
+**Only pre-prod has this job.** `harvest-parliament.yml` writes pre-prod's bucket
+(`election-atlas-docs-preprod`) and nothing else; no workflow, input or flag makes it write the
+live one. The live site has no manifest, so its MP pages show what they showed before: the 2024
+winner. ADR 0006 says how the live instance is to be added when the owner promotes the job.
+
+**What is published**, as objects under `data/mp/v1/` in the bucket:
+
+| object | what |
+|---|---|
+| `seats.<12 hex>.json` | the seat directory: each of the map's 543 seats paired with the state and seat names sansad.in uses, and how each was paired (the same name, or a spelling that differs) |
+| `sessions.<12 hex>.json` | the Lok Sabhas and their sessions, with dates, as sansad.in lists them |
+| `roster.<12 hex>.json` | for each seat: the sitting member (member number, name, party short and full name), or none; and the members the list still shows for the seat who no longer sit, with the list's word for why (died, resigned) |
+| `manifest.json` | which of those is current: each document's object name, hashes, size and when its source was read; the commit and run that published it; and anything held back |
+| `manifests/<UTC time>.json` | a copy of every manifest ever published, which a rollback reads. The Worker does not serve these |
+
+Each document carries the atlas's source block (`provenance: published`, the publisher `sansad`,
+the URL, the sha256 of the answer it was built from, the time it was read) and passes
+`harvest/validate.py` against that answer before it leaves the harvest job. A document's object
+name is the first 12 hex digits of the sha256 of its bytes, so an object is never written over; the
+manifest is the only name that is, and it is written last, after every object it names has been
+written and read back. Of the member list only the fields of the public role are kept (member
+number, name, party, state, seat, status): the list's other fields about a person are never
+stored, logged or put in an artifact.
+
+**What the Worker serves** (`backend/src/mpdocs.js`): `GET /elections/india/data/mp/v1/manifest.json`
+from the bucket, cached for five minutes, or **204 with no body when no manifest is published**;
+and `GET /elections/india/data/mp/v1/<kind>.<12 hex>.json`, cached for a year as immutable. Any
+other path under `data/mp/` is a 404 without the bucket being asked.
+
+**What the page does** (`frontend/lib/mp.ts`, `frontend/components/MpView.tsx`): it asks for the
+manifest, and with one, for the roster it names. The header then shows the sitting member's name
+as the list spells it, the party's full name as the list gives it, and "Member and party, per the
+Lok Sabha's member list, read <date>"; the 2024 result is one line below, labelled as the 2024
+result. A seat nobody sits for says "No sitting member", who last held it and why, and draws no
+monogram and no party. The party's colour and symbol are the atlas's only when the list's short
+name is an atlas party code letter for letter and the two full names agree. With no manifest (204),
+a manifest or roster that cannot be read, or a roster with no entry for the seat, the page shows
+exactly what it showed before this change. The date is when the published roster was read from
+sansad.in: a run that finds the list unchanged publishes nothing, so the date does not move on
+days when the list was checked and was the same.
+
+**When a run stops.** Nothing is published, the pages keep the last good roster, the run fails,
+and the `record` job opens the issue "Harvester: Parliament record is failing (pre-prod)" (or
+comments on the open one), naming what stopped it; the first run that passes closes it. A run
+stops when a request fails after `politefetch.py`'s retries or the host refuses it (403, 404: no
+retry, and the host is left alone for the rest of the run); when an answer is not the JSON
+expected; when the member list does not pair one to one with the map's 543 seats; or when a seat
+has two sitting members. A roster with fewer than 500 sitting members is built but **held**: not
+published, the run fails and alerts, and it is published only once the same roster has been built
+on three different days.
+
+**By hand** (each of these is the owner's to run; none is run by a pull request):
+
+```sh
+gh workflow disable harvest-parliament.yml          # stop the daily run; `enable` starts it again
+gh workflow run harvest-parliament.yml              # a run now, on main
+gh workflow run harvest-parliament.yml -f rollback_to=<UTC time of a kept manifest, as 20261230T212000Z>
+```
+
+A rollback writes the kept manifest back as `manifest.json` (after checking that every object it
+names is still in the bucket and still has its hash) and asks sansad.in nothing. The next daily
+run would publish the newer roster again, so disable the workflow first if the rollback is to
+stay. To make pre-prod's pages fall back to the 2024 winner altogether, delete the one object
+`data/mp/v1/manifest.json` from `election-atlas-docs-preprod` with the workflow disabled: the
+Worker then answers 204 within five minutes. Nothing deletes old objects; they are small (the
+three documents are about 125 kB together) and a rollback needs them.
+
+**Requests to government hosts:** 2 a day to sansad.in and none to the MPLADS portal, one at a
+time, 1.5 s apart, as `Election Atlas (+https://akshayprabhakant.com/elections/)`. A second
+instance for the live site would make it 4 a day.
+
 ## Feature switches and the release notes
 
 A feature can be merged and released switched off, looked at on pre-prod switched on, and turned
@@ -623,11 +714,14 @@ to 9.0.0, what it changes for the atlas and what only the real stores can show.
 | `deploy.yml` | for `preprod`: automatically after a passing push to main, and by hand on main (the only environment a manual run offers; its `copy_live` input asks for the copy of the live database whatever the job would decide). For `production`: only when `release.yml` calls it | checks out the one commit it was given. For `production` only, first asks the release gate, with the release's version, before any file of that commit is run. For `preprod` only, decides, with reads alone, whether `election-atlas-preprod` needs a new copy of the live database, and says which reason applied or that none did, in one line ([When the pre-prod database is copied](#when-the-pre-prod-database-is-copied)). For either, asks Cloudflare's analytics whether the account's D1 rows written are under the monthly threshold and says `yes`, `no` or `not known`, with no figure: a pre-prod run that is about to copy stops there on anything but `yes`, and every other run, every release among them, goes on with a warning ([The guard on rows written](#the-guard-on-rows-written)). For `preprod` only, and only when the decision said so, replaces `election-atlas-preprod` with a copy of the live database (the tool's `seed` step); each copy is scanned for a value shaped like an email address, and neither `seed` nor `migrate` prints a figure about the data. Then, for either, two steps that write the environment's database: the migrations of the commit that the database does not have (the tool's `migrate`), and the documents the commit lists that the database does not hold (`backend/d1/ingest.py`, validated, written by one `wrangler d1 execute --file`; the step says `documents imported: yes` or `none needed` and prints no count). For `preprod` they write the twin; for `production` they write the live database, after the release gate. Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py --commit`: first that the Worker itself names that commit in its answers, waited for within a bound, as the version before can answer for a few seconds after a deploy; then the pages, the old address's redirect, the country list, the release notes, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read from the environment's database in D1's own numbers (`backend/d1/rows_read.py`; the copy's read of the live database is not in them). For `preprod` only, it then sweeps every state page and every MP page of the deployment in a browser, whose requests to the host the sweep's plain client asks (`frontend/sweep/mp-pages.mjs`, above), and writes what the pages show to the job summary; a failed sweep fails the job, and the release gate then refuses the commit. Last, for `preprod` only, a run that copied writes into `election-atlas-preprod` the record the next deploy's decision reads. A pre-prod run reads the live database (one `SELECT` for the decision, and the copy when one is made) and never writes it; only a release writes it, and no other workflow runs a D1 command. A second job, `rows-guard-alert`, runs only when the guard stopped a copy: it opens one issue in this repository, or adds the run to the one already open. Both environments are deployed from main only; `preprod` takes only the commit the run was started on, and refuses to start without the Access service token its smoke check and sweep need |
 | `release.yml` | manual, `sha` = the full commit pre-prod is running, `version` = the release's version, `vX.Y.Z` | calls `deploy.yml` with `production`, that commit and that version: the release gate, which refuses before anything is deployed unless pre-prod's release record holds the commit under exactly that version, then that commit's pending migrations and missing documents into the live database, then the live deploy of exactly that commit; then, only if that succeeded, tags the commit with the version (the tool's `release-tag` step, in the one job of any workflow whose token may write the repository's contents: `contents: write`, used to create that one tag). It is the only thing that writes the live database or deploys the live Worker. See [Releases](#releases) |
 | `harvest-probe.yml` | manual, no inputs | runs `harvest/probe.py` on a GitHub runner: twelve requests to sansad.in and the MPLADS portal through `harvest/politefetch.py`, and one to Cloudflare's trace page for the country the runner's requests leave from. Prints each answer's status, size, time and whether its fields are there, then one table of the twelve; an empty list is "nothing published for this yet" and fails nothing. Fails when a request fails, lacks its fields or is not attempted because of a failure, naming the host and status. Ends itself, table printed, before the job's time limit. No secret, no GitHub environment; it writes nothing |
+| `harvest-parliament.yml` | every day at 21:17 UTC, on `main`; manual, with `rollback_to` | the Parliament-record Harvester, **for pre-prod only**: there is no such job for the live site. Three jobs. `harvest`, with no secret: two requests to sansad.in through `harvest/politefetch.py` (the list of sessions and the list of members), from which it builds the `seats`, `sessions` and `roster` documents, or stops without building any. `publish`: writes the documents that changed to pre-prod's bucket, each under a name made from its own bytes and read back after writing, and the manifest last; a run in which nothing changed writes nothing. `record`: commits one record of the run to the branch `harvest-log` and opens, comments on or closes one issue when the check fails or passes again. A manual run with `rollback_to` asks sansad.in nothing and puts an earlier manifest back. See [The MP documents](#the-mp-documents) |
 
 The manual input of `r2-upload.yml` defaults to `preprod`. Its job runs in the GitHub
 environment `production` whichever bucket it fills: it holds the same deploy token, and only
 `deploy.yml`'s job may run in `preprod` (the tool's release gate reads that environment's
-deployment records).
+deployment records). The `publish` job of `harvest-parliament.yml` takes the token
+from that environment too, with `deployment: false`, so a daily run adds no deployment record to
+it; the bucket it writes is pre-prod's, named by `backend/worker_config.py preprod`.
 
 ### How new data and a migration reach each database
 
@@ -1157,6 +1251,7 @@ python3 -m unittest discover -s backend -p 'test_*.py'   # the smoke check, envi
 npm --prefix backend ci                    # the Worker's dependencies: the OpenFeature SDK
 node --experimental-strip-types --test backend/src/test_index.mjs backend/src/flags.test.mjs
 python3 tools/check_provenance.py data
+python3 -m unittest discover -s tools -p 'test_*.py'     # the gates' own tests, politefetch, the probe, and the Parliament-record Harvester against a stand-in sansad.in, bucket and GitHub
 
 # the frontend (Node 22)
 npm --prefix frontend ci
