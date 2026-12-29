@@ -33,7 +33,7 @@ jobs:
     steps:
       # Two commits deep: a pull request's merge commit and its parents, which the
       # last step compares.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 2
 
@@ -44,7 +44,7 @@ jobs:
         run: |
           echo "repo=$(jq -r .repository backend/atlas-source.json)" >> "$GITHUB_OUTPUT"
           echo "commit=$(jq -r .commit backend/atlas-source.json)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ${{ steps.src.outputs.repo }}
           ref: ${{ steps.src.outputs.commit }}
@@ -56,10 +56,10 @@ jobs:
             /work/election-atlas/data/
             !/work/election-atlas/**/*.pdf
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -217,7 +217,7 @@ jobs:
       # then the browser smoke again through the Worker, so each page draws and
       # hydrates with site-shell's head block in it. site-themes is public, and
       # its main branch is what deploys site-shell.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: akshaydev17-portfolio-apps/site-themes
           ref: main
