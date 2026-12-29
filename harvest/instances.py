@@ -2,7 +2,7 @@
 
 An instance is one deployment of the job for one environment of the atlas. There
 is one: `preprod`. The live site has none, and until it is added here (on the
-owner's word, docs/adr/0006) nothing in harvest/ can be pointed at its bucket.
+owner's word, docs/adr/0007) nothing in harvest/ can be pointed at its bucket.
 
 The bucket is written down here, by name, and not only taken from whoever runs
 the job. harvest/publish.py refuses to start unless all of these agree:
@@ -15,7 +15,7 @@ the job. harvest/publish.py refuses to start unless all of these agree:
   * the Worker config's live environment binds another bucket.
 
 This is the second lock. The first is the key: the job's credential is an R2
-token limited to this one bucket (docs/adr/0006, "The credential"). Standard
+token limited to this one bucket (docs/adr/0007, "The credential"). Standard
 library only.
 """
 import json

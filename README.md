@@ -519,12 +519,12 @@ on every pull request.
 Who sits for a Lok Sabha seat changes between elections: a member dies or resigns, a by-election
 seats another. The MP page's header is therefore read from the Lok Sabha's own member list
 (sansad.in), which a scheduled Harvester checks once a day, and not from the 2024 result. ADR
-0006 records the decisions and what is still unproven.
+0007 records the decisions and what is still unproven.
 
 **Only pre-prod has this job.** `harvest-parliament.yml` writes pre-prod's bucket
 (`election-atlas-docs-preprod`) and nothing else; no workflow, input or flag makes it write the
 live one. The live site has no manifest, so its MP pages show what they showed before: the 2024
-winner. ADR 0006 says how the live instance is to be added when the owner promotes the job.
+winner. ADR 0007 says how the live instance is to be added when the owner promotes the job.
 
 **Two locks keep it to pre-prod: its key, and a guard in the code.**
 
@@ -615,7 +615,7 @@ and the fixed thresholds (the floor of 500, the three days). The measured counts
 ids of the seats that changed and the names of seats that could not be paired are in the report
 each job writes, which reaches the `record` job as an artifact. A person reads them in the check
 record on the branch `harvest-log` and in the alert issue. What an action prints by itself is
-outside this: the artifact upload prints the size of the zip it uploads (ADR 0006, decision 2).
+outside this: the artifact upload prints the size of the zip it uploads (ADR 0007, decision 2).
 
 **When only the sessions document cannot be built.** The roster takes one thing from the session
 list, the Lok Sabha's number. If that is there but the sessions are not what they were (a sitting
@@ -772,11 +772,11 @@ to 9.0.0, what it changes for the atlas and what only the real stores can show.
 
 The manual input of `r2-upload.yml` defaults to `preprod`. Its job runs in the GitHub environment
 `production` whichever bucket it fills: it holds the same deploy token, and only
-`deploy.yml`'s job may run in `preprod` (the tool's release gate reads that
-environment's deployment records). `harvest-parliament.yml` holds neither that token nor that
-environment: its `ready` and `publish` jobs name the environment `preprod` with
+`deploy.yml`'s job may make a deployment record in `preprod` (the tool's release gate
+reads them). `harvest-parliament.yml` uses neither that token nor the environment `production`:
+its `ready` and `publish` jobs name the environment `preprod` with
 `deployment: false`, which gives a job the environment's secrets and makes no deployment record,
-and they read only the job's own key from it (below, "The MP documents").
+and they read only the job's own key and the account's id from it (above, "The MP documents").
 
 ### How new data and a migration reach each database
 

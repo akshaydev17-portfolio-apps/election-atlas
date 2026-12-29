@@ -325,8 +325,9 @@ bucket puts pre-prod's pages back to the 2024 winner.
   none, a committed record is the 2024 winner's. Two seats have a committed Parliament record
   today (Bathinda, Gorakhpur) and none of the seven seats above has a Parliament or a fund file,
   so no page shows such a mismatch now. The plan's steps 3 and 4 replace those files.
-- `data/members/ls/2024.json` is still read: for the fallback, and for the member's age when its
-  row has the same member number as the roster's sitting member.
+- `data/members/ls/2024.json` is still read, for the fallback only. With a roster the member's age
+  comes from the seat's committed Parliament record, and only when that record has the same member
+  number as the roster's sitting member.
 
 ## Where this differs from the plan, and why
 
