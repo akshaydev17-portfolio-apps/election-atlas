@@ -114,9 +114,22 @@ tool's README, "Moving an app from version …"). The move to `v4.0.0` was waiti
   record holds the commit under the version is asked by the tag step, which runs last. A release
   given `v1.0.1` when pre-prod holds `v1.0.0`, or a release of a commit never recorded on
   pre-prod, deploys, then fails at the tag with the live site on the new commit and no tag. The
-  README gives the way out. Asking before the deploy would need the store read in the deploy
-  job, or a step of this repository's that reads a store, which ADR 0004 rules out; the tool has
-  no action for it. This is raised with the supervisor and not solved here.
+  README gives the way out. The owner must release what he read, so this should be refused
+  before the deploy, and it is not, because the tool at `v7.0.0` gives no read-only way to ask
+  it then. Tried against the stand-in stores of the tool's own tests, with pre-prod holding a
+  commit as `v1.0.0` and live still on the release before:
+  - `release-tag` without `--apply` is the one command that asks the question and writes
+    nothing. It answered "live is not running <commit>" and exit 1, the same for `v1.0.0` and
+    for `v1.0.1`: it asks what live runs first, and never reaches the records before a deploy.
+    Once live ran the commit it refused `v1.0.1` with the line that says what to record on
+    pre-prod. Its action always applies.
+  - `flags release --env production` asks it too, and is a write with no plan mode.
+  - `flags notes` prints the page's document, which names no commit. `flags log` prints each
+    past recording with its commit and version, which is the history and not what the record
+    holds now: a version moved to another commit stays in the log under the first.
+  - No action reads a release record, and no command takes a commit and a version and answers.
+  None is built here, on the supervisor's decision: the check belongs in the tool, and is asked
+  of it. When the tool has it, it is one step in `release.yml`'s first job.
 - The tag job's token can write to the repository. `backend/test_workflows.py` holds that it is
   the only one, that its steps are exactly the three, that none is a script of this
   repository's, and that no workflow script runs `git tag` or `git push`.
@@ -180,8 +193,9 @@ cache the document for 60 seconds).
   fewer. Rejected by decision 5: a second `production`-only step in the shared deploy, and
   `contents: write` on a job that builds and tests the commit.
 - **Checking the version against pre-prod's record before the deploy.** It would turn the late
-  failure above into an early one. Not built: no action of the tool does it, and a step here
-  would read a store.
+  failure above into an early one. Not built: the tool at `v7.0.0` has no read-only command or
+  action that answers it before live runs the commit (Consequences, above), and a check written
+  here would read a store with code of this repository's, which ADR 0004 rules out.
 - **Keeping the atlas's own grouping and adding versions to it.** Rejected: the headings are the
   same for every app only if every app takes them from the tool.
 - **Calling the provider object's `releaseNoteBlocks()`.** It returns the same blocks. Not used
