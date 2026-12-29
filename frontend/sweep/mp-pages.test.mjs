@@ -22,6 +22,7 @@
 // probe (gate-probe.mjs), against the same stand-ins.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -641,6 +642,31 @@ test('an answer is printed with the names of the gate\'s headers and not their v
   const redirect = answerLines({ status: 302, headers: { location: 'https://team.cloudflareaccess.com/cdn-cgi/access/login/h?kid=abc&meta=eyJ0eXAi' }, body: '' });
   assert.match(redirect[0], /^answered +302; location: https:\/\/team\.cloudflareaccess\.com\/cdn-cgi\/access\/login\/h; /);
   assert.match(answerLines({ status: 0, headers: {}, body: 'fetch failed' }).join('\n'), /^answered +no answer: fetch failed$/);
+});
+
+test('a connection the host closes with no answer is named closed, and one it resets is named reset', async () => {
+  for (const [name, hangUp] of [['closed', (socket) => socket.end()], ['reset', (socket) => socket.resetAndDestroy()]]) {
+    let requests = 0;
+    const server = createServer((socket) => {
+      socket.on('error', () => {});
+      // the request is read whole first, so that ending the connection is a clean close
+      let request = '';
+      socket.on('data', (data) => {
+        request += data;
+        if (request.endsWith('\r\n\r\n')) { requests++; hangUp(socket); }
+      });
+    });
+    await new Promise((listening) => { server.listen(0, '127.0.0.1', listening); });
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const client = await PlainClient.start({ origin, headers: { 'user-agent': USER_AGENT } });
+    try {
+      assert.equal((await client.ask('GET', `${origin}/`)).failed, name);
+      assert.equal(requests, 1, 'asked once');
+    } finally {
+      await client.close();
+      await new Promise((closed) => { server.close(closed); });
+    }
+  }
 });
 
 /* ── nothing is sent once the sweep has stopped ───────────────────────── */

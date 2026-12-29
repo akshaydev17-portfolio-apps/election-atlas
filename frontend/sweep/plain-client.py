@@ -62,8 +62,8 @@ def origin_of(url):
 def failure(error):
     """Why a request got no answer, as one of the words the sweep knows: refused, reset, closed, timeout, name or failed."""
     reason = getattr(error, 'reason', error)
-    for kind, word in ((ConnectionRefusedError, 'refused'), (ConnectionResetError, 'reset'), (socket.timeout, 'timeout'),
-                       (socket.gaierror, 'name'), (http.client.RemoteDisconnected, 'closed'), (http.client.IncompleteRead, 'closed'),
+    for kind, word in ((ConnectionRefusedError, 'refused'), (http.client.RemoteDisconnected, 'closed'), (ConnectionResetError, 'reset'),
+                       (socket.timeout, 'timeout'), (socket.gaierror, 'name'), (http.client.IncompleteRead, 'closed'),
                        (ConnectionAbortedError, 'closed'), (BrokenPipeError, 'closed')):
         if isinstance(reason, kind):
             return word
