@@ -23,6 +23,7 @@ Cloudflare, only a real run shows: see
 docs/adr/0001-pre-prod-twin-on-the-shared-pre-prod-host.md and
 docs/adr/0002-a-merge-deploys-to-pre-prod-only-a-release-promotes-the-commit.md.
 """
+import fnmatch
 import json
 import os
 import re
@@ -166,9 +167,12 @@ def named(name, step_name):
 
 
 def run_step(job, step, env, cwd):
-    """Runs a step's script the way a runner does (`bash -e`), with `env` for its variables."""
+    """Runs a step's script the way a runner does (`bash -e`), with `env` for its variables.
+
+    It is given no input. Left with the test's own, bash reads `~/.bashrc` whenever that input is
+    a socket (it takes itself for a remote shell), and a PATH set there goes in front of a test's stubs."""
     base = {'PATH': os.environ['PATH'], 'HOME': os.environ.get('HOME', '')}
-    return subprocess.run(['bash', '-e', '-c', step['run']], env={**base, **env}, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(['bash', '-e', '-c', step['run']], env={**base, **env}, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
 
 
 def workdir(job, step):
@@ -428,8 +432,29 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
 
     def test_dependabot_watches_the_actions_the_workflows_use(self):
         config = yaml.safe_load((REPO / '.github' / 'dependabot.yml').read_text(encoding='utf-8'))
-        self.assertEqual(config, {'version': 2, 'updates': [
-            {'package-ecosystem': 'github-actions', 'directory': '/', 'schedule': {'interval': 'daily'}}]})
+        self.assertEqual(config['version'], 2)
+        # one block: a second for the same ecosystem and directory is not a configuration Dependabot takes
+        (block,) = config['updates']
+        self.assertEqual((block['package-ecosystem'], block['directory'], block['schedule']), ('github-actions', '/', {'interval': 'daily'}))
+        self.assertNotIn('ignore', block)
+        self.assertNotIn('allow', block)
+        (group,) = block['groups'].values()
+        self.assertEqual(sorted(group), ['exclude-patterns', 'patterns'], 'the group takes every kind of upgrade')
+
+        def grouped(name):
+            # Dependabot's rule: in the group when a pattern matches, unless an exclude-pattern does; `*` is any text
+            matches = lambda patterns: any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)
+            return matches(group['patterns']) and not matches(group['exclude-patterns'])
+        used = {step['uses'].rpartition('@')[0] for name in ALL for _, _, step in steps(name) if 'uses' in step and not step['uses'].startswith('./')}
+        tools = {uses for uses in used if uses.startswith(TOOL)}
+        self.assertEqual(len(tools), 6)
+        self.assertGreaterEqual(len(used - tools), 3)
+        for uses in sorted(used):
+            owner, repo, *path = uses.split('/')
+            # Dependabot names an action by its repository; the name with the directory is held to the same answer
+            for name in (f'{owner}/{repo}', uses):
+                with self.subTest(name):
+                    self.assertEqual(grouped(name), uses not in tools, 'the tool alone stays out of the group, for a pull request of its own')
 
     def test_the_deploy_builds_tags_and_confirms_the_one_commit_it_was_given(self):
         job = jobs('deploy.yml')['deploy']

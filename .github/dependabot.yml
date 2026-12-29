@@ -1,6 +1,16 @@
+# docs/adr/0003-the-tools-actions-are-pinned-to-one-exact-version.md says why it is this.
+# One block: Dependabot takes one github-actions block for this directory, and a block has one
+# schedule. So everything is checked daily. The portfolio-app tool's actions are outside the
+# group and get a pull request of their own; every other action's upgrade shares one.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: daily
+    groups:
+      other-actions:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "akshaydev17-portfolio-apps/my-skills-package*"

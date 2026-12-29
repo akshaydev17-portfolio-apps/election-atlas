@@ -33,13 +33,30 @@ names commit `39c475ecc4457c8918d89682534ec841cdb868ed`, the commit the moving `
    is the commit the workflows ran before, so no step behaves differently.
 
 2. **`.github/dependabot.yml` turns on the `github-actions` updater**, daily, on the repository
-   root, exactly as the tool's `RELEASING.md` gives it. The file is the whole change: no
-   repository setting was changed by hand.
+   root, as the tool's `RELEASING.md` gives it, with one addition (decision 3). The file is the
+   whole change: no repository setting was changed by hand.
 
-3. **An upgrade is a pull request in this repository.** Merged, it deploys to pre-prod like any
+3. **Dependabot stays on for every action, and the others share one pull request.** The block
+   has one group, `other-actions`: every action except those of
+   `akshaydev17-portfolio-apps/my-skills-package`. What the file does, exactly:
+   - the tool's actions are outside the group, so a new version of the tool gets a pull request
+     of its own, looked for daily;
+   - an upgrade of any other action (`actions/checkout`, `actions/setup-node`,
+     `actions/setup-python` today) goes into the group's one pull request, whatever the size of
+     the step, major included;
+   - **the group is looked at daily too, not weekly.** What was asked for is the group at most
+     once a week and the tool daily. One file cannot say both: a schedule belongs to a block,
+     a group has none of its own, and GitHub's options reference asks that blocks for one
+     ecosystem and branch do not overlap in directory, while for workflows the directory "must
+     be set to `/`". So there is one block and one schedule, and the tool's daily check was
+     kept. Dependabot holds one open pull request for a group and adds to it, so the others
+     still arrive as one pull request at a time; after that one is merged or closed, the next
+     can open on any later day, not only a week on.
+
+4. **An upgrade is a pull request in this repository.** Merged, it deploys to pre-prod like any
    other change (ADR 0002), and the live site gets it only by a release.
 
-4. **This change does not move to version 2.** `v2.0.0` is a major version: the tool's README
+5. **This change does not move to version 2.** `v2.0.0` is a major version: the tool's README
    ("Moving an app from version 1 to version 2") says what an app needs first. That move is its
    own later change here, with the feature-switch step.
 
@@ -47,12 +64,12 @@ names commit `39c475ecc4457c8918d89682534ec841cdb868ed`, the commit the moving `
 
 - The code of the tool that runs here changes only when a line in this repository changes.
 - **Dependabot's first pull request will propose `v2.0.0`**, since that tag already exists. It
-  is not to be merged as an ordinary bump: decision 4 applies. It can be closed, or left open
+  is not to be merged as an ordinary bump: decision 5 applies. It can be closed, or left open
   until the version 2 change replaces it.
 - The updater covers every action the workflows use, not the tool's alone. `actions/checkout`,
   `actions/setup-node` and `actions/setup-python` are named at a major tag (`@v4`, `@v5`), so
-  Dependabot will propose their next major versions as well. Those are GitHub's own actions and
-  this decision does not pin them further.
+  Dependabot will propose their next major versions as well, together, in the group's pull
+  request. Those are GitHub's own actions and this decision does not pin them further.
 - A pull request opened by Dependabot runs `ci.yml` without the repository's Actions secrets
   and with a read-only token. `ci.yml` asks for no secret on a pull request (its deploy job runs
   only on a push to `main`), so its tests can run there.
@@ -60,8 +77,11 @@ names commit `39c475ecc4457c8918d89682534ec841cdb868ed`, the commit the moving `
   tool, in every workflow file, must be one of the six actions at a `vX.Y.Z` tag, all eleven at
   the same one, and a workflow file the test does not read fails it. A moving tag, a branch or
   a mix of versions fails; a Dependabot pull request that raises every line passes without an
-  edit to the test. The test also holds the Dependabot file to the text above. It does not
-  stop a major version: that is read by a person, on the pull request and on pre-prod.
+  edit to the test. It does not stop a major version: that is read by a person, on the pull
+  request and on pre-prod.
+- The same file holds the Dependabot file to decision 3: one daily block, and a group that
+  takes every action the workflows use except the tool's six. It applies the documented rule
+  for a group's patterns to the names; it does not run Dependabot.
 
 ## What was checked, and what was not
 
@@ -72,6 +92,11 @@ names commit `39c475ecc4457c8918d89682534ec841cdb868ed`, the commit the moving `
   request, groups the eleven lines into one, and offers `v2.0.0` rather than a moving tag is
   what the tool's `RELEASING.md` reads from Dependabot's source; the first pull request here is
   the proof.
+- **Not confirmed:** the name a group's pattern is matched against for an action. GitHub's
+  documentation does not say; the tool's `RELEASING.md` reads in Dependabot's source that it is
+  the repository, `owner/repo`. The exclude-pattern ends in `*`, so it also matches a name that
+  carries the action's directory. If neither holds, the tool's upgrade would land in the
+  group's pull request, which the first pull requests will show.
 - **Not observed:** a workflow run of this repository at `@v1.0.0`. The first run of `ci.yml`
   on this change's pull request resolves `check-env@v1.0.0`; the other five actions are first
   resolved by the pre-prod deploy after the merge, and `release-gate` and a `production`
@@ -85,5 +110,9 @@ names commit `39c475ecc4457c8918d89682534ec841cdb868ed`, the commit the moving `
   hand, which nothing in the tool's repository prevents today (no tag ruleset is set). Not
   chosen: the approved decision names `@vX.Y.Z`, the same for every app, and a sha says nothing
   to a reader about which version runs.
-- **A weekly schedule, or grouping rules.** The tool gives one file for every app; this
-  repository carries it unchanged.
+- **One weekly block.** The others would come at most once a week, and so would the tool,
+  whose upgrades are the reason for the file. Not chosen.
+- **Two blocks, one weekly and one daily.** They would need different directories, and the only
+  documented directory for workflow files is `/`. A second block on `/.github/workflows` is not
+  described anywhere read; it was not tried.
+- **No group.** Each of GitHub's actions would get its own pull request.
