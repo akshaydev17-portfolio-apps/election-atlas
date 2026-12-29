@@ -2,8 +2,9 @@
 
 The D1 import reads the atlas data of the pinned github.io commit
 (`backend/atlas-source.json`). A file under this directory, at the same path
-relative to `data/`, replaces that file as the import input. Atlas data no longer
-lands on github.io, so a published file that changes after the move enters here.
+relative to `data/`, replaces that file as the import input, or adds one the commit
+lacks. Atlas data no longer lands on github.io, so a published file that changes or
+is new after the move enters here.
 
 | file | why it is here |
 |---|---|

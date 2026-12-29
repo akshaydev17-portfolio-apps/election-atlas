@@ -21,8 +21,8 @@ Commission on 2026-11-02 that rebuild them byte for byte. A Lok Sabha file with
 neither its own sha256 nor a reproduced registry entry is not imported (see
 --list-static).
 
-A file under countries/IN/inputs/ replaces the pinned data file at the same path:
-the Lok Sabha 1980-2004 state files, rebuilt after the move, are imported from there.
+A file under countries/IN/inputs/ replaces the pinned data file at the same path,
+or adds one the pinned data lacks; countries/IN/inputs/README.md lists them.
 
 Row ids are 48-bit hashes of natural keys, so rows shared by both days (sources,
 parties, regions, terms, seats) are written with INSERT OR IGNORE and get the same

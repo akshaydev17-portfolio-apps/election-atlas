@@ -129,12 +129,12 @@ of assembly segments, and we hold that mapping.
 | default | nothing selected; both maps at rest |
 | hover / focus | a segment or a seat lifts, its counterpart answers |
 | selected | a click holds the pairing so the tables can be read against it |
-| empty | **a state whose assembly boundaries are not current** — see below |
+| empty | **a place with no assembly map** — see below |
 | loading | a state's geometry and results being fetched |
 | error | a year or a state with no result file |
 
-**The empty state is not hypothetical and must be designed, not stubbed.** The
-assembly boundary source validates for only part of the country; for the rest the
+**The empty state is not hypothetical and must be designed, not stubbed.** Five
+union territories have no legislative assembly, so there is nothing to map; there the
 MLA panel must say so plainly and show nothing it cannot stand behind. A
 greyed-out fake map would be worse than an empty panel.
 
