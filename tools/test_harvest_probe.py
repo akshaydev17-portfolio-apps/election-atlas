@@ -156,7 +156,7 @@ class TheTwelveRequests(unittest.TestCase):
     def test_nothing_is_chosen_by_hand(self):
         rows = table(self.printed)
         self.assertIn('Lok Sabha 18, 2 sessions, 2 begun; asking about session 8', rows[1][8])
-        self.assertIn('session 8, 2026-12-03: 3 rows (NR 1, S 1, S* 1)', rows[5][8])   # the last day of the session before the latest
+        self.assertIn('session 8, 2026-12-03: 3 rows, 2 signed, the lowest number that signed 40', rows[5][8])   # the last day of the session before the latest
         self.assertIn('member 40, session 8: 2 rows, total 2', rows[6][8])             # the lowest that signed; 31 need not sign
         self.assertIn('3 works, 3 different ids, the tile says 3', rows[12][8])
 
@@ -189,6 +189,7 @@ class NothingPublishedYet(unittest.TestCase):
             ('/api_ls/member/getMemberAttendanceDateWise', [], 5),
             ('member questions', [], 6),
             ('member questions', [{'listOfQuestions': [], 'totalRecordSize': 0}], 6),
+            ('member questions', [{'listOfQuestions': [], 'totalRecordSize': None}], 6),
             (FUND + 'getTilesReportData', {'Total Works Recommended': json.dumps([{'Total_Amt': 0.0}])}, 12),
         )
         for path, body, number in cases:
@@ -333,7 +334,43 @@ class AHostThatDoesNotAnswerAsExpected(unittest.TestCase):
     def test_a_page_where_json_is_expected_fails_and_shows_how_it_begins(self):
         printed, requests, rows = self.failing(lambda bodies: bodies.update({FUND + 'getStateData': (200, {'Content-Type': 'text/html'}, b'<html>Request Rejected</html>')}))
         self.assertEqual((rows[7][3], rows[7][7]), ('200', 'NO'))
-        self.assertIn("not JSON (text/html); the answer begins b'<html>Request Rejected</html>'", rows[7][8])
+        self.assertIn("not JSON (text/html, JSONDecodeError); the answer begins b'<html>Request Rejected</html>'", rows[7][8])
+
+    def test_no_field_of_a_members_row_is_printed_when_an_answer_fails_or_cannot_be_read(self):
+        register = '/api_ls/member/getMemberAttendanceDateWise'
+        row = b'[{"mpsno":31,"memberName":"Madeup"}]'
+        damaged = (
+            (200, {}, row + b'\xff'),
+            (200, {}, b'[{"mpsno":31,"memberName":"Madeup\x01"}]'),
+            (200, {}, b'\xef\xbb\xbf' + row),
+            (200, {}, b'<List><item><memberName>Madeup</memberName></item></List>'),
+            (200, {}, b'31,Madeup'),
+            (403, {}, row),
+            (500, {}, b'\xef\xbb\xbf' + row),
+        )
+        for path, number in ((register, 5), (FUND + 'getMpAndConstCombo', 9)):
+            for body in damaged:
+                with self.subTest(request=number, body=body):
+                    printed, requests, rows = self.failing(lambda bodies: bodies.update({path: body}))
+                    self.assertEqual(rows[number][3], str(body[0]))
+                    self.assertNotIn('Madeup', printed)
+
+    def test_a_member_row_with_a_name_where_its_number_should_be_is_not_printed(self):
+        printed, requests, rows = self.failing(lambda bodies: bodies.update({FUND + 'getMpAndConstCombo': [{'ID': 'Madeup', 'CAPTION': 'Madeup'}]}))
+        self.assertIn('a member row whose ID is not a number', rows[9][8])
+        self.assertNotIn('Madeup', printed)
+
+    def test_the_members_questions_are_asked_for_when_only_the_member_list_failed(self):
+        printed, requests, rows = self.failing(lambda bodies: bodies.update({'/api_ls/member': (403, {}, b'')}))
+        self.assertEqual([rows[n][3] for n in range(1, 7)], ['200', '403', '200', '200', '200', '200'])
+        self.assertIn('member 40, session 8', rows[6][8])
+
+    def test_without_the_member_list_and_the_register_there_is_no_member_to_ask_about(self):
+        def refuse(bodies):
+            bodies['/api_ls/member'] = bodies['/api_ls/member/getMemberAttendanceDateWise'] = (403, {}, b'')
+        printed, requests, rows = self.failing(refuse)
+        self.assertEqual(rows[6][3], 'not attempted')
+        self.assertIn('the answer to request 2', rows[6][8])
 
     def test_an_unknown_country_fails_nothing(self):
         bodies = answers()

@@ -9,6 +9,7 @@ in the few tests that need real time, which is then a fraction of a second.
 """
 import email.utils
 import json
+import socket
 import sys
 import tempfile
 import threading
@@ -214,6 +215,21 @@ class AFailedRequestIsRetried(unittest.TestCase):
             f.fetch('https://127.0.0.1:1/x')
         self.assertEqual((len(asked), raised.exception.attempts, raised.exception.status, hand.sleeps), (1, 1, None, []))
         self.assertIn('SSLCertVerificationError', raised.exception.reason)
+
+    def test_what_a_host_sends_in_place_of_a_status_line_is_not_repeated(self):
+        with socket.create_server(('127.0.0.1', 0)) as server:
+            def talk():
+                connection, _ = server.accept()
+                with connection:
+                    connection.recv(65536)
+                    connection.sendall(b'[{"memberName":"Madeup"}]\r\n')
+            thread = threading.Thread(target=talk)
+            thread.start()
+            with self.assertRaises(FetchFailed) as raised:
+                fetcher(retry_waits=())[0].fetch(f'http://127.0.0.1:{server.getsockname()[1]}/')
+            thread.join(5)
+        self.assertIn('no complete answer (BadStatusLine)', str(raised.exception))
+        self.assertNotIn('Madeup', str(raised.exception))
 
     def test_an_answer_cut_short_is_retried(self):
         f, hand = fetcher()

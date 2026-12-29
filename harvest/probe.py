@@ -154,34 +154,29 @@ def read_bills(doc):
     return f'{len(rows_with(doc["records"], BILL_FIELDS, "bills"))} bills', {}
 
 
-def questions(doc):
+def questions(doc, what):
     need(isinstance(doc, list) and len(doc) == 1 and isinstance(doc[0], dict), 'not a list of one object')
-    need('totalRecordSize' in doc[0] and isinstance(doc[0].get('listOfQuestions'), list), 'no totalRecordSize or listOfQuestions')
-    total = whole(doc[0]['totalRecordSize'])
-    need(total is not None, 'totalRecordSize is not a number')
-    return total, doc[0]['listOfQuestions']
+    total = whole(doc[0].get('totalRecordSize'))
+    rows = rows_with(doc[0].get('listOfQuestions'), QUESTION_FIELDS, f'{what}, total {total}')
+    need(total is not None, 'no totalRecordSize that is a number')
+    return total, rows
 
 
 def read_question_total(doc):
-    total, rows = questions(doc)
-    rows_with(rows, QUESTION_FIELDS, f'a total of {total}')
+    total, _ = questions(doc, 'questions')
     return f'total {total}', {}
 
 
 def read_register(doc, asked):
     rows = rows_with(doc, REGISTER_FIELDS, f'register, {asked}')
-    marks = {}
-    for row in rows:
-        marks[row['attendanceStatus']] = marks.get(row['attendanceStatus'], 0) + 1
     signed = [whole(row['mpsno']) for row in rows if str(row['attendanceStatus']).startswith('S') and whole(row['mpsno']) is not None]
-    return (f'{asked}: {len(rows)} rows ({", ".join(f"{k} {v}" for k, v in sorted(marks.items(), key=str))})'
+    return (f'{asked}: {len(rows)} rows, {len(signed)} signed'
             f'{f", the lowest number that signed {min(signed)}" if signed else ""}',
             {'member': min(signed)} if signed else {})
 
 
 def read_member_questions(doc, asked):
-    total, rows = questions(doc)
-    rows_with(rows, QUESTION_FIELDS, f'{asked}: a total of {total}')
+    total, rows = questions(doc, asked)
     return f'{asked}: {len(rows)} rows, total {total}', {}
 
 
@@ -197,7 +192,9 @@ def read_seats(doc, asked):
 
 def read_member_rows(doc, asked):
     rows = rows_with(doc, ('ID', 'CAPTION'), 'member rows')
-    return f'{asked}: {len(rows)} member rows, the first {rows[0]["ID"]}', {'fund_member': rows[0]['ID']}
+    first = whole(rows[0]['ID'])
+    need(first is not None, 'a member row whose ID is not a number')
+    return f'{asked}: {len(rows)} member rows, the first {first}', {'fund_member': first}
 
 
 def read_tiles(doc, asked):
@@ -235,6 +232,12 @@ def read_works(doc, asked, tile_count):
     ids = {str(row['WORK_RECOMMENDATION_DTL_ID']) for row in works}
     tile = 'no tile to compare' if tile_count is None else f'the tile says {tile_count}'
     return f'{asked}: {len(works)} works, {len(ids)} different ids, {tile}', {}
+
+
+def beginning(answer):
+    """How an HTML page begins, for a note. Any other body may hold a member's row and is never shown."""
+    start = answer.body.lstrip()[:80]
+    return f'; the answer begins {start!r}' if start.lower().startswith((b'<html', b'<!doctype html')) else ''
 
 
 # ---- the run ----
@@ -292,7 +295,7 @@ class Probe:
         except FetchFailed as failed:
             result.sent, result.status, result.seconds, result.attempts = True, failed.status, failed.seconds, failed.attempts
             result.size = len(failed.answer.body) if failed.answer else None
-            result.note = failed.reason + (f'; the answer begins {failed.answer.body[:80]!r}' if failed.answer and failed.answer.body else '')
+            result.note = failed.reason + (beginning(failed.answer) if failed.answer else '')
             self.line(result)
             return
         result.sent, result.status, result.size = True, answer.status, len(answer.body)
@@ -315,7 +318,7 @@ class Probe:
         except (ValueError, Missing) as error:
             result.fields = False
             result.note = (f'fields missing: {error}' if isinstance(error, Missing)
-                           else f'not JSON ({answer.header("content-type")}); the answer begins {answer.body[:80]!r}')
+                           else f'not JSON ({answer.header("content-type")}, {type(error).__name__}){beginning(answer)}')
         self.line(result)
 
     def line(self, result):
@@ -337,7 +340,8 @@ class Probe:
                  lambda doc: read_register(doc, f'session {f["session"]}, {when:%Y-%m-%d}'), needs=(1,))
         self.ask(6, f'/api_ls/question/qetFilteredQuestionsAns?loksabhaNo={f.get("loksabha")}&pageNo=1&locale=en&pageSize=500'
                     f'&memberCode={f.get("member")}&sessionNumber={f.get("session")}',
-                 lambda doc: read_member_questions(doc, f'member {f["member"]}, session {f["session"]}'), needs=(1, 2))
+                 lambda doc: read_member_questions(doc, f'member {f["member"]}, session {f["session"]}'),
+                 needs=(1,) if 'member' in f else (1, 2))
 
     def fund(self):
         f = self.found

@@ -246,7 +246,9 @@ class PoliteFetcher:
             # refused, reset, timed out, name not found, cut short: a second try may cure these.
             # A certificate this machine does not trust is not cured by asking again.
             cause = getattr(error, 'reason', error)
-            return (None, f'no complete answer ({type(cause).__name__}: {cause})',
+            # An HTTPException can quote what the host sent, which may be part of a member's row.
+            what = type(cause).__name__ + ('' if isinstance(cause, http.client.HTTPException) else f': {cause}')
+            return (None, f'no complete answer ({what})',
                     not isinstance(cause, ssl.SSLCertVerificationError), self._clock() - started)
         seconds = self._clock() - started
         answer = Answer(url, status, got, data, seconds, attempt)
