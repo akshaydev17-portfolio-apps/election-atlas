@@ -92,7 +92,7 @@ export function tailFor(query, docs) {
     return [india, stateCrumb, { label: constituencyOf(par, pc) }];
   }
   const coverage = docs["geo/ac/coverage.json"] ?? null;
-  const ac = findAssemblySeat(isMapped(coverage, state) ? docs[`geo/ac/${state}.json`] ?? null : null, query.seat);
+  const ac = findAssemblySeat(isMapped(coverage, state) ? docs[`geo/ac/${state}.json`] ?? null : null, query.seat, query.no);
   return [india, stateCrumb, { label: ac.name || "Assembly seat" }];
 }
 

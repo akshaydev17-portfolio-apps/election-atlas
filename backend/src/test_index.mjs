@@ -376,7 +376,8 @@ const DOCS = {
   "geo/ls/IN-PB.json": { objects: { pcs: { geometries: [{ properties: { ls_seat_name: "Bathinda" } }] } } },
   "parliament/IN-PB/bathinda.json": { profile: { constituency: "Bathinda (as recorded)", state: "Punjab" } },
   "geo/ac/coverage.json": { checked: { "IN-BR": true } },
-  "geo/ac/IN-BR.json": { objects: { acs: { geometries: [{ properties: { ac: "Agiaon (SC)" } }, { properties: { ac: "Valmiki Nagar" } }] } } },
+  "geo/ac/IN-BR.json": { objects: { acs: { geometries: [{ properties: { ac: "Agiaon (SC)" } }, { properties: { ac: "Valmiki Nagar" } },
+    { properties: { ac: "Kalyanpur", no: 16 } }, { properties: { ac: "Kalyanpur (SC)", no: 131 } }] } } },
   // present, but not listed in coverage.json: the MLA page does not use it
   "geo/ac/IN-UP.json": { objects: { acs: { geometries: [{ properties: { ac: "Behat" } }] } } },
 };
@@ -418,6 +419,11 @@ test("each page hands compose() its crumbs, named from the data the page reads",
     [INDIA, { label: "Uttar Pradesh", href: "/elections/india/state/?s=IN-UP" }, { label: "Gorakhpur" }]);
   assert.deepEqual(await tailSent("/elections/india/mla/?s=IN-BR&c=agiaon"),
     [INDIA, { label: "Bihar", href: "/elections/india/state/?s=IN-BR" }, { label: "Agiaon (SC)" }]);
+  // two seats share the name: the number in the address says which, as on the page
+  for (const [no, label] of [[16, "Kalyanpur"], [131, "Kalyanpur (SC)"]]) {
+    assert.deepEqual(await tailSent(`/elections/india/mla/?s=IN-BR&c=kalyanpur&n=${no}`),
+      [INDIA, { label: "Bihar", href: "/elections/india/state/?s=IN-BR" }, { label }]);
+  }
 });
 
 test("crumbs follow the pages' own defaults and fallbacks", async () => {

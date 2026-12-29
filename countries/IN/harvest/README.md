@@ -52,15 +52,17 @@ the atlas reuses it on (`docs/adr/0006-assembly-maps-for-every-legislature.md`).
   (`--only IN-GA:2008` for one map, `--dry-run` to write nothing). The 8 maps older
   than the harvester (UP, WB, BR, TN, OD, PB, CT, HR) are not in `MAPS`: it keeps
   their files and entries as they are.
-- A new delimitation of a legislature in `MAPS`: add its map to `MAPS` with the
-  elections held on it, and leave the map it replaces there with the elections it
-  keeps. Run both versions together (`--only IN-GA:2008 --only IN-GA:{year}`, or no
-  `--only`): the old one is then written as `{STATE}-{year}.json` and `{STATE}.json`
-  becomes the new one. The new one alone would overwrite the old one's file. Use the
-  cache that holds the old map's answer, since the layer may by then draw the new seats.
-- A new delimitation of one of the 8 older maps: first, by hand, rename
-  `data/geo/ac/{STATE}.json` to `{STATE}-2008.json` and set `file` of its `2008` entry
-  in `coverage.json` to that name. Then add the new map alone to `MAPS` and run it.
+- A new delimitation, of any legislature:
+  1. By hand, rename `data/geo/ac/{STATE}.json` to `{STATE}-{year}.json`, `{year}` being
+     the key of the map it holds, and set `file` of that map's entry in
+     `coverage.json` to the new name. The entry and its elections stay as they are.
+  2. In `MAPS`, put the new map, with the elections held on it, in place of the row of
+     the map just renamed (the 8 older maps have no row: add one). A row left there
+     would be harvested again from the same address, which now answers with the new seats.
+  3. Check that the table in `NESTING` describes the new seats: it is where each one's
+     Lok Sabha seat is read from.
+  4. Run the new map alone with an empty cache (`--only {STATE}:{new year} --cache {new
+     directory}`): a cache that holds the old answer would give the old seats again.
 
 ## Tests
 
