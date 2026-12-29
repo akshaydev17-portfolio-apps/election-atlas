@@ -18,8 +18,9 @@ name: CI
 # pre-prod's sign-in gate (frontend/sweep/gate-probe.mjs), and a few states of the live site swept by the
 # plain client and then by the browser itself; that is information and fails nothing.
 # On a push to main that passes the tests, deploy.yml, which does need access, is called
-# for pre-prod, and for pre-prod only. The live site is deployed by release.yml,
-# which is started by hand with the commit to release; nothing here reaches it.
+# for pre-prod, and for pre-prod only. The live site is deployed, and the live database
+# written, by release.yml, which is started by hand with the commit to release; nothing
+# here reaches either.
 
 on:
   pull_request:
@@ -333,21 +334,16 @@ jobs:
   # deploy workflow a manual dispatch also runs: the copy of the live database,
   # the D1 export and diff, the provenance gates, the Worker deploy and the smoke
   # check, against the twin's own database and Worker. The live Worker is not
-  # deployed by a merge: it changes only when release.yml promotes a commit
-  # pre-prod is running (README, "Releases").
-  # pending_ok is never set here, so a merge that bumps
-  # backend/atlas-source.json, and carries no migration, needs the new documents in the live database
-  # first: run "Import into D1" by hand, with `production`, from the branch,
-  # then merge. The pre-prod job copies the live database into the twin
-  # and passes; the twin's database needs no import of its own. Without that
-  # import the pre-prod job fails before anything is uploaded; run the import,
-  # then re-run the failed job.
-  # A merge that carries a migration is merged first: the pre-prod job rehearses
-  # it on a copy of the live database; then run "Import into D1" from main with
-  # `production`, which applies it to the live database, and which refuses a
-  # pending migration unless pre-prod is running the commit it is run on; then
-  # release. A data bump that also needs a migration goes in as two merges, the
-  # migration first.
+  # deployed by a merge, and the live database is not written by one: both
+  # change only when release.yml promotes a commit pre-prod is running (README,
+  # "Releases").
+  # A merge that adds documents (a new pin in backend/atlas-source.json, or
+  # files under countries/IN/inputs) needs nothing run by hand: the pre-prod job
+  # copies the live database into the twin, applies the commit's pending
+  # migrations to the copy and imports into it the documents the commit lists
+  # and the copy lacks, so the job is green and pre-prod shows the new data. The
+  # live database gets the same migrations and documents inside the release of
+  # that commit, by the same two steps. pending_ok is never set here.
   # Re-run this job only if no newer merge has deployed since: a re-run
   # deploys its own, older commit over the newer one on pre-prod. Skipped on
   # pull_request.

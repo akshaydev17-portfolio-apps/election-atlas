@@ -31,7 +31,7 @@ frontend/lib/regime.ts, the module the atlas's own tests read).
 --complete-against <data dir> refuses a site that lacks any results/ or cabinet/
 file that directory holds: every data file the pages read before the move must
 be either exported from D1 or committed here. With --pending-ok the missing files
-are listed as pending instead (a deploy made before every import day has run);
+are listed as pending instead (a manual pre-prod deploy asked for with pending_ok);
 the pages then show "not available yet" for them, and /elections, while D1 lists
 no country yet, says so instead of refusing the build.
 """

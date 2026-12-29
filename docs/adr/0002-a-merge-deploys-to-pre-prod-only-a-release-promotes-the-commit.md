@@ -1,6 +1,13 @@
 # 2. A merge deploys to pre-prod only; a release promotes the commit to the live site
 
-Status: Accepted
+Status: Accepted. Decision 4 (a release never writes the live database), decision 5 (the gate on
+a `production` import), the table "Which job touches which database" and every documented order
+about the import are superseded by
+[ADR 0006](0006-new-data-reaches-pre-prod-on-the-merge-and-the-live-database-inside-the-release.md)
+(2026-12-30): a release now applies the commit's migrations and imports its documents into the
+live database, after the gate, and nothing else writes it. The consequence that neither GitHub
+environment has a branch rule is out of date too: both take jobs from `main` only (read on
+2026-12-30).
 Date: 2026-12-29
 
 ## Context

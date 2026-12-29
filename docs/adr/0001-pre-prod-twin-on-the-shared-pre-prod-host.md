@@ -4,7 +4,12 @@ Status: Accepted. Decision 6, the manual `production` run of `deploy.yml`, and t
 job touches which database" are superseded by [ADR 0002](0002-a-merge-deploys-to-pre-prod-only-a-release-promotes-the-commit.md)
 (2026-12-29): a merge now deploys to pre-prod only, and a release promotes the commit. The tool's
 actions are no longer taken at the moving tag `v1`: [ADR 0003](0003-the-tools-actions-are-pinned-to-one-exact-version.md)
-(2026-12-29) pins them to one exact version.
+(2026-12-29) pins them to one exact version. Everything here about `d1-import.yml` (its
+`environment` input in decision 7, the import of a data bump by hand before its merge, a
+migration reaching the live database by hand) is superseded by
+[ADR 0006](0006-new-data-reaches-pre-prod-on-the-merge-and-the-live-database-inside-the-release.md)
+(2026-12-30): that workflow is gone, a pre-prod deploy imports into the twin, and only a release
+writes the live database.
 Date: 2026-12-28
 
 ## Context
