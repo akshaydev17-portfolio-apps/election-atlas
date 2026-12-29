@@ -454,6 +454,9 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
             ('release.yml', 'tag'): (['workflow_dispatch'], None, {}),
             ('r2-upload.yml', 'upload'): (['workflow_dispatch'], None, {}),
             ('harvest-probe.yml', 'probe'): (['workflow_dispatch'], None, {}),
+            # a schedule: one bucket and no database; each job's `if` is TheParliamentHarvestWritesPreProdOnly's to check
+            **{(HARVEST, job_name): (['schedule', 'workflow_dispatch'], jobs(HARVEST)[job_name]['if'], {})
+               for job_name in ('ready', 'harvest', 'publish', 'record')},
         })
         self.assertEqual([job for job, (_, _, written) in found.items() if LIVE_DATABASE in written], [('release.yml', 'production')],
                          'the live database is written by the release job and by no other')
