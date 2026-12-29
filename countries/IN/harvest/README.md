@@ -42,17 +42,25 @@ the atlas reuses it on (`docs/adr/0006-assembly-maps-for-every-legislature.md`).
 - It asks Esri India's layer once a state through `harvest/politefetch.py` (one
   request at a time, a gap, the atlas's client string), and sends no credential.
 - It stops, writing nothing, on seats not numbered 1 to N once each, an answer cut
-  short, a row of another state, or a seat whose name is not the one the
-  Commission's table gives that number. A spelling difference it accepts is printed;
-  a different name needs an entry in `ONE_SEAT`, read and added by hand.
+  short, a row of another state, a name with a control character in it, or a seat
+  whose name is not the one the Commission's table gives that number. A spelling
+  difference it accepts is printed; a different name needs an entry in `ONE_SEAT`,
+  read and added by hand.
 - `harvest/topology.py` turns the polygons into the small TopoJSON the pages draw:
   a border two seats share is one arc, so neighbours cannot drift apart.
 - run: `.venv/bin/python countries/IN/harvest/harvest-ac-boundaries.py`
-  (`--only IN-GA:2008` for one map, `--legacy` to check the 8 older maps against
-  DataMeet's file and record what was found, `--dry-run` to write nothing).
-- A new delimitation: add its map to `MAPS` with the elections held on it, and give
-  the map it replaces the elections it keeps. The replaced map is then written as
-  `{STATE}-{year}.json` and `{STATE}.json` becomes the new one.
+  (`--only IN-GA:2008` for one map, `--dry-run` to write nothing). The 8 maps older
+  than the harvester (UP, WB, BR, TN, OD, PB, CT, HR) are not in `MAPS`: it keeps
+  their files and entries as they are.
+- A new delimitation of a legislature in `MAPS`: add its map to `MAPS` with the
+  elections held on it, and leave the map it replaces there with the elections it
+  keeps. Run both versions together (`--only IN-GA:2008 --only IN-GA:{year}`, or no
+  `--only`): the old one is then written as `{STATE}-{year}.json` and `{STATE}.json`
+  becomes the new one. The new one alone would overwrite the old one's file. Use the
+  cache that holds the old map's answer, since the layer may by then draw the new seats.
+- A new delimitation of one of the 8 older maps: first, by hand, rename
+  `data/geo/ac/{STATE}.json` to `{STATE}-2008.json` and set `file` of its `2008` entry
+  in `coverage.json` to that name. Then add the new map alone to `MAPS` and run it.
 
 ## Tests
 

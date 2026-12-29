@@ -21,8 +21,9 @@ HERE = Path(__file__).resolve().parent
 HARVEST = HERE.parent / "harvest"
 REPO = HERE.parents[2]
 sys.path.insert(0, str(REPO))
-from harvest import politefetch  # noqa: E402
+sys.path.insert(0, str(REPO / "tools"))
 from harvest.common import SourceShapeError  # noqa: E402
+from standin import StandIn  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("harvest_ac_boundaries", HARVEST / "harvest-ac-boundaries.py")
 hb = importlib.util.module_from_spec(spec)
@@ -60,24 +61,12 @@ class Asking(unittest.TestCase):
         self.assertEqual(q["where"], ["state_ut='Madhya Pradesh' AND cons_code>=116 AND cons_code<=230"])
 
     def test_the_layer_is_asked_through_the_polite_fetcher_under_the_atlas_name(self):
-        self.assertIs(hb.PoliteFetcher, politefetch.PoliteFetcher)
-        config = json.loads((REPO / "harvest" / "config.json").read_text())
-        self.assertIn("Election Atlas (+https://akshayprabhakant.com/elections/)", json.dumps(config))
-        asked = []
-
-        class Fetcher:
-            def __init__(self, **kw):
-                pass
-
-            def fetch(self, url):
-                asked.append(url)
-                return mock.Mock(body=b'{"features": []}')
-
-        with tempfile.TemporaryDirectory() as cache, mock.patch.object(hb, "PoliteFetcher", Fetcher), \
-                mock.patch.object(hb, "_fetcher", None):
-            first = hb.polite_fetch(hb.esri_url("Goa"), cache)
-            again = hb.polite_fetch(hb.esri_url("Goa"), cache)
-        self.assertEqual(asked, [hb.esri_url("Goa")], "a cached answer is not asked for twice")
+        with StandIn(lambda request: (200, {}, b'{"features": []}')) as host, \
+                tempfile.TemporaryDirectory() as cache, mock.patch.object(hb, "_fetcher", None):
+            first = hb.polite_fetch(host.url("/query?f=geojson"), cache)
+            again = hb.polite_fetch(host.url("/query?f=geojson"), cache)
+        self.assertEqual([r.path for r in host.requests], ["/query?f=geojson"], "a cached answer is not asked for twice")
+        self.assertEqual(host.requests[0].headers["user-agent"], "Election Atlas (+https://akshayprabhakant.com/elections/)")
         self.assertEqual(first["sha256"], again["sha256"])
         self.assertEqual(first["fetched_at"], again["fetched_at"])
         self.assertRegex(first["fetched_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
@@ -94,6 +83,10 @@ class TheLayersAnswer(unittest.TestCase):
         got = self.seats([feature(0, "Data Not Available", 9, 9), feature(1, " Alpha  East ", 0, 0),
                           feature(2, "Beta", 1, 0), feature(998, "No Assembly", 5, 5), feature(999, "x", 6, 6)])
         self.assertEqual({no: name for no, (name, _polys) in got.items()}, {1: "Alpha East", 2: "Beta"})
+
+    def test_a_hyphen_the_layer_lost_is_put_back(self):
+        got = self.seats([feature(1, "Hajo\x02 Sualkuchi", 0, 0)])
+        self.assertEqual(got[1][0], "Hajo-Sualkuchi")
 
     def test_an_answer_cut_short_is_refused(self):
         with self.assertRaisesRegex(SourceShapeError, "cut its answer short"):
@@ -212,7 +205,22 @@ class Deriving(unittest.TestCase):
         self.assertEqual((entry["file"], entry["acs"], entry["pcs"], entry["source"]), ("geo/ac/IN-XX.json", 4, 2, "esri-india"))
         self.assertEqual((entry["request"], entry["sha256"], entry["fetched_at"]),
                          ("https://livingatlas.esri.in/x", "a" * 64, "2026-12-29T00:00:00Z"))
+        self.assertEqual(entry["nesting"], "eci-ge2024-table34")
         self.assertEqual(notes, [])
+
+    def test_a_name_with_a_control_character_stops_the_harvest(self):
+        seats = {no: (name, [box(no - 1, 0)]) for no, name in self.NAMES.items()}
+        seats[2] = ("Be\x02ta", seats[2][1])
+        with self.assertRaisesRegex(SourceShapeError, "seat 2 has a control character"):
+            self.derive(seats=seats)
+        table = {no: (1 if no < 3 else 2, "West" if no < 3 else "Ea\x02st", name) for no, name in self.NAMES.items()}
+        with self.assertRaisesRegex(SourceShapeError, "seat 3 has a control character"):
+            self.derive(table=table)
+        old = dict(self.M, version=1976, source="datameet")
+        got = answer([])
+        with mock.patch.object(hb, "MAPS", [old, self.M]), mock.patch.object(hb, "datameet_seats", return_value=(got, got, seats)):
+            with self.assertRaisesRegex(SourceShapeError, "seat 2 has a control character"):
+                hb.derive(old, "unused")
 
     def test_a_missing_seat_stops_the_harvest(self):
         seats = {no: (name, [box(no - 1, 0)]) for no, name in self.NAMES.items() if no != 3}
@@ -287,7 +295,8 @@ class TheCommittedMaps(unittest.TestCase):
         self.assertEqual(sorted((m["region"], m["version"], m["source"]) for m in hb.MAPS if not hb.is_current(m)),
                          [("IN-AS", 1976, "datameet"), ("IN-JK", 1995, "datameet")])
         self.assertTrue(all(m["source"] == "esri-india" for m in hb.MAPS if hb.is_current(m)))
-        self.assertEqual(sorted(set(current) | set(hb.LEGACY)), sorted(COVERAGE["checked"]))
+        self.assertEqual(sorted(set(COVERAGE["checked"]) - set(current)),
+                         ["IN-BR", "IN-CT", "IN-HR", "IN-OD", "IN-PB", "IN-TN", "IN-UP", "IN-WB"])
 
     def test_each_committed_entry_is_what_the_harvester_asks_for_and_writes(self):
         for m in hb.MAPS:
@@ -295,6 +304,7 @@ class TheCommittedMaps(unittest.TestCase):
             self.assertEqual(entry["file"], hb.map_file(m, hb.is_current(m)))
             self.assertEqual(entry["acs"], m["seats"])
             self.assertEqual(entry["source"], m["source"])
+            self.assertEqual(entry.get("nesting"), hb.NESTING_ID if hb.is_current(m) else None)
             if m["source"] == "esri-india":
                 asked = [entry["request"]] + [b["request"] for b in entry.get("also", [])]
                 self.assertEqual(asked, [hb.esri_url(m["name"], span) for span in m.get("spans") or [None]])
@@ -305,6 +315,13 @@ class TheCommittedMaps(unittest.TestCase):
             raw = (REPO / "data" / entry["file"]).read_bytes()
             self.assertEqual(len(raw), entry["bytes"])
             self.assertEqual(raw, hb.serialize(json.loads(raw)), "written compact, with a final newline")
+
+    def test_no_name_on_a_committed_map_holds_a_control_character(self):
+        for state in COVERAGE["checked"].values():
+            for m in state["maps"].values():
+                for g in json.loads((REPO / "data" / m["file"]).read_bytes())["objects"]["acs"]["geometries"]:
+                    for name in (g["properties"]["ac"], g["properties"].get("pc", "")):
+                        self.assertTrue(name.isprintable(), (m["file"], name))
 
     def test_the_record_carries_the_publishers_words_from_the_registry(self):
         sources = hb.boundary_publishers()

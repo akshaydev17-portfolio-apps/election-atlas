@@ -77,16 +77,21 @@ export function noAcMapText(coverage: Coverage | null, state: string, name: stri
 }
 
 /* Under the map: the seats that are on no map, and, for an election held on a
-   map since redrawn, that this is the earlier map. */
-export function acMapNotes(shown: ShownAcMap | null, cover: StateCoverage | undefined | null, year: number | null): string[] {
+   map since redrawn, that this is the earlier map. A note about a seat of the
+   current map carries the seat, for the page to link its MLA page. */
+export type AcMapNote = { text: string; seat?: { ac: string; no: string } };
+export function acMapNotes(shown: ShownAcMap | null, cover: StateCoverage | undefined | null, year: number | null): AcMapNote[] {
   if (!shown) return [];
-  const notes: string[] = [];
+  const notes: AcMapNote[] = [];
   if (!shown.current && cover && year != null) {
-    notes.push(`The ${year} election was held on the constituencies in force before the ${cover.current} redraw: `
-      + `${shown.map.acs} seats, drawn here as they were then.`);
+    notes.push({ text: `The ${year} election was held on the constituencies in force before the ${cover.current} redraw: `
+      + `${shown.map.acs} seats, drawn here as they were then.` });
   }
   for (const [no, seat] of Object.entries(shown.map.no_territory ?? {})) {
-    notes.push(`${seat} (seat ${no}) has no territory, so it is not on the map; its result is in the table below.`);
+    notes.push({
+      text: `${seat} (seat ${no}) has no territory, so it is not on the map; it is counted in the table below.`,
+      ...(shown.current ? { seat: { ac: seat, no } } : {}),
+    });
   }
   return notes;
 }

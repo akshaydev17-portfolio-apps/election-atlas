@@ -348,10 +348,13 @@ test('where there is no assembly map the panel says why, and says nothing about 
 test('under the map: an earlier map is named as one, and a seat with no territory is named', () => {
   const assam = coverage.checked['IN-AS'];
   assert.deepEqual(acMapNotes(acMapFor(assam, 2021), assam, 2021),
-    ['The 2021 election was held on the constituencies in force before the 2023 redraw: 126 seats, drawn here as they were then.']);
+    [{ text: 'The 2021 election was held on the constituencies in force before the 2023 redraw: 126 seats, drawn here as they were then.' }]);
   assert.deepEqual(acMapNotes(acMapFor(assam, 2026), assam, 2026), []);
   const sikkim = coverage.checked['IN-SK'];
   assert.deepEqual(acMapNotes(acMapFor(sikkim, 2024), sikkim, 2024),
-    ['Sangha (seat 32) has no territory, so it is not on the map; its result is in the table below.']);
+    [{ text: 'Sangha (seat 32) has no territory, so it is not on the map; it is counted in the table below.', seat: { ac: 'Sangha', no: '32' } }]);
+  // an MLA page is a seat of the current map, so a seat of an earlier one carries no link
+  const earlier = { version: '1976', current: false, map: sikkim.maps['2008'] };
+  assert.deepEqual(acMapNotes(earlier, null, 2024).map((n) => n.seat), [undefined]);
   assert.deepEqual(acMapNotes(null, null, 2024), []);
 });

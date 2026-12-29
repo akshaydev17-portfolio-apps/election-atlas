@@ -35,13 +35,14 @@ the atlas draws.
 The harvester stops, and writes nothing, when a state's seats are not exactly
 1..N, when a seat's name disagrees with the Commission's beyond spelling, when a
 seat has no Lok Sabha seat in the table, or when a simplified seat no longer
-covers the middle of the shape it was made from.
+covers the middle of the shape it was made from. Nor does it write a name that
+holds a control character: the layer has U+0002 and a space where a hyphen was
+lost, which is put back; any other is refused.
 
 Usage (from the repository root):
     python3 countries/IN/harvest/harvest-ac-boundaries.py                  # every map
     python3 countries/IN/harvest/harvest-ac-boundaries.py --only IN-GA:2008
     python3 countries/IN/harvest/harvest-ac-boundaries.py --cache /tmp/harvest --dry-run
-    python3 countries/IN/harvest/harvest-ac-boundaries.py --legacy         # only re-check the first eight
 """
 import argparse
 import datetime as dt
@@ -64,19 +65,20 @@ COVERAGE = DATA / "geo" / "ac" / "coverage.json"
 ESRI_LAYER = "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0"
 DATAMEET_RAW = "https://raw.githubusercontent.com/datameet/maps/master/assembly-constituencies/"
 ECI_FILES = "https://www.eci.gov.in/eci-backend/public/all_files/"
+NESTING_ID = "eci-ge2024-table34"
 NESTING = {
-    "eci-ge2024-table34": {
-        "publisher": "eci",
-        "table": "General Election 2024, table 34, Details of Assembly Segment of PC",
-        "url": ECI_FILES + "GE-2024-statistical-report/34-Details-Of-Assembly-Segment-Of-PC.xls",
-    },
+    "publisher": "eci",
+    "table": "General Election 2024, table 34, Details of Assembly Segment of PC",
+    "url": ECI_FILES + "GE-2024-statistical-report/34-Details-Of-Assembly-Segment-Of-PC.xls",
 }
 POINTS_PER_SEAT = 16
 
 # One row a map. `version` is the year of the delimitation the map is of, and the
 # key an election names its map by. `cycles` are the general elections held on
 # it that the atlas lists. `seats` is the size of the house; a seat in
-# `no_territory` has no area to draw and is carried without a shape.
+# `no_territory` has no area to draw and is carried without a shape. The eight
+# maps the atlas drew before this harvester existed (UP, WB, BR, TN, OD, PB, CT,
+# HR) are not here: their entries in coverage.json are kept as they are.
 MAPS = [
     {"region": "IN-AP", "version": 2008, "source": "esri-india", "name": "Andhra Pradesh", "seats": 175, "cycles": [2024]},
     {"region": "IN-AR", "version": 2008, "source": "esri-india", "name": "Arunachal Pradesh", "seats": 60, "cycles": [2024],
@@ -112,13 +114,6 @@ MAPS = [
     {"region": "IN-TR", "version": 2008, "source": "esri-india", "name": "Tripura", "seats": 60, "cycles": [2023]},
     {"region": "IN-UT", "version": 2008, "source": "esri-india", "name": "Uttarakhand", "seats": 70, "cycles": [2022]},
 ]
-# The eight maps the atlas drew before this harvester existed. They were derived
-# from DataMeet's India_AC before a record of the fetch was kept, so they are not
-# derived again here: each is checked against DataMeet's file as it is today, and
-# the entry says that this is a check and what it found.
-LEGACY = {"IN-UP": "Uttar Pradesh", "IN-WB": "West Bengal", "IN-BR": "Bihar", "IN-TN": "Tamil Nadu",
-          "IN-OD": "Orissa", "IN-PB": "Punjab", "IN-CT": "Chhattisgarh", "IN-HR": "Haryana"}
-LEGACY_VERSION = 2008
 
 # Seats the layer and the Commission's table name too differently for `same_seat`
 # to pass, read and found to be one seat: (region, number): (layer, table).
@@ -202,7 +197,7 @@ def esri_seats(m, cache):
                 raise SourceShapeError(f"{m['region']}: seat {no} is in the layer twice")
             if g is None or g["type"] not in ("Polygon", "MultiPolygon"):
                 raise SourceShapeError(f"{m['region']}: seat {no} has no polygon")
-            seats[no] = (" ".join(p["cons_name"].split()),
+            seats[no] = (" ".join(p["cons_name"].replace("\x02 ", "-").split()),
                          [g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"])
     return gots, seats
 
@@ -274,19 +269,20 @@ def datameet_seats(m, cache):
 
 
 # ── the nesting ──────────────────────────────────────────────────────────────
-_nesting = {}
+_nesting = None
 
 
-def nesting_table(key, cache):
-    """{state name, lower case: {AC number: (PC number, PC name, AC name)}} from one
-    edition of the Commission's table of assembly segments."""
-    if key not in _nesting:
-        got = fetch(NESTING[key]["url"], cache, min_bytes=100_000)
+def nesting_table(cache):
+    """{state name, lower case: {AC number: (PC number, PC name, AC name)}} from the
+    Commission's table of assembly segments."""
+    global _nesting
+    if _nesting is None:
+        got = fetch(NESTING["url"], cache, min_bytes=100_000)
         rows = next(iter(sheets(got["bytes"]).values()))
         head = next((i for i, r in enumerate(rows[:10])
                      if {"PC NO", "PC NAME", "AC NO", "AC NAME"} <= {cell(c).upper() for c in r}), None)
         if head is None:
-            raise SourceShapeError(f"{NESTING[key]['url']}: no header row with PC NO, PC NAME, AC NO and AC NAME")
+            raise SourceShapeError(f"{NESTING['url']}: no header row with PC NO, PC NAME, AC NO and AC NAME")
         col = {cell(c).upper(): j for j, c in enumerate(rows[head])}
         out = {}
         for r in rows[head + 1:]:
@@ -296,9 +292,9 @@ def nesting_table(key, cache):
             entry = (num(r[col["PC NO"]]), cell(r[col["PC NAME"]]), cell(r[col["AC NAME"]]))
             seen = out.setdefault(state, {}).setdefault(ac_no, entry)
             if seen != entry:
-                raise SourceShapeError(f"{NESTING[key]['table']}: {state} AC {ac_no} is listed as {seen} and as {entry}")
-        _nesting[key] = (got, out)
-    return _nesting[key]
+                raise SourceShapeError(f"{NESTING['table']}: {state} AC {ac_no} is listed as {seen} and as {entry}")
+        _nesting = (got, out)
+    return _nesting
 
 
 def ls_layer(region, data=DATA):
@@ -375,16 +371,11 @@ def derive(m, cache):
             f"{m['region']} {m['version']}: seats are not 1..{m['seats']} "
             f"(missing {sorted(want - set(seats) - set(bare))[:10]}, extra {sorted(set(seats) - want)[:10]})")
 
-    nest, nesting_ids = {}, []
+    nest = {}
     if current:
         state = (m.get("eci_name") or m["name"]).lower()
-        for key in NESTING:
-            _got, table = nesting_table(key, cache)
-            rows = table.get(state) or {}
-            took = {no: rows[no] for no in set(seats) | set(bare) if no in rows and no not in nest}
-            if took:
-                nest.update(took)
-                nesting_ids.append(key)
+        _got, table = nesting_table(cache)
+        nest = {no: row for no, row in table.get(state, {}).items() if no in want}
         layer = ls_layer(m["region"])
         missing = sorted(set(seats) - set(nest))
         if missing:
@@ -454,11 +445,16 @@ def derive(m, cache):
         geoms.append({"type": None, "properties": props})
         notes.append(f"seat {no} {name}: no territory, carried without a shape")
     geoms.sort(key=lambda g: g["properties"]["no"])
+    for props in (g["properties"] for g in geoms):
+        for name in (props["ac"], props.get("pc", "")):
+            if not name.isprintable():
+                raise SourceShapeError(f"{m['region']} {m['version']}: seat {props['no']} has a control character "
+                                       f"in the name {name!r}")
 
     entry = {"file": map_file(m, current), "acs": len(geoms)}
     if current:
         entry["pcs"] = len({nest[no][0] for no in nest})
-        entry["nesting"] = nesting_ids
+        entry["nesting"] = NESTING_ID
     entry.update(bytes=None, source=m["source"], **fetched)
     if by_position:
         entry["nesting_by_position"] = by_position
@@ -468,46 +464,6 @@ def derive(m, cache):
         entry["note"] = NOT_REDRAWN
     entry["shared_border"] = report["shared_length"]
     return topo, entry, notes
-
-
-def check_legacy(region, cache, data=DATA):
-    """-> the coverage entry of a map drawn before this harvester existed, after
-    checking the committed file against DataMeet's: the same seat numbers, and how
-    many of its seats cover the middle of DataMeet's shape of the same number."""
-    shp = fetch(DATAMEET_RAW + "India_AC.shp", cache, min_bytes=1_000_000)
-    dbf = fetch(DATAMEET_RAW + "India_AC.dbf", cache, min_bytes=1_000_000)
-    theirs = {}
-    for rec, polygons in read_shapefile(shp["bytes"], dbf["bytes"]):
-        no = int(float(rec["AC_NO"] or 0))
-        if rec["ST_NAME"].upper() == LEGACY[region].upper() and no and polygons:
-            theirs.setdefault(no, []).extend(polygons)
-    path = Path(data) / "geo" / "ac" / f"{region}.json"
-    raw = path.read_bytes()
-    topo = json.loads(raw)
-    geoms = topo["objects"]["acs"]["geometries"]
-    ours = [g["properties"]["no"] for g in geoms]
-    if sorted(ours) != sorted(theirs):
-        raise SourceShapeError(f"{region}: the committed map's seat numbers are not DataMeet's")
-    drawn = decode(topo, "acs")
-    covering = sum(1 for i, no in enumerate(ours) if covers(drawn[i], inner_point(theirs[no])))
-    if covering < 0.95 * len(ours):
-        raise SourceShapeError(f"{region}: only {covering} of {len(ours)} committed seats cover the middle of "
-                               f"DataMeet's shape of the same number")
-    return {
-        "file": f"geo/ac/{region}.json", "acs": len(ours), "pcs": len({g["properties"]["pcno"] for g in geoms}),
-        "bytes": len(raw), "source": "datameet",
-        "request": shp["url"], "fetched_at": shp["fetched_at"], "sha256": shp["sha256"],
-        "also": [{"request": dbf["url"], "fetched_at": dbf["fetched_at"], "sha256": dbf["sha256"]}],
-        "record": "checked",
-        "note": (f"Derived from DataMeet's India_AC before a record of the fetch was kept. Checked against the "
-                 f"file named here: the same {len(ours)} seat numbers, and {covering} of the {len(ours)} drawn seats "
-                 f"cover the middle of DataMeet's shape of the same number."),
-    }
-
-
-def manifest_cycles(region, data=DATA):
-    manifest = json.loads((Path(data) / "manifest.json").read_text(encoding="utf-8"))
-    return [int(c) for c in manifest["elections"]["ac"]["cycles"].get(region, [])]
 
 
 COVERAGE_NOTE = (
@@ -551,14 +507,11 @@ def main(argv=None) -> int:
     ap.add_argument("--only", action="append", help="REGION:VERSION, repeatable (default: every map)")
     ap.add_argument("--cache", default=str(DEFAULT_CACHE))
     ap.add_argument("--out", default=str(DATA), help="the data directory to write into")
-    ap.add_argument("--legacy", action="store_true",
-                    help="also check the eight maps drawn before this harvester against DataMeet's file, "
-                         "and rewrite their entries")
     ap.add_argument("--dry-run", action="store_true", help="fetch, derive and check, but write nothing")
     args = ap.parse_args(argv)
 
     known = {f"{m['region']}:{m['version']}": m for m in MAPS}
-    wanted = args.only or ([] if args.legacy else list(known))
+    wanted = args.only or list(known)
     unknown = [w for w in wanted if w not in known]
     if unknown:
         raise SystemExit(f"unknown map in --only: {unknown}; known: {sorted(known)}")
@@ -582,21 +535,12 @@ def main(argv=None) -> int:
         print(f"{w}: {entry['acs']} seats, {entry['bytes']} bytes, shared border {entry['shared_border']:.0%}")
         for note in notes:
             print(f"  {note}")
-    if args.legacy:
-        for region in LEGACY:
-            entry = check_legacy(region, args.cache)
-            check_source(entry, sources)
-            coverage["checked"][region] = {
-                "current": str(LEGACY_VERSION), "maps": {str(LEGACY_VERSION): entry},
-                "cycles": {str(c): str(LEGACY_VERSION) for c in sorted(manifest_cycles(region))}}
-            print(f"{region}: {entry['note']}")
-    for key in NESTING:
-        if key in _nesting:
-            got = _nesting[key][0]
-            coverage.setdefault("nesting", {})[key] = dict(NESTING[key], sha256=got["sha256"], fetched_at=got["fetched_at"])
+    if _nesting:
+        got = _nesting[0]
+        coverage["nesting"] = {NESTING_ID: dict(NESTING, sha256=got["sha256"], fetched_at=got["fetched_at"])}
     coverage["checked"] = dict(sorted(coverage["checked"].items()))
     coverage = {"note": COVERAGE_NOTE, "sources": page_sources(sources, coverage["checked"]),
-                "nesting": coverage.get("nesting", {}), "no_assembly": NO_ASSEMBLY, "checked": coverage["checked"]}
+                "nesting": coverage["nesting"], "no_assembly": NO_ASSEMBLY, "checked": coverage["checked"]}
     if not args.dry_run:
         for path, raw in files.items():
             path.parent.mkdir(parents=True, exist_ok=True)

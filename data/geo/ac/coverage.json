@@ -47,9 +47,7 @@
      "file": "geo/ac/IN-AP.json",
      "acs": 175,
      "pcs": 25,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 49093,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Andhra+Pradesh%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -69,9 +67,7 @@
      "file": "geo/ac/IN-AR.json",
      "acs": 60,
      "pcs": 2,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 17501,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Arunachal+Pradesh%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -109,10 +105,8 @@
      "file": "geo/ac/IN-AS.json",
      "acs": 126,
      "pcs": 14,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
-     "bytes": 35910,
+     "nesting": "eci-ge2024-table34",
+     "bytes": 35886,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Assam%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
      "fetched_at": "2026-12-29T20:05:18Z",
@@ -190,9 +184,7 @@
      "file": "geo/ac/IN-DL.json",
      "acs": 70,
      "pcs": 7,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 20463,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Delhi%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -212,9 +204,7 @@
      "file": "geo/ac/IN-GA.json",
      "acs": 40,
      "pcs": 2,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 11731,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Goa%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -234,9 +224,7 @@
      "file": "geo/ac/IN-GJ.json",
      "acs": 182,
      "pcs": 26,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 52386,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Gujarat%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -270,9 +258,7 @@
      "file": "geo/ac/IN-HP.json",
      "acs": 68,
      "pcs": 4,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 19570,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Himachal+Pradesh%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -321,9 +307,7 @@
      "file": "geo/ac/IN-JH.json",
      "acs": 81,
      "pcs": 14,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 23213,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Jharkhand%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -361,9 +345,7 @@
      "file": "geo/ac/IN-JK.json",
      "acs": 90,
      "pcs": 5,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 26552,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Jammu+And+Kashmir%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -384,9 +366,7 @@
      "file": "geo/ac/IN-KA.json",
      "acs": 224,
      "pcs": 28,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 64863,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Karnataka%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -406,9 +386,7 @@
      "file": "geo/ac/IN-KL.json",
      "acs": 140,
      "pcs": 20,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 39403,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Kerala%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -428,9 +406,7 @@
      "file": "geo/ac/IN-MH.json",
      "acs": 288,
      "pcs": 48,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 81992,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Maharashtra%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -450,9 +426,7 @@
      "file": "geo/ac/IN-ML.json",
      "acs": 60,
      "pcs": 2,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 17245,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Meghalaya%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -472,9 +446,7 @@
      "file": "geo/ac/IN-MN.json",
      "acs": 60,
      "pcs": 2,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 17725,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Manipur%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -495,9 +467,7 @@
      "file": "geo/ac/IN-MP.json",
      "acs": 230,
      "pcs": 29,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 65479,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Madhya+Pradesh%27+AND+cons_code%3E%3D0+AND+cons_code%3C%3D115&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -524,9 +494,7 @@
      "file": "geo/ac/IN-MZ.json",
      "acs": 40,
      "pcs": 1,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 12020,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Mizoram%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -546,9 +514,7 @@
      "file": "geo/ac/IN-NL.json",
      "acs": 60,
      "pcs": 1,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 17271,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Nagaland%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -627,9 +593,7 @@
      "file": "geo/ac/IN-PY.json",
      "acs": 30,
      "pcs": 1,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 8156,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Puducherry%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -649,9 +613,7 @@
      "file": "geo/ac/IN-RJ.json",
      "acs": 200,
      "pcs": 25,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 56791,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Rajasthan%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -671,9 +633,7 @@
      "file": "geo/ac/IN-SK.json",
      "acs": 32,
      "pcs": 1,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 9276,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Sikkim%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -696,9 +656,7 @@
      "file": "geo/ac/IN-TG.json",
      "acs": 119,
      "pcs": 17,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 34622,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Telangana%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -747,9 +705,7 @@
      "file": "geo/ac/IN-TR.json",
      "acs": 60,
      "pcs": 2,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 17959,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Tripura%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",
@@ -798,9 +754,7 @@
      "file": "geo/ac/IN-UT.json",
      "acs": 70,
      "pcs": 5,
-     "nesting": [
-      "eci-ge2024-table34"
-     ],
+     "nesting": "eci-ge2024-table34",
      "bytes": 21077,
      "source": "esri-india",
      "request": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0/query?where=state_ut%3D%27Uttarakhand%27&outFields=uid%2Cstate_ut%2Ccons_code%2Ccons_name&returnGeometry=true&outSR=4326&geometryPrecision=5&orderByFields=cons_code&f=geojson",

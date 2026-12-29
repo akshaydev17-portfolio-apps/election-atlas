@@ -20,6 +20,7 @@ import {
 } from '@/lib/atlas';
 import { DATA, pageURL } from '@/lib/base';
 import { UNOPPOSED_NOTE, cardModel, type Candidate, type CardFoot, type CardHead, type SeatResolved } from '@/lib/card';
+import { seatLink, sharedSeatKeys, type AcTopoDoc } from '@/lib/mla';
 import { memberMatches, regionLeader, seatLabel, sortMinisters, type Sort, type SortKey, type Tense } from '@/lib/national';
 import {
   DEFAULT_SORT, MEMBER_YEAR, PAGE_SIZE, acCardRows, acMapFor, acMapNotes, aggregateFrom, aggregateStateLevel, beltAsOf,
@@ -27,7 +28,7 @@ import {
   missingCaption, noAcMapText,
   pageCountOf, pcCaption, pcCardRows, resolvePcSeats, seatPaint, seatsByParty, standsAvailable,
   tableRows, tenseAfterLoad, unknownSeatsText,
-  type AcRow, type AcYearDoc, type Coverage, type Cycle, type DetailDoc, type MembersDoc,
+  type AcMapNote, type AcRow, type AcYearDoc, type Coverage, type Cycle, type DetailDoc, type MembersDoc,
   type ShownAcMap, type StateAgg, type StateCoverage, type TableRow,
 } from '@/lib/state';
 import type {
@@ -62,6 +63,7 @@ type Core = {
   pcShapes: Shape[];
   acShapes: Shape[] | null;   // the current assembly map; null: the assembly is not mapped
   acOutline: GeoFeature | null;
+  acSharedKeys: Set<string>;  // the name keys two seats of the current map share
   coverage: Coverage;
   cover: StateCoverage | null; // the legislature's maps, and which each election was held on
   uidToSeat: Map<string, string>;
@@ -180,6 +182,7 @@ async function loadCore(search: string): Promise<{ core: Core } | { fatal: strin
       })),
       acShapes: acs ? acs.shapes : null,
       acOutline: acs ? acs.outline : null,
+      acSharedKeys: sharedSeatKeys(acRes?.ok ? acRes.doc as unknown as AcTopoDoc : null),
       coverage, cover,
       uidToSeat, seatToUid,
       acNums: acs ? acs.nums : new Set(),
@@ -597,7 +600,8 @@ export default function StateView() {
                   <svg id="map-ac" role="group" aria-label="Legislative assembly constituencies of this state." />
                 )}
               </figure>
-              {core && acShown && <AcMapCredit coverage={core.coverage} shown={acMapShown} notes={acMapNotes(acMapShown, core.cover, acData?.year ?? null)} />}
+              {core && acShown && <AcMapCredit coverage={core.coverage} shown={acMapShown} notes={acMapNotes(acMapShown, core.cover, acData?.year ?? null)}
+                seatHref={seat => pageURL('mla', { s: core.stateCode, ...seatLink(seat, core.acSharedKeys) })} />}
               </>
             )}
             <SeatTable {...tableProps('ac')} tableId="table-ac" resetId="reset-ac" clearId="clear-ac"
@@ -780,12 +784,18 @@ const StateMap = memo(function StateMap(props: {
 /* Under the assembly map: whose boundaries these are, where they are published,
    and the licence or basis they are reused on; then anything the map cannot
    show by itself (a seat with no territory, an earlier map). */
-function AcMapCredit({ coverage, shown, notes }: { coverage: Coverage; shown: ShownAcMap | null; notes: string[] }) {
+function AcMapCredit({ coverage, shown, notes, seatHref }: {
+  coverage: Coverage; shown: ShownAcMap | null; notes: AcMapNote[]; seatHref: (seat: { ac: string; no: string }) => string;
+}) {
   const credit = boundaryCredit(coverage, shown);
   if (!credit && !notes.length) return null;
   return (
     <div className="map-credit" id="ac-credit">
-      {notes.map(n => <p key={n} className="map-note">{n}</p>)}
+      {notes.map(n => (
+        <p key={n.text} className="map-note">
+          {n.text}{n.seat && <> <a href={seatHref(n.seat)}>{n.seat.ac}’s result is on its MLA page</a>.</>}
+        </p>
+      ))}
       {credit && (
         <p>
           Assembly boundaries: <a href={credit.url} rel="noopener">{credit.name}, “{credit.title}”</a>

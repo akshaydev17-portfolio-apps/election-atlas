@@ -68,7 +68,9 @@ for Madhya Pradesh, whose 230 seats in one answer the server refused with a 500)
 string `Election Atlas (+https://akshayprabhakant.com/elections/)`. Each map's entry records the
 exact address asked, the time, and the sha256 of the answer. The harvester stops, writing nothing,
 on a state whose seats are not numbered 1 to N once each, an answer cut short, a row of another
-state, or a seat whose name is not the one the Election Commission gives that number.
+state, a seat whose name is not the one the Election Commission gives that number, or a name with a
+control character in it. (Four Assam names reach the harvester with U+0002 and a space where a hyphen
+was lost; the hyphen is put back.)
 
 ### The earlier maps of Assam and Jammu and Kashmir
 
@@ -137,7 +139,8 @@ first 8 never did:
   grand total counts all sixty. The other 59 rows are taken from table 8, and only because they
   close the gap to that grand total exactly; the document lists them under `nota_from_table_8`.
 - **Sikkim's Sangha seat** (32) is reserved for the monastic community and has no territory. It is a
-  seat of the map with no shape; the page says so under the map and its result is in the table.
+  seat of the map with no shape; under the map the page says so, says that
+  the seat is counted in the table of seats won, and links its MLA page, where its result is.
 
 Jammu and Kashmir 2014 is published only as PDF. It is listed as an election on the 1995 map, the
 page draws that map unfilled and says the result is not available yet.
@@ -156,7 +159,7 @@ page draws that map unfilled and says the result is not available yet.
   workflow's 90,000 limit and the free plan's 100,000 a day. A database built from nothing now
   needs day 1 split with the workflow's `years` input (estimate 107,081 rows, against 62,044
   before); day 2 is unchanged.
-- The repository grows by 25 map files, 775,008 bytes together, and 48 result files, about 1.7 MB.
+- The repository grows by 25 map files, 775,007 bytes together, and 48 result files, about 1.7 MB.
   A state page loads one map file, the largest new one being Maharashtra's 81,992 bytes (Uttar
   Pradesh's, already there, is 119,730), and a second only when a visitor chooses an election held
   on an earlier map. Each assembly map is drawn inside its own outline, its seats merged, since the

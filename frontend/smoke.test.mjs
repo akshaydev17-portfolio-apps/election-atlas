@@ -383,7 +383,8 @@ const readAcPanel = (page) => page.evaluate(() => {
       return shapes.filter((p) => past(p.getBBox())).length;
     })(),
     caption: text('#cap-ac'), credit: text('#ac-credit'),
-    creditLink: document.querySelector('#ac-credit a')?.getAttribute('href') ?? null,
+    noteLink: document.querySelector('#ac-credit .map-note a')?.getAttribute('href') ?? null,
+    creditLink: document.querySelector('#ac-credit p:not(.map-note) a')?.getAttribute('href') ?? null,
     year: document.querySelector('#years-ac button[aria-pressed="true"]')?.textContent ?? null,
     years: [...document.querySelectorAll('#years-ac button')].map((b) => b.textContent),
     void: text('#ac-void'), panel: text('#panel-ac'),
@@ -525,13 +526,14 @@ test('Sikkim: Sangha, the seat with no territory, is named under the map and has
   await page.close();
   assert.deepEqual(problems, []);
   assert.match(seen.caption, /^32 seats$/);
-  assert.match(seen.credit, /Sangha \(seat 32\) has no territory, so it is not on the map; its result is in the table below\./);
+  assert.match(seen.credit, /Sangha \(seat 32\) has no territory, so it is not on the map; it is counted in the table below\. Sangha’s result is on its MLA page\./);
+  assert.equal(seen.noteLink, '/elections/india/mla/?s=IN-SK&c=sangha');
   const mp = await openPage('/elections/india/mp/?s=IN-SK&c=sikkim', '#ac-cross a');
   const listed = await mp.page.$$eval('#ac-cross a', (links) => links.map((a) => a.textContent));
   await mp.page.close();
   assert.equal(listed.length, 32);
   assert.equal(listed[31], 'Sangha');
-  const mla = await visit('/elections/india/mla/?s=IN-SK&c=sangha', '#p-role', /MLA · 2024 assembly election/);
+  const mla = await visit(seen.noteLink, '#p-role', /MLA · 2024 assembly election/);
   assert.deepEqual(mla.problems, []);
   assert.match(mla.text, /MLA · 2024 assembly election/i);
   assert.match(mla.text, /Sangha/i);
