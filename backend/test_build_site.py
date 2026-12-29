@@ -38,6 +38,19 @@ class PublishedFiles(unittest.TestCase):
         self.assertTrue((build_site.REPO / 'flags.json').is_file(), 'the declaration is at the root of the repository')
         self.assertNotIn('flags.json', [p.as_posix() for p in build_site.published_files(build_site.REPO)])
 
+    def test_the_contact_column_declaration_stays_in_the_repository(self):
+        """preprod/ names the tables and columns that hold contact details: the site never serves it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in ('preprod/contact-columns.json', 'tools/check.py'):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text('{}', encoding='utf-8')
+            subprocess.run(['git', 'init', '-q', tmp], check=True)
+            subprocess.run(['git', '-C', tmp, 'add', '-A'], check=True)
+            self.assertEqual([p.as_posix() for p in build_site.published_files(root)], ['tools/check.py'])
+        self.assertTrue((build_site.REPO / 'preprod' / 'contact-columns.json').is_file(), 'the declaration is where the tool reads it')
+        self.assertNotIn('preprod/contact-columns.json', [p.as_posix() for p in build_site.published_files(build_site.REPO)])
+
 
 if __name__ == '__main__':
     unittest.main()
