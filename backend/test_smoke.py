@@ -397,8 +397,9 @@ class RolloutTest(Fixture):
         self.assertEqual(self.asked(d, smoke.NOTES), 1)
 
     def test_run_52544794878_the_version_before_answers_the_new_page_once_and_the_check_asks_again(self):
-        # What happened 3 s after the deploy: every request reached the new version but the one for the
-        # page only the new version has. The version before answered it: 404.
+        # In the 3 s after the deploy the two versions took turns answering (Cloudflare's log, ADR 0005).
+        # Run here is the one answer that failed the run: the version before answering the page only the
+        # new version has, with a 404. Its other answers were pages both versions have.
         new = Version(NEW, healthy(ribbon=True))
         for before in (previous(), previous(commit=None)):  # the second: 61dfef9's predecessor named no commit
             with self.subTest(names=before.commit):

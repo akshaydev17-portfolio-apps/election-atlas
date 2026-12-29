@@ -44,6 +44,41 @@ new version (`bcda2bac`, commit `61dfef9`) had answered `/elections/`, with the 
 the 404 was not the new version's, and one answer from the new version, even in the same data
 centre, does not mean that the next will be its too.
 
+The log (Workers Logs, read on 2026-12-29 with the account's token) holds every request of the
+check that ran the Worker's script, nine in all, each with the version whose script handled it.
+All nine were handled in one data centre (LAX). Times are UTC.
+
+| time | status | version | path |
+|---|---|---|---|
+| 15:04:51.515 | 200 | `d9416f3e` | `/elections/india/` |
+| 15:04:52.238 | 200 | `d9416f3e` | `/elections/india/state/` |
+| 15:04:52.643 | 200 | `bcda2bac` | `/elections/india/mp/` |
+| 15:04:52.894 | 200 | `d9416f3e` | `/elections/india/mla/` |
+| 15:04:53.033 | 308 | `bcda2bac` | `/work/election-atlas/state/?s=IN-UP&y=2024` |
+| 15:04:53.118 | 308 | `bcda2bac` | `/elections?page=1` |
+| 15:04:53.459 | 200 | `bcda2bac` | `/elections/` |
+| 15:04:53.751 | 404 | `d9416f3e` | `/elections/release-notes/` |
+| 15:04:54.356 | 200 | `bcda2bac` | the bill PDF |
+
+`bcda2bac-8ad5-417e-b67a-e779614ba28e` is the version this deploy made (the deploy log of run
+52544794878, "Current Version ID"). `d9416f3e-84ae-4869-8037-c2509a2d4b27` is the version before
+it (the deploy log of run 52526196854). Four of the nine answers were the old version's, the
+atlas root among them, and the check took each as the new version's. The three data files and
+the search index do not run the script and are not in this log.
+
+The log names the data centre and the version, not the machine. That the two versions were on
+different machines of that data centre is an inference from their taking turns.
+
+Two other explanations were ruled out for this change. No single state of the Worker gives both
+lines of the run: in local workerd all eight mixes of old and new script, `run_worker_first`
+rules and files were run, and `/elections/` has the link exactly when the files are the new
+ones, and `/elections/release-notes/` is a 404 exactly when they are the old ones. And no cache
+answered: the `cf-cache-status` on these pages is written by Cloudflare's asset layer from how
+long the read of a file's bytes took (`workers-sdk`, `asset-worker/src/worker.ts`), local workerd
+with no Cloudflare in front sends the same header, and Cloudflare's cache of a Worker's own
+answers is off unless the config sets `cache.enabled`, which neither this Worker nor site-shell
+does. site-shell's `compose()` is handed the response the atlas already read and fetches nothing.
+
 ## Decision
 
 1. **Every answer of the Worker's script names the commit it was deployed from**, in the
@@ -59,6 +94,9 @@ centre, does not mean that the next will be its too.
    check then checks no page before the atlas root has been answered by that commit three times
    in a row, each on a new connection. It asks every 5 seconds for up to `--wait` seconds (120)
    and then fails, saying which commit answered and that no page was checked.
+   Three in a row is where the check starts, not proof that the deploy has arrived: in the log
+   above the new version answered three times in a row (15:04:53.033 to 53.459) and the old one
+   answered after that. Point 3 is what holds each answer to the commit.
 
 3. **After that, an answer that names another commit, or none, is not the deploy's**, but for
    the 5xx of point 4. The path is asked again every 5 seconds, for up to `--wait` seconds more
