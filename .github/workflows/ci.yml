@@ -322,21 +322,18 @@ jobs:
   # deployed by a merge: it changes only when release.yml promotes a commit
   # pre-prod is running (README, "Releases").
   # pending_ok is never set here, so a merge that bumps
-  # backend/atlas-source.json, and carries no migration, fails this job once:
-  # the twin is a copy of the live database, which does not hold the new
-  # documents yet, so the job stops where it assembles the site, before
-  # anything is uploaded. That is the expected order, since an import starts
-  # from main only: merge; run "Import into D1" by hand from main with
-  # `production`; then re-run this job, which copies the live database again and
-  # passes. The twin's database needs no import of its own. Until the re-run
-  # passes, pre-prod and the live site serve the commits they had, and the
-  # release gate refuses the bump's commit and every later one.
-  # A merge that carries a migration is merged first too: the pre-prod job rehearses
+  # backend/atlas-source.json, and carries no migration, needs the new documents in the live database
+  # first: run "Import into D1" by hand, with `production`, from the branch,
+  # then merge. The pre-prod job copies the live database into the twin
+  # and passes; the twin's database needs no import of its own. Without that
+  # import the pre-prod job fails before anything is uploaded; run the import,
+  # then re-run the failed job.
+  # A merge that carries a migration is merged first: the pre-prod job rehearses
   # it on a copy of the live database; then run "Import into D1" from main with
   # `production`, which applies it to the live database, and which refuses a
   # pending migration unless pre-prod is running the commit it is run on; then
   # release. A data bump that also needs a migration goes in as two merges, the
-  # migration first, with the migration's import before the bump's merge.
+  # migration first.
   # Re-run this job only if no newer merge has deployed since: a re-run
   # deploys its own, older commit over the newer one on pre-prod. Skipped on
   # pull_request.

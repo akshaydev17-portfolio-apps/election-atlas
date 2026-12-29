@@ -128,11 +128,9 @@ waits for a release. `docs/adr/0003-the-tools-actions-are-pinned-to-one-exact-ve
 Every pre-prod deploy first replaces `election-atlas-preprod` with a copy of the live database
 (the tool's `seed` step), then applies the migrations the live one does not have yet. So pre-prod
 shows the live data as of its last deploy, and a merge that bumps `backend/atlas-source.json`
-and carries no migration needs one import, after the merge: its pre-prod job fails once, with
-nothing uploaded, because the copy does not hold the new documents yet; run `d1-import.yml` from
-main with `production`, then re-run that job, which copies the new documents into the twin. A
-merge that carries a migration is merged before its import too (the workflows section below
-gives both orders). Each copy reads the whole live database once
+and carries no migration needs one import: run `d1-import.yml` with `production` from the branch, then merge. The merge's
+pre-prod job copies the new documents into the twin. A merge that carries a migration is merged
+before the import instead (see the workflows section below). Each copy reads the whole live database once
 and rewrites the twin; the ADR gives the figures.
 
 To check a deployment by hand, from a checkout: `python3 backend/smoke.py <base URL>`. The
@@ -521,8 +519,8 @@ records the decisions and the full list.
 | workflow | trigger | does |
 |---|---|---|
 | `ci.yml` | pull request, push | gate tests, Worker tests, the tool's `flags check` over `flags.json` and the code, `check-env` over the Worker config and the config as wrangler resolves it for each environment, the deploy helpers' tests (the smoke check against a stand-in deployment, which files the site publishes, and what the workflows may do to each database), the full JSON → D1 → JSON round trip in a local SQLite, migration 0003 and every later one over a copy of the import as D1 held it before (India's export, byte for byte, before and after), India's card from that import against its pinned figures, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site, the MP page sweep over it: every state page and all 543 seat links, with the plain client asking, and five states again with the browser asking, and, on a pull request that changes the sweep or a workflow, what the runner is answered with no token, which fails nothing: the gate probe of pre-prod, and four states of the live site swept both ways), the Worker with `akshaydev17-portfolio-apps/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, the pre-prod twin with the pre-prod site-shell, the switch store and the release-notes page over a local key-value store, then the browser smoke again through it), and a dry-run bundle of both environments; the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below for `preprod`, with the merge commit, and for nothing else |
-| `r2-upload.yml` | manual, from main only, `environment` = `preprod` or `production` | uploads every manifest-listed PDF of the pinned commit to that environment's bucket, verifying sha256 before and after |
-| `d1-import.yml` | manual, from main only, `environment` = `preprod` or `production`, `day` = 1 or 2 | writes that environment's database, and is the only workflow that writes the live one: prints the Time Travel bookmark to restore to, applies outstanding migrations (the tool's `migrate` step; for `preprod`, on a fresh copy of the live database when one is pending), then imports one day (1: assembly, cabinets, by-elections; 2: Lok Sabha), printing D1's rows written, and has D1 check its own foreign keys. With every document already in D1 it applies the migrations and imports nothing. Its first step refuses a run that is not on main, for either database. What a `preprod` run imports is lost at the next pre-prod deploy. With `production`, a run that would apply a migration must first pass the release gate (below), so it is refused until pre-prod is running the commit |
+| `r2-upload.yml` | manual, `environment` = `preprod` or `production` | uploads every manifest-listed PDF of the pinned commit to that environment's bucket, verifying sha256 before and after |
+| `d1-import.yml` | manual, `environment` = `preprod` or `production`, `day` = 1 or 2 | writes that environment's database, and is the only workflow that writes the live one: prints the Time Travel bookmark to restore to, applies outstanding migrations (the tool's `migrate` step; for `preprod`, on a fresh copy of the live database when one is pending), then imports one day (1: assembly, cabinets, by-elections; 2: Lok Sabha), printing D1's rows written, and has D1 check its own foreign keys. With every document already in D1 it applies the migrations and imports nothing. `preprod` runs from main only, and what it imports is lost at the next pre-prod deploy. With `production`, a run that would apply a migration must first pass the release gate (below), so it is refused from a branch and from main until pre-prod is running the commit |
 | `deploy.yml` | for `preprod`: automatically after a passing push to main, and by hand on main (the only environment a manual run offers). For `production`: only when `release.yml` calls it | checks out the one commit it was given. For `production` only, first asks the release gate, before any file of that commit is run. For `preprod` only, replaces `election-atlas-preprod` with a copy of the live database (the tool's `seed` step), then applies the migrations that copy does not have (`migrate`). Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py`: the pages, the old address's redirect, the country list, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read from the environment's database in D1's own numbers (`backend/d1/rows_read.py`; the copy's read of the live database is not in them). For `preprod` only, it then sweeps every state page and every MP page of the deployment in a browser, whose requests to the host the sweep's plain client asks (`frontend/sweep/mp-pages.mjs`, above), and writes what the pages show to the job summary; a failed sweep fails the job, and the release gate then refuses the commit. It reads the live database and never writes it. Both run from main only; `preprod` takes only the commit the run was started on, and refuses to start without the Access service token its smoke check and sweep need |
 | `release.yml` | manual, `sha` = the full commit pre-prod is running | calls `deploy.yml` with `production` and that commit: the release gate, then the live deploy of exactly that commit. See [Releases](#releases) |
 | `harvest-probe.yml` | manual, no inputs | runs `harvest/probe.py` on a GitHub runner: twelve requests to sansad.in and the MPLADS portal through `harvest/politefetch.py`, and one to Cloudflare's trace page for the country the runner's requests leave from. Prints each answer's status, size, time and whether its fields are there, then one table of the twelve; an empty list is "nothing published for this yet" and fails nothing. Fails when a request fails, lacks its fields or is not attempted because of a failure, naming the host and status. Ends itself, table printed, before the job's time limit. No secret, no GitHub environment; it writes nothing |
@@ -531,13 +529,6 @@ The manual inputs of `d1-import.yml` and `r2-upload.yml` default to `preprod`. T
 the GitHub environment `production` whichever target they write: it holds the same deploy token,
 and only `deploy.yml`'s job may run in `preprod` (the tool's release gate reads that
 environment's deployment records).
-
-**Every job that reaches Cloudflare starts from `main`.** Both GitHub environments, `preprod`
-and `production`, take jobs from `main` only, so GitHub refuses an import, an upload, a deploy or
-a release started on any other branch before a step of it runs. `check-env` refuses a repository
-whose environments take jobs from anywhere else, and the first step of `deploy.yml` and of
-`d1-import.yml` refuses any other ref itself. So nothing is imported or uploaded from a pull
-request's branch: the change is merged first.
 
 A migration reaches the live D1 through `d1-import.yml` with `production`, after the merge that
 carries it. The order is:
@@ -551,45 +542,17 @@ migrations it has; if the commit it runs on holds one the database lacks, the ru
 release gate before it writes anything: the commit is on `main`, GitHub's newest `preprod`
 deployment of it succeeded (that deploy applied the migration to a copy of the live database
 before it built), and Cloudflare says `election-atlas-preprod` is running it now. So a migration
-cannot reach the live database from main before pre-prod has rehearsed it and
-is still running that commit (and from a branch no import starts at all). If the question cannot be answered the run stops.
-
-A data bump (a new commit in `backend/atlas-source.json`) with no migration reaches the live D1
-after its merge as well. The order is:
-
-1. Merge. The pre-prod job fails where it assembles the site, with nothing uploaded: the twin is
-   a copy of the live database, which does not hold the new documents yet.
-2. Run `d1-import.yml` from main with `production`. No migration is pending, so the gate is not
-   asked, and the red pre-prod job does not stop the import.
-3. Re-run the failed pre-prod job (the newest one, if another merge has landed since). It copies
-   the live database again and passes.
-4. Release that commit, or a later one, on the owner's word.
-
-What that order means for each window:
-
-- **Between the merge and the import (1 to 2).** `main` has code that pins data no database
-  holds. No site runs that code: pre-prod still runs the commit before the bump, and the live
-  site the last release, each serving the data files it was built with. The Worker reads no
-  database when it answers a request, so no page is wrong. The cost is a red pre-prod job, and
-  no commit from the bump on can be released, since the release gate asks for a pre-prod deploy
-  of the commit that succeeded. A merge that lands in this window fails its pre-prod job the
-  same way.
-- **Between the import and the release (2 to 4).** The live database holds documents the live
-  site's commit does not pin. The live pages do not change: they are that commit's files. A
-  pre-prod deploy or a release of any commit with the older pin then fails at the export's
-  diff, with nothing uploaded, so the way forward is the bump's commit or a later one.
-- **The live site never gets code ahead of its data.** A release builds the site from the live
-  database and stops, with nothing uploaded, unless the export is exactly what the commit pins.
+cannot reach the live database from a branch, or from main before pre-prod has rehearsed it and
+is still running that commit. If the question cannot be answered the run stops.
 
 What stays a documented order, which nothing enforces:
 
-- The four steps above, for a data bump with no migration. Skipping the import leaves step 3
-  red; it cannot put anything wrong on a site.
-- A data bump that also needs a migration goes in as two merges, the migration first, and the
-  migration's import (step 2 of the first list) comes before the bump's merge. A bump merged
-  while its migration is still pending on the live database cannot be imported: the gate asks
-  for a green pre-prod job, and that job is red for want of the bump's documents.
-- The import comes before the release (step 3 of the first list after its step 2).
+- A data bump with no migration is imported with `production` from its branch before the merge
+  (no migration is pending, so the gate is not asked). Until that commit is released, the live
+  database holds documents the live site's commit does not pin: a pre-prod deploy or a release of
+  any commit with the older pin then fails at the export's diff, with nothing uploaded.
+- A data bump that also needs a migration goes in as two merges, the migration first.
+- The import comes before the release (step 3 after step 2).
 
 Re-run a failed or cancelled pre-prod deploy only if no newer merge has deployed since. The newer
 deploy already contains its commit, and a re-run would put the older commit back on pre-prod.
