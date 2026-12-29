@@ -91,8 +91,10 @@ winner in these files has none, so a new winner is added to `parties.json` (its
 A party is looked up by its code **and the election's year**
 (`frontend/lib/parties.ts`), because one code names two parties: `JnP` is the Janata
 Party in 1980, 1984 and 1991, and Janasena since 2014. The `before` of its entry in
-`parties.json` holds that rule. The D1 import keeps one name per code, so its `party`
-table says Janasena for `JnP` in every year.
+`parties.json` holds that rule. The D1 `party` table keeps one row per code,
+whatever the year, and an import does not update a row already there, so a code
+imported before it had an entry keeps an empty name. A database built from nothing
+names `JnP` Janasena.
 
 ### `ls/detail/{year}.json` — candidate level
 

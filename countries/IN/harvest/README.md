@@ -37,7 +37,7 @@ their entry in `data/geo/ac/coverage.json` (source, the exact address asked, whe
 the sha256 of the answer, seats, bytes), and `tools/check_provenance.py` holds every
 map file to it. The two publishers are in `boundaries` in `../sources.json`, with
 each one's `licence` as read and, for Esri India, its `published_terms` and `basis`
-(`docs/adr/0006-assembly-maps-for-every-legislature.md`). What may be said on that
+(`docs/adr/0007-assembly-maps-for-every-legislature.md`). What may be said on that
 subject is a fixed set of sentences in `../boundary-licence-statements.json`.
 
 - It asks Esri India's layer once a state through `harvest/politefetch.py` (one

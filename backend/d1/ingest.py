@@ -245,9 +245,9 @@ class Model:
         return code
 
     def party(self, code, day):
-        """One row per code. The table has no year, so a code that named another
-        party in earlier elections (`before` in parties.json: JnP) keeps its own
-        entry's name for all of them; the pages read the year and name it right."""
+        """One row per code, named by the code's own entry whatever the year (`before`
+        in parties.json is for the pages, which know it). A row the database already
+        has is not updated, so a code imported before it had an entry stays unnamed."""
         info = self.party_info.get(code)
         row = dict(code=code, name=info and info.get('name'), colour=info and info.get('colour'),
                    in_registry=1 if info else 0, country=COUNTRY)

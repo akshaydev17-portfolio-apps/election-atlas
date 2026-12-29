@@ -1,4 +1,4 @@
-# 6. Assembly maps for every legislature: Esri India's layer for 23, reused under a licence held by the owner
+# 7. Assembly maps for every legislature: Esri India's layer for 23, reused under a licence held by the owner
 
 Status: Accepted when this change merges
 Date: 2026-12-30
@@ -152,19 +152,16 @@ page draws that map unfilled and says the result is not available yet.
 
 ## Consequences
 
-- **This change brings new result documents and no import of its own, and no import is to be run
-  by hand.** The rule of this repository is pre-prod first and the live database only on a release (ADRs 0001
-  and 0002). The
-  import of a data bump, into pre-prod's database when it merges and into the live one inside the
-  release, is supplied by a separate change, and this one is merged after that change is on main.
-  As the workflows stand at this commit, without it, a pre-prod deploy re-seeds pre-prod's
-  database from the live one and checks the committed `data/availability.json` against what the
-  export of that copy holds; merged alone, this change would fail that check and nothing would be
-  deployed.
-- An import of the new documents alone is an estimated 45,037 rows written, inside the import
-  workflow's 90,000 limit and the free plan's 100,000 a day. A database built from nothing now
-  needs day 1 split with the workflow's `years` input (estimate 107,081 rows, against 62,044
-  before); day 2 is unchanged.
+- **This change brings 48 new result documents, and no import is run by hand.** The deploy to
+  pre-prod that follows the merge imports them into pre-prod's copy of the database, and the
+  release imports them into the live one, by the same step of `deploy.yml`
+  ([ADR 0006](0006-new-data-reaches-pre-prod-on-the-merge-and-the-live-database-inside-the-release.md)).
+  The committed `data/availability.json` lists them, and is checked against the export made after
+  that import.
+- An import of the new documents alone is an estimated 45,037 rows written: on every pre-prod
+  deploy until the release, and once into the live database. A database built from nothing with
+  them is an estimated 45,037 rows larger. ADR 0006 sets these figures against the account's
+  allowance.
 - The repository grows by 25 map files, 775,007 bytes together, and 48 result files, about 1.7 MB.
   A state page loads one map file, the largest new one being Maharashtra's 81,992 bytes (Uttar
   Pradesh's, already there, is 119,730), and a second only when a visitor chooses an election held

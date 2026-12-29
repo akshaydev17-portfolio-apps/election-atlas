@@ -105,6 +105,20 @@ class OneNamePerPartyCode(unittest.TestCase):
             model.party('JnP', day)
         self.assertEqual([(r['code'], r['name']) for r in model.rows['party'].values()], [('JnP', 'Janasena Party')])
 
+    def test_a_row_already_there_is_not_updated(self):
+        with tempfile.TemporaryDirectory() as t:
+            data, sql = Path(t) / 'data', Path(t) / 'all.sql'
+            fixture(data)
+            r = run_ingest(data, sql)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            named = "SELECT name FROM party WHERE code = 'BJP'"
+            with contextlib.closing(load(Path(t) / 'new.sqlite', sql)) as con:
+                self.assertEqual(con.execute(named).fetchone(), ('Bharatiya Janata Party',))
+            with contextlib.closing(load(Path(t) / 'old.sqlite')) as con:
+                con.execute("INSERT INTO party (code, country) VALUES ('BJP', 'IN')")
+                migrations.load(con, sql)
+                self.assertEqual(con.execute(named).fetchone(), (None,))
+
 
 class NoControlCharacterInAName(unittest.TestCase):
     """A name the import writes holds no control character: the import stops,
