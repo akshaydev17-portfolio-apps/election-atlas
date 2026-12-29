@@ -25,14 +25,14 @@ const TYPES = {
  *                  → { status, headers, body } to answer with before the gate is
  *                    asked, as Cloudflare answers a client it refuses, or null
  *
- * Returns { origin, seen, close }: `seen` is every request's { path, headers }.
+ * Returns { origin, seen, close }: `seen` is every request's { method, path, headers }.
  */
 export async function standIn(root, { replace = () => null, gate = null, edge = () => null } = {}) {
   root = normalize(root);
   const seen = [];
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
-    seen.push({ path: url.pathname + url.search, headers: req.headers });
+    seen.push({ method: req.method, path: url.pathname + url.search, headers: req.headers });
     const refused = edge({ path: url.pathname + url.search, headers: req.headers });
     if (refused) {
       res.writeHead(refused.status, { 'content-type': 'text/html; charset=UTF-8', ...refused.headers }).end(refused.body ?? '');

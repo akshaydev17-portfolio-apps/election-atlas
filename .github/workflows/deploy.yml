@@ -69,12 +69,20 @@ name: Deploy
 #     no seat does not say so, or a renamed address no longer opens its seat.
 #     It writes what the pages show, counted over the whole run and per state,
 #     to the job summary; a section still empty (no fund record, no Parliament
-#     record) is counted there and fails nothing. The browser names itself
-#     "election-atlas-sweep/1", as the two checks of step 10 name themselves.
-#     When the host answers a page 401 or 403 the sweep stops and writes, here
-#     and in the job summary, the request, the answer's status and the headers
-#     that tell who gave it, and the start of its body (README, "The MP page
-#     sweep", says how to read them). No value of the token is printed.
+#     record) is counted there and fails nothing. The browser draws the pages
+#     and asks the host for nothing: every request a page makes to the host is
+#     asked by a plain client of the kind step 10's two checks are (Python's
+#     urllib, named "election-atlas-sweep/1", with the token), and the page is
+#     given the host's answer. From a runner Cloudflare challenged the browser
+#     twice and those checks never. That client only reads, so what
+#     Cloudflare's own scripts in a page would post back (its browser-detection
+#     report, its analytics beacon) is not sent; the summary says how many
+#     requests were withheld and where they were going.
+#     When the host answers a page 401 or 403, or any request with a Cloudflare
+#     challenge, the sweep stops and writes, here and in the job summary, the
+#     request, who asked it, the answer's status and the headers that tell who
+#     gave it, and the start of its body (README, "The MP page sweep", says how
+#     to read them). No value of the token is printed.
 #     The job is the one that makes GitHub's preprod deployment record, so a
 #     failed sweep leaves that record at "failure" and the release gate (step 2
 #     of a later release) refuses the commit: the gate passes only on a newest
@@ -457,8 +465,13 @@ jobs:
       # state pages, 543 seat links, 543 pages each drawing its own seat. A
       # section with nothing collected yet is counted in the job summary and
       # fails nothing. At most 4 pages are open at a time, in one browser profile.
-      # A page answered 401 or 403 stops it and prints the answer's status,
-      # headers and the start of its body, in the log and the summary.
+      # The browser asks the host for nothing itself: the sweep's plain client
+      # (frontend/sweep/plain-client.py, run by the python3 set up above) asks
+      # for it, with the token, and only reads. No `--direct` here: with it the
+      # browser asks the host itself, which Cloudflare challenged from a runner.
+      # A page answered 401 or 403, or any request answered with a Cloudflare
+      # challenge, stops it and prints the answer's status, headers and the
+      # start of its body, in the log and the summary.
       # No `continue-on-error` and nothing after it: when it fails, the job fails,
       # GitHub's preprod deployment record of this commit ends in "failure", and
       # the release gate refuses the commit until a later pre-prod deploy of it

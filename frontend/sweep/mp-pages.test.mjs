@@ -9,23 +9,31 @@
 // renamed address. It
 // is the acceptance check for "every seat opens its MP page", run on the pages as
 // built from this commit; the same command against a deployed host (README, "The
-// MP page sweep") checks the pages as served there.
-// The rest hold the sweep to its own word: it must fail on each thing broken, the
-// Access service token must reach the base URL's origin and no other, the browser
-// must name itself, and a refusal must be printed with its status, headers and
-// body and with no value of the token. Last, the gate probe (gate-probe.mjs), against
-// the same stand-ins.
+// MP page sweep") checks the pages as served there. The plain client asks the host
+// for the browser, as in a deploy. The second sweeps five states that way and again
+// with the browser asking the host itself (--direct): the two must find the same
+// and ask the host the same.
+// The rest hold the sweep to its own word, each both ways (MODES): it must fail on
+// each thing broken, the Access service token must reach the base URL's origin and
+// no other, the sweep must name itself, a refusal or a challenge must stop it and
+// be printed with its status, headers and body and with no value of the token,
+// nothing more may be sent once it has stopped, and what the plain client hands a
+// page must be what the host answered. Last, the gate
+// probe (gate-probe.mjs), against the same stand-ins.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import puppeteer from 'puppeteer-core';
-import { caseOf, parseArgs as probeArgs, passage, probe, report as probeReport, summary as probeSummary } from './gate-probe.mjs';
+import { parseArgs as probeArgs, passage, probe, report as probeReport, summary as probeSummary } from './gate-probe.mjs';
 import {
   CannotRun, NO_SUCH_SEAT, USER_AGENT, accessHeaders, answerLines, cannotRunSummary, cannotRunText, expectedStates, headersFor, parseArgs,
-  report, summary, sweep, unmet,
+  prepare, report, summary, sweep, unmet,
 } from './mp-pages.mjs';
+import { AT_ONCE, PlainClient } from './plain-client.mjs';
 import { otherHost, standIn } from './stand-in.mjs';
 
 const DIST = process.env.SMOKE_DIST ?? fileURLToPath(new URL('../../dist/', import.meta.url));
@@ -33,6 +41,18 @@ const CHROME = process.env.CHROME_PATH
   ?? ['/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync);
 const TOKEN = { CF_ACCESS_CLIENT_ID: 'id.access', CF_ACCESS_CLIENT_SECRET: 'the-secret' };
 const GATE = { 'cf-access-client-id': 'id.access', 'cf-access-client-secret': 'the-secret' };
+/* The two ways the sweep asks the host: the plain client for the browser (what a deploy runs), and the browser itself (--direct). */
+const MODES = [{ how: 'through the plain client', direct: false }, { how: 'the browser asking the host itself', direct: true }];
+/* What a request of the plain client's carries: its name, what urllib adds, and nothing of a browser's. */
+const PLAIN_HEADERS = 'accept-encoding,connection,host,user-agent';
+const headerNames = (r) => Object.keys(r.headers).filter((k) => !(k in GATE)).sort().join(',');
+/* What a sweep found, without when and how it ran. */
+const found = ({ base, at, run, ...rest }) => rest;
+/* The same without the length of a page that draws the fund's two dials: each counts its percentage up from "0.0%"
+   ("16.8%", "100.0%") once the page is ready, so that length is the one of the frame it was read in. */
+const settled = ({ seats, ...rest }) => ({ ...rest, seats: seats.map(({ len, ...seat }) => (seat.hasFund ? seat : { ...seat, len })) });
+/* How far the two dials can move it: two characters each. */
+const DIALS_DRIFT = 4;
 
 let browser;
 const open = [];
@@ -65,7 +85,7 @@ test('the seats to expect are the committed maps\': 36 states and territories, 5
   assert.equal(seats.find((x) => x.name === 'Fatehgarh Sahib').acs, 9);
 });
 
-test('the whole sweep over the assembled site: 36 state pages, 543 seat links, each opening its seat\'s page', async () => {
+test('the whole sweep over the assembled site, through the plain client: 36 state pages, 543 seat links, each opening its seat\'s page', async () => {
   const site = await serving(standIn(DIST));
   const result = await sweep({ base: site.origin, browser });
   assert.deepEqual(result.failures, []);
@@ -122,6 +142,9 @@ test('the whole sweep over the assembled site: 36 state pages, 543 seat links, e
   // every one of them named the sweep
   assert.deepEqual([...new Set(site.seen.map((r) => r.headers['user-agent']))], ['election-atlas-sweep/1']);
   assert.equal(USER_AGENT, 'election-atlas-sweep/1');
+  // and every one was the plain client's: a read, with nothing of a browser's on it
+  assert.deepEqual([...new Set(site.seen.map((r) => `${r.method} ${headerNames(r)}`))], [`GET ${PLAIN_HEADERS}`]);
+  assert.deepEqual([result.run.asked, result.run.withheld], ['plain client', []]);
 
   const printed = report(result);
   assert.match(printed, /^State or territory +Seats +Seat links +Pages opened +Member name +Party +Development fund +Parliament record +Assembly seats +News$/m);
@@ -132,6 +155,7 @@ test('the whole sweep over the assembled site: 36 state pages, 543 seat links, e
   assert.match(printed, /^37 of 37 addresses that name no seat say so and list the state's seats$/m);
   assert.match(printed, /^1 of 1 renamed addresses open the seat they were renamed to$/m);
   assert.match(printed, /^617 pages in \d+\.\d s, at most 4 at a time; \d+ requests reached the host and \d+ more were answered from the browser's cache$/m);
+  assert.match(printed, /^every request to the host was asked by the plain client, none by the browser; 0 requests that were not a read were withheld and never sent$/m);
   assert.match(printed, /^no failures$/m);
 
   // the same counts as the job summary's table: a header, one row per state, the totals
@@ -142,6 +166,27 @@ test('the whole sweep over the assembled site: 36 state pages, 543 seat links, e
   assert.deepEqual(table.at(-1), ['**All**', '**543**', '**543**', '**543**', '**542**', '**542**', '**82**', '**2**', '**256**', '**0**']);
   assert.match(summary(result), /: no failures\.$/m);
   assert.match(summary(result, ['state IN-GA: 1 of 2 seats not linked: South Goa']), /\*\*1 failure\*\*[\s\S]*^- state IN-GA: 1 of 2 seats not linked: South Goa$/m);
+  assert.match(summary(result), /^- every request to the host was asked by the plain client, none by the browser; 0 requests /m);
+});
+
+test('five states swept through the plain client and again by the browser itself: the same record for record, and the same asked of the host', async () => {
+  // the largest state, the state of the named probe, the state of the renamed address, the smallest state, a territory
+  const states = ['IN-UP', 'IN-WB', 'IN-PB', 'IN-GA', 'IN-DL'];
+  const site = await serving(standIn(DIST));
+  const result = await sweep({ base: site.origin, browser, states });
+  assert.deepEqual(result.failures, []);
+  assert.deepEqual([result.totals.states, result.totals.links, result.totals.opened, result.unknown.length, result.renamed.length], [5, 144, 144, 6, 1]);
+
+  const hand = await serving(standIn(DIST));
+  const direct = await sweep({ base: hand.origin, browser, direct: true, states });
+  assert.deepEqual(settled(found(direct)), settled(found(result)));
+  for (const [i, seat] of result.seats.entries()) {
+    assert.ok(Math.abs(seat.len - direct.seats[i].len) <= DIALS_DRIFT, `${seat.S} ${seat.c}: ${seat.len} characters, then ${direct.seats[i].len}`);
+  }
+  assert.deepEqual(hand.seen.map((r) => r.path).sort(), site.seen.map((r) => r.path).sort());
+  assert.ok(hand.seen.every((r) => r.method === 'GET' && r.headers['sec-fetch-mode'] && r.headers['user-agent'] === USER_AGENT), 'every one of these was the browser\'s own');
+  assert.deepEqual([direct.run.asked, direct.run.withheld, direct.run.requests.sent], ['browser', [], hand.seen.length]);
+  assert.match(report(direct), /^every request to the host was the browser's own \(--direct\): nothing was withheld$/m);
 });
 
 /* ── it fails on each thing broken ────────────────────────────────────── */
@@ -149,86 +194,10 @@ test('the whole sweep over the assembled site: 36 state pages, 543 seat links, e
 const GOA = ['IN-GA'];
 const goaMap = () => JSON.parse(JSON.stringify(expectedStates().find((s) => s.S === 'IN-GA')));
 
-test('a seat the state page does not link is a failure, and so is the list that then lacks it', async () => {
-  // Goa's map as served holds one of its two seats; the checkout's still holds both
-  const site = await serving(standIn(DIST, {
-    replace: (path) => (path !== '/elections/india/data/geo/ls/IN-GA.json' ? null : {
-      status: 200,
-      body: JSON.stringify({
-        type: 'Topology', arcs: [], objects: { pcs: { type: 'GeometryCollection', geometries: [
-          { type: 'Polygon', arcs: [], properties: { ls_seat_name: 'North Goa', ls_seat_code: '1', unique_id: 'S05_1' } },
-        ] } },
-      }),
-    }),
-  }));
-  assert.deepEqual(goaMap().seats.map((s) => s.name).sort(), ['North Goa', 'South Goa']);
-  const result = await sweep({ base: site.origin, browser, states: GOA, timeout: 8000 });
-  assert.equal(result.totals.links, 1);
-  assert.ok(result.failures.includes('state IN-GA: 1 of 2 seats not linked: South Goa'), result.failures.join('\n'));
-  assert.ok(result.failures.some((f) => f.startsWith(`no such seat IN-GA ${NO_SUCH_SEAT}: 1 seat links, not the state's 2`)), result.failures.join('\n'));
-  assert.match(report(result), /^2 failures:$/m);
-});
-
-test('a link that does not open its seat is a failure: the page says there is no such seat', async () => {
-  // the MP page is served a map that spells South Goa another way than the state page's link
-  let mapReads = 0;
-  const real = expectedStates().find((s) => s.S === 'IN-GA');
-  const map = (names) => JSON.stringify({ type: 'Topology', arcs: [], objects: { pcs: { type: 'GeometryCollection',
-    geometries: real.seats.map((s, i) => ({ type: 'Polygon', arcs: [], properties: { ls_seat_name: names[i], ls_seat_code: s.code, unique_id: s.uid } })) } } });
-  const site = await serving(standIn(DIST, {
-    // the state page reads the map first; every later read is an MP page's
-    replace: (path) => (path !== '/elections/india/data/geo/ls/IN-GA.json' ? null
-      : { status: 200, body: map(mapReads++ ? real.seats.map((s) => `${s.name} (renamed)`) : real.seats.map((s) => s.name)) }),
-  }));
-  const result = await sweep({ base: site.origin, browser, states: GOA, concurrency: 1, timeout: 8000 });
-  assert.equal(result.totals.links, 2);
-  assert.equal(result.totals.opened, 0);
-  assert.ok(result.failures.some((f) => /^seat IN-GA North Goa \(\/elections\/india\/mp\/\?s=IN-GA&c=northgoa\): the page drew no seat: There is no Lok Sabha seat called “northgoa” in Goa\.$/.test(f)),
-    result.failures.join('\n'));
-});
-
-test('a seat page that lists other assembly seats than the map gives the seat is a failure', async () => {
-  // Chhattisgarh's assembly map as served has lost the seat numbers, so no page can list its seats
-  const acs = JSON.parse(readFileSync(join(DIST, 'elections/india/data/geo/ac/IN-CT.json'), 'utf8'));
-  for (const g of acs.objects.acs.geometries) delete g.properties.pcno;
-  const site = await serving(standIn(DIST, {
-    replace: (path) => (path === '/elections/india/data/geo/ac/IN-CT.json' ? { status: 200, body: JSON.stringify(acs) } : null),
-  }));
-  const result = await sweep({ base: site.origin, browser, states: ['IN-CT'], timeout: 8000 });
-  assert.deepEqual([result.totals.links, result.totals.opened, result.totals.assembly], [11, 11, 0]);
-  assert.equal(result.failures.length, 11, result.failures.join('\n'));
-  assert.ok(result.failures.includes('seat IN-CT Janjgir-Champa (/elections/india/mp/?s=IN-CT&c=janjgirchampa): '
-    + 'the page lists 0 assembly seats; the assembly map puts 8 in this seat'), result.failures.join('\n'));
-});
-
-test('a renamed address that no longer opens its seat is a failure', async () => {
-  // Punjab's map as the MP page reads it spells Bathinda another way, so neither the seat's own link nor its old address opens it
-  let mapReads = 0;
-  const real = JSON.parse(readFileSync(join(DIST, 'elections/india/data/geo/ls/IN-PB.json'), 'utf8'));
-  const respelt = JSON.parse(JSON.stringify(real));
-  for (const g of respelt.objects.pcs.geometries) if (g.properties.ls_seat_name === 'Bathinda') g.properties.ls_seat_name = 'Bhatinda';
-  const site = await serving(standIn(DIST, {
-    replace: (path) => (path !== '/elections/india/data/geo/ls/IN-PB.json' ? null : { status: 200, body: JSON.stringify(mapReads++ ? respelt : real) }),
-  }));
-  const result = await sweep({ base: site.origin, browser, states: ['IN-PB'], concurrency: 1, timeout: 8000 });
-  assert.deepEqual(result.renamed, [{ S: 'IN-PB', from: 'bhatinda', to: 'bathinda', uid: 'S19_11', name: 'Bathinda', ready: true, opened: false }]);
-  assert.ok(result.failures.includes('renamed address IN-PB bhatinda: the page drew no seat: There is no Lok Sabha seat called “bhatinda” in Punjab.'),
-    result.failures.join('\n'));
-  assert.match(report(result), /^0 of 1 renamed addresses open the seat they were renamed to$/m);
-});
-
-test('a page that asks for a file the deployment does not have is a failure', async () => {
-  const site = await serving(standIn(DIST, {
-    replace: (path) => (path === '/elections/india/data/parties.json' ? { status: 404, type: 'text/plain', body: 'Not Found' } : null),
-  }));
-  const result = await sweep({ base: site.origin, browser, states: GOA, timeout: 8000 });
-  assert.ok(result.failures.some((f) => f.includes('request failed: 404 /elections/india/data/parties.json')), result.failures.join('\n'));
-});
-
 /* Punjab with one file broken, that only Gurdaspur's page reads, on that page's
    visits up to `visits`: with one page open at a time, the page last asked for is
    the one asking for the file. */
-async function gurdaspurBroken(answer, visits) {
+async function gurdaspurBroken(answer, visits, direct) {
   const file = '/elections/india/data/mplads/IN-PB/gurdaspur.json';
   let opened = 0;
   const site = await serving(standIn(DIST, {
@@ -237,43 +206,278 @@ async function gurdaspurBroken(answer, visits) {
       return path === file && opened <= visits ? answer : null;
     },
   }));
-  const result = await sweep({ base: site.origin, browser, states: ['IN-PB'], concurrency: 1, timeout: 8000 });
+  const result = await sweep({ base: site.origin, browser, direct, states: ['IN-PB'], concurrency: 1, timeout: 8000 });
   return { result, opened };
 }
 
+/* No answer is no answer either way; the error is named by whoever asked (a connection the host closes or resets, as the plain client met it). */
 const BROKEN = [
-  { how: 'answers 503', answer: { status: 503, type: 'text/plain', body: 'Unavailable' }, said: /^503$/ },
-  { how: 'gets no answer', answer: { drop: true }, said: /^net::ERR_\w+$/ },
+  { how: 'answers 503', answer: { status: 503, type: 'text/plain', body: 'Unavailable' }, said: () => /^503$/ },
+  { how: 'gets no answer', answer: { drop: true }, said: (direct) => (direct ? /^net::ERR_\w+$/ : /^net::ERR_CONNECTION_(CLOSED|RESET)$/) },
 ];
 
-for (const { how, answer, said } of BROKEN) {
-  test(`a file that ${how} once and then arrives is no failure: the page is opened once more`, async () => {
-    const { result, opened } = await gurdaspurBroken(answer, 1);
-    assert.deepEqual(result.failures, []);
-    assert.equal(opened, 2);
-    assert.equal(result.totals.opened, 13);
-    assert.equal(result.seats.find((r) => r.c === 'gurdaspur').hasFund, true, 'what is recorded is the second visit');
+for (const { how: mode, direct } of MODES) {
+  test(`a seat the state page does not link is a failure, and so is the list that then lacks it (${mode})`, async () => {
+    // Goa's map as served holds one of its two seats; the checkout's still holds both
+    const site = await serving(standIn(DIST, {
+      replace: (path) => (path !== '/elections/india/data/geo/ls/IN-GA.json' ? null : {
+        status: 200,
+        body: JSON.stringify({
+          type: 'Topology', arcs: [], objects: { pcs: { type: 'GeometryCollection', geometries: [
+            { type: 'Polygon', arcs: [], properties: { ls_seat_name: 'North Goa', ls_seat_code: '1', unique_id: 'S05_1' } },
+          ] } },
+        }),
+      }),
+    }));
+    assert.deepEqual(goaMap().seats.map((s) => s.name).sort(), ['North Goa', 'South Goa']);
+    const result = await sweep({ base: site.origin, browser, direct, states: GOA, timeout: 8000 });
+    assert.equal(result.totals.links, 1);
+    assert.ok(result.failures.includes('state IN-GA: 1 of 2 seats not linked: South Goa'), result.failures.join('\n'));
+    assert.ok(result.failures.some((f) => f.startsWith(`no such seat IN-GA ${NO_SUCH_SEAT}: 1 seat links, not the state's 2`)), result.failures.join('\n'));
+    assert.match(report(result), /^2 failures:$/m);
   });
 
-  test(`a file that ${how} on both visits is a failure, and the page is not opened a third time`, async () => {
-    const { result, opened } = await gurdaspurBroken(answer, 2);
-    assert.equal(opened, 2);
-    assert.equal(result.failures.length, 1, result.failures.join('\n'));
-    const [, error] = result.failures[0].match(
-      /^seat IN-PB Gurdaspur \(\/elections\/india\/mp\/\?s=IN-PB&c=gurdaspur\): request failed: (\S+) \/elections\/india\/data\/mplads\/IN-PB\/gurdaspur\.json$/) ?? [];
-    assert.match(error ?? '', said, result.failures[0]);
+  test(`a link that does not open its seat is a failure: the page says there is no such seat (${mode})`, async () => {
+    // the MP page is served a map that spells South Goa another way than the state page's link
+    let mapReads = 0;
+    const real = expectedStates().find((s) => s.S === 'IN-GA');
+    const map = (names) => JSON.stringify({ type: 'Topology', arcs: [], objects: { pcs: { type: 'GeometryCollection',
+      geometries: real.seats.map((s, i) => ({ type: 'Polygon', arcs: [], properties: { ls_seat_name: names[i], ls_seat_code: s.code, unique_id: s.uid } })) } } });
+    const site = await serving(standIn(DIST, {
+      // the state page reads the map first; every later read is an MP page's
+      replace: (path) => (path !== '/elections/india/data/geo/ls/IN-GA.json' ? null
+        : { status: 200, body: map(mapReads++ ? real.seats.map((s) => `${s.name} (renamed)`) : real.seats.map((s) => s.name)) }),
+    }));
+    const result = await sweep({ base: site.origin, browser, direct, states: GOA, concurrency: 1, timeout: 8000 });
+    assert.equal(result.totals.links, 2);
+    assert.equal(result.totals.opened, 0);
+    assert.ok(result.failures.some((f) => /^seat IN-GA North Goa \(\/elections\/india\/mp\/\?s=IN-GA&c=northgoa\): the page drew no seat: There is no Lok Sabha seat called “northgoa” in Goa\.$/.test(f)),
+      result.failures.join('\n'));
+  });
+
+  test(`a seat page that lists other assembly seats than the map gives the seat is a failure (${mode})`, async () => {
+    // Chhattisgarh's assembly map as served has lost the seat numbers, so no page can list its seats
+    const acs = JSON.parse(readFileSync(join(DIST, 'elections/india/data/geo/ac/IN-CT.json'), 'utf8'));
+    for (const g of acs.objects.acs.geometries) delete g.properties.pcno;
+    const site = await serving(standIn(DIST, {
+      replace: (path) => (path === '/elections/india/data/geo/ac/IN-CT.json' ? { status: 200, body: JSON.stringify(acs) } : null),
+    }));
+    const result = await sweep({ base: site.origin, browser, direct, states: ['IN-CT'], timeout: 8000 });
+    assert.deepEqual([result.totals.links, result.totals.opened, result.totals.assembly], [11, 11, 0]);
+    assert.equal(result.failures.length, 11, result.failures.join('\n'));
+    assert.ok(result.failures.includes('seat IN-CT Janjgir-Champa (/elections/india/mp/?s=IN-CT&c=janjgirchampa): '
+      + 'the page lists 0 assembly seats; the assembly map puts 8 in this seat'), result.failures.join('\n'));
+  });
+
+  test(`a renamed address that no longer opens its seat is a failure (${mode})`, async () => {
+    // Punjab's map as the MP page reads it spells Bathinda another way, so neither the seat's own link nor its old address opens it
+    let mapReads = 0;
+    const real = JSON.parse(readFileSync(join(DIST, 'elections/india/data/geo/ls/IN-PB.json'), 'utf8'));
+    const respelt = JSON.parse(JSON.stringify(real));
+    for (const g of respelt.objects.pcs.geometries) if (g.properties.ls_seat_name === 'Bathinda') g.properties.ls_seat_name = 'Bhatinda';
+    const site = await serving(standIn(DIST, {
+      replace: (path) => (path !== '/elections/india/data/geo/ls/IN-PB.json' ? null : { status: 200, body: JSON.stringify(mapReads++ ? respelt : real) }),
+    }));
+    const result = await sweep({ base: site.origin, browser, direct, states: ['IN-PB'], concurrency: 1, timeout: 8000 });
+    assert.deepEqual(result.renamed, [{ S: 'IN-PB', from: 'bhatinda', to: 'bathinda', uid: 'S19_11', name: 'Bathinda', ready: true, opened: false }]);
+    assert.ok(result.failures.includes('renamed address IN-PB bhatinda: the page drew no seat: There is no Lok Sabha seat called “bhatinda” in Punjab.'),
+      result.failures.join('\n'));
+    assert.match(report(result), /^0 of 1 renamed addresses open the seat they were renamed to$/m);
+  });
+
+  test(`a page that asks for a file the deployment does not have is a failure (${mode})`, async () => {
+    const site = await serving(standIn(DIST, {
+      replace: (path) => (path === '/elections/india/data/parties.json' ? { status: 404, type: 'text/plain', body: 'Not Found' } : null),
+    }));
+    const result = await sweep({ base: site.origin, browser, direct, states: GOA, timeout: 8000 });
+    assert.ok(result.failures.some((f) => f.includes('request failed: 404 /elections/india/data/parties.json')), result.failures.join('\n'));
+  });
+
+  for (const { how, answer, said } of BROKEN) {
+    test(`a file that ${how} once and then arrives is no failure: the page is opened once more (${mode})`, async () => {
+      const { result, opened } = await gurdaspurBroken(answer, 1, direct);
+      assert.deepEqual(result.failures, []);
+      assert.equal(opened, 2);
+      assert.equal(result.totals.opened, 13);
+      assert.equal(result.seats.find((r) => r.c === 'gurdaspur').hasFund, true, 'what is recorded is the second visit');
+    });
+
+    test(`a file that ${how} on both visits is a failure, and the page is not opened a third time (${mode})`, async () => {
+      const { result, opened } = await gurdaspurBroken(answer, 2, direct);
+      assert.equal(opened, 2);
+      assert.equal(result.failures.length, 1, result.failures.join('\n'));
+      const [, error] = result.failures[0].match(
+        /^seat IN-PB Gurdaspur \(\/elections\/india\/mp\/\?s=IN-PB&c=gurdaspur\): request failed: (\S+) \/elections\/india\/data\/mplads\/IN-PB\/gurdaspur\.json$/) ?? [];
+      assert.match(error ?? '', said(direct), result.failures[0]);
+    });
+  }
+
+  test(`a file answered compressed, which a browser asks for and the plain client does not, is the plain client's failure and it says why (${mode})`, async () => {
+    const file = '/elections/india/data/results/ac/IN-HR/2024-detail.json';
+    const body = gzipSync(readFileSync(join(DIST, file)));
+    const site = await serving(standIn(DIST, {
+      edge: ({ path }) => (path === file ? { status: 200, headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' }, body } : null),
+    }));
+    const result = await sweep({ base: site.origin, browser, direct, states: ['IN-HR'], timeout: 8000 });
+    assert.deepEqual(result.failures, direct ? [] : [`state IN-HR: request failed: net::ERR_FAILED ${file} (the plain client: the answer is compressed (gzip), which was not asked for)`]);
+  });
+
+  test(`a file the state page fetches after its map is drawn, failing on both visits, is a failure of that state (${mode})`, async () => {
+    const file = '/elections/india/data/results/ac/IN-HR/2024-detail.json';
+    const site = await serving(standIn(DIST, {
+      replace: (path) => (path === file ? { status: 503, type: 'text/plain', body: 'Unavailable', after: 1000 } : null),
+    }));
+    const result = await sweep({ base: site.origin, browser, direct, states: ['IN-HR'], timeout: 8000 });
+    assert.deepEqual(result.failures, [`state IN-HR: request failed: 503 ${file}`]);
+    assert.equal(site.seen.filter((r) => r.path === '/elections/india/state/?s=IN-HR').length, 2);
+    assert.deepEqual([result.totals.links, result.totals.opened], [10, 10]);
   });
 }
 
-test('a file the state page fetches after its map is drawn, failing on both visits, is a failure of that state', async () => {
-  const file = '/elections/india/data/results/ac/IN-HR/2024-detail.json';
-  const site = await serving(standIn(DIST, {
-    replace: (path) => (path === file ? { status: 503, type: 'text/plain', body: 'Unavailable', after: 1000 } : null),
-  }));
-  const result = await sweep({ base: site.origin, browser, states: ['IN-HR'], timeout: 8000 });
-  assert.deepEqual(result.failures, [`state IN-HR: request failed: 503 ${file}`]);
-  assert.equal(site.seen.filter((r) => r.path === '/elections/india/state/?s=IN-HR').length, 2);
-  assert.deepEqual([result.totals.links, result.totals.opened], [10, 10]);
+/* ── what the plain client hands a page is what the host answered ─────── */
+
+/*
+ * One page, made ready as the sweep makes one, asks the host for each address
+ * itself (fetch, in the page) and says what it was given. Asked through the plain
+ * client and asked by the browser, the page must be given the same.
+ */
+test('a page is given what the host answered, through the plain client as from the host itself: status, content type, body, a redirect, an error, no answer', async () => {
+  const data = '/elections/india/data/';
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const answers = {
+    [`${data}gone.json`]: { status: 404, type: 'text/plain', body: 'Not Found' },
+    [`${data}down.json`]: { status: 503, type: 'text/plain', body: 'Unavailable' },
+    // a status Chrome has no name for, as Cloudflare's own 52x errors are
+    [`${data}edge.json`]: { status: 520, type: 'text/html; charset=UTF-8', body: '<title>error code: 520</title>' },
+    [`${data}cut.json`]: { drop: true },
+    [`${data}dot.png`]: { status: 200, type: 'image/png', body: png },
+    [`${data}empty.json`]: { status: 200, type: 'application/json', body: '' },
+    [`${data}mistyped.json`]: { status: 200, type: 'text/html; charset=utf-8', body: '{"a":"é"}' },
+    // the page that asks: one that fetches nothing by itself
+    '/blank': { status: 200, type: 'text/html; charset=utf-8', body: '<!doctype html><title>blank</title>' },
+  };
+  const asks = [
+    ['GET', `${data}parties.json`], ['GET', `${data}gone.json`], ['GET', `${data}down.json`], ['GET', `${data}edge.json`], ['GET', `${data}cut.json`],
+    ['GET', `${data}dot.png`], ['GET', `${data}empty.json`], ['GET', `${data}mistyped.json`], ['HEAD', `${data}parties.json`],
+    // a redirect within the host
+    ['GET', `${data}moved.json`],
+  ];
+  const given = {};
+  for (const { how, direct } of MODES) {
+    const site = await serving(standIn(DIST, {
+      replace: (path) => answers[path] ?? null,
+      edge: ({ path }) => (path === `${data}moved.json` ? { status: 307, headers: { location: `${data}parties.json?moved=1` }, body: '' } : null),
+    }));
+    const client = direct ? null : await PlainClient.start({ origin: site.origin, headers: { 'user-agent': USER_AGENT } });
+    const context = await browser.createBrowserContext();
+    try {
+      const page = await context.newPage();
+      await prepare(page, { origin: site.origin, through: client && { client } });
+      await page.goto(`${site.origin}/blank`, { waitUntil: 'load' });
+      given[how] = await page.evaluate(async (list, origin) => {
+        const out = [];
+        for (const [method, path] of list) {
+          try {
+            const res = await fetch(path, { method });
+            const bytes = new Uint8Array(await res.arrayBuffer());
+            out.push({
+              ask: `${method} ${path}`, status: res.status, statusText: res.statusText, ok: res.ok, type: res.headers.get('content-type'), redirected: res.redirected,
+              // where it ended, without the stand-in's port
+              url: res.url.startsWith(origin) ? res.url.slice(origin.length) : 'another host', length: bytes.length, bytes: [...bytes.slice(0, 64)].join(' '),
+            });
+          } catch (e) {
+            out.push({ ask: `${method} ${path}`, error: `${e.name}: ${e.message}` });
+          }
+        }
+        return out;
+      }, asks, site.origin);
+      // the plain client asks each address once. Chrome asks one again by itself when the connection closes with no answer
+      const reached = site.seen.filter((r) => r.path.startsWith(data)).map((r) => `${r.method} ${r.path}`);
+      assert.deepEqual(direct ? reached.filter((ask, i) => ask !== reached[i - 1]) : reached, [...asks.map(([m, p]) => `${m} ${p}`), `GET ${data}parties.json?moved=1`], how);
+      if (!direct) assert.deepEqual([...new Set(site.seen.map(headerNames))], [PLAIN_HEADERS], 'nothing reached the host but through the plain client');
+    } finally {
+      await context.close();
+      await client?.close();
+    }
+  }
+  const [plain, direct] = MODES.map((m) => given[m.how]);
+  assert.deepEqual(plain, direct);
+  // and it is the host's answer that both were given, not two equal mistakes
+  const by = Object.fromEntries(plain.map((g) => [g.ask.replace(data, ''), g]));
+  assert.deepEqual([by['GET parties.json'].status, by['GET parties.json'].type, by['GET parties.json'].length],
+    [200, 'application/json', readFileSync(join(DIST, 'elections/india/data/parties.json')).length]);
+  assert.deepEqual([by['GET gone.json'].status, by['GET down.json'].status, by['GET down.json'].ok, by['GET edge.json'].status], [404, 503, false, 520]);
+  assert.match(by['GET cut.json'].error, /^TypeError: /);
+  assert.deepEqual([by['GET dot.png'].type, by['GET dot.png'].length, by['GET dot.png'].bytes], ['image/png', png.length, [...png.subarray(0, 64)].join(' ')]);
+  assert.deepEqual([by['GET empty.json'].status, by['GET empty.json'].length, by['GET mistyped.json'].type], [200, 0, 'text/html; charset=utf-8']);
+  assert.deepEqual([by['HEAD parties.json'].status, by['HEAD parties.json'].length], [200, 0]);
+  assert.deepEqual([by['GET moved.json'].status, by['GET moved.json'].redirected, by['GET moved.json'].url], [200, true, `${data}parties.json?moved=1`]);
+});
+
+test('the plain client only reads, asks its own host and no other, follows no redirect, and says so when it cannot be started', async () => {
+  const other = await serving(otherHost());
+  const site = await serving(standIn(DIST, { edge: ({ path }) => (path === '/away' ? { status: 302, headers: { location: `${other.origin}/elsewhere` }, body: '' } : null) }));
+  const client = await PlainClient.start({ origin: site.origin, headers: { 'user-agent': USER_AGENT, ...GATE } });
+  try {
+    for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']) {
+      assert.deepEqual(await client.ask(method, `${site.origin}/elections/india/`), { failed: 'failed', why: `this client only reads: no ${method}` });
+    }
+    for (const url of [`${other.origin}/elections/india/`, site.origin.replace('http:', 'https:'), `${site.origin.replace('127.0.0.1', 'localhost')}/`]) {
+      assert.deepEqual(await client.ask('GET', url), { failed: 'failed', why: `this client asks ${site.origin} and no other host` }, url);
+    }
+    const away = await client.ask('GET', `${site.origin}/away`);
+    assert.deepEqual([away.status, away.headers.find(([k]) => k === 'location')[1]], [302, `${other.origin}/elsewhere`]);
+    assert.deepEqual(site.seen.map((r) => `${r.method} ${r.path}`), ['GET /away'], 'what it refused was never sent');
+    assert.deepEqual(other.seen, [], 'and the gate\'s headers went to no other host');
+    assert.equal(client.asked, 9);
+  } finally {
+    await client.close();
+  }
+  assert.equal(client.ended, 'the plain client was closed');
+  assert.deepEqual(await client.ask('GET', `${site.origin}/elections/india/`), { failed: 'failed', why: 'the plain client was closed' });
+  // one that ends by itself says how, to whoever was waiting
+  const dying = await PlainClient.start({ origin: site.origin, headers: {}, python: 'false' });
+  assert.deepEqual(await dying.ask('GET', `${site.origin}/elections/india/`), { failed: 'failed', why: 'the plain client ended (exit 1)' });
+  await assert.rejects(PlainClient.start({ origin: site.origin, headers: {}, python: '/no/such/python3' }), /^Error: \/no\/such\/python3 did not start \(/);
+});
+
+/*
+ * A page that asks the host for more than files: the state page as served carries
+ * a script that posts twice to the host, as the two scripts Cloudflare adds to a
+ * page of the deployed site do (its browser-detection report, and its analytics
+ * beacon).
+ */
+const POSTS = '<script>fetch("/cdn-cgi/rum?", { method: "POST", body: "{}" }).catch(() => {});'
+  + 'fetch("/cdn-cgi/challenge-platform/h/g/jsd/oneshot/17ee31ac63b7/0.1559571894683:1798506636:PgtQlMQ0", { method: "POST", body: "x" }).catch(() => {});</script>';
+const postingStatePage = () => {
+  const html = readFileSync(join(DIST, 'elections/india/state/index.html'), 'utf8');
+  return (path) => (path === '/elections/india/state/' ? { status: 200, type: 'text/html; charset=utf-8', body: html.replace('</body>', `${POSTS}</body>`) } : null);
+};
+
+test('a request that is not a read is withheld by the plain client, never sent, counted and printed; the browser itself sends it', async () => {
+  const posted = (site) => site.seen.filter((r) => r.method !== 'GET').map((r) => `${r.method} ${r.path.split('?')[0].split('/').slice(0, 3).join('/')}`).sort();
+  const site = await serving(standIn(DIST, { replace: postingStatePage() }));
+  const result = await sweep({ base: site.origin, browser, states: ['IN-GA', 'IN-SK'] });
+  assert.deepEqual(posted(site), [], 'no POST reached the host');
+  assert.deepEqual(result.run.withheld, [{ request: 'POST /cdn-cgi/rum', count: 2 }, { request: 'POST /cdn-cgi/challenge-platform/h/g/jsd/oneshot/…', count: 2 }]);
+  assert.match(report(result), /^every request to the host was asked by the plain client, none by the browser; 4 requests that were not a read were withheld and never sent: 2 POST \/cdn-cgi\/rum, 2 POST \/cdn-cgi\/challenge-platform\/h\/g\/jsd\/oneshot\/…$/m);
+  assert.match(summary(result), /^- every request to the host was asked by the plain client, none by the browser; 4 requests that were not a read were withheld and never sent: 2 POST /m);
+  assert.deepEqual(result.failures, []);
+
+  const hand = await serving(standIn(DIST, { replace: postingStatePage() }));
+  const direct = await sweep({ base: hand.origin, browser, direct: true, states: ['IN-GA', 'IN-SK'] });
+  assert.deepEqual(posted(hand), ['POST /cdn-cgi/challenge-platform', 'POST /cdn-cgi/challenge-platform', 'POST /cdn-cgi/rum', 'POST /cdn-cgi/rum']);
+  assert.deepEqual(direct.run.withheld, []);
+  // what the pages show is the same either way
+  assert.deepEqual(found(direct), found(result));
+
+  // a sweep that is stopped says what it had withheld by then
+  const file = '/elections/india/data/geo/ls/IN-GA.json';
+  const refusing = await serving(standIn(DIST, { replace: postingStatePage(), edge: ({ path }) => (path === file ? challengePage() : null) }));
+  let stopped;
+  await assert.rejects(sweep({ base: refusing.origin, browser, states: GOA, timeout: 8000 }), (e) => { stopped = e; return e instanceof CannotRun; });
+  assert.match(stopped.details.at(-1), /^withheld +2 requests that were not a read were withheld and never sent: 1 POST \/cdn-cgi\/rum, 1 POST \/cdn-cgi\/challenge-platform\/h\/g\/jsd\/oneshot\/…$/);
+  assert.match(cannotRunSummary(refusing.origin, stopped), /^withheld +2 requests /m);
 });
 
 /* ── the sign-in gate ─────────────────────────────────────────────────── */
@@ -291,43 +495,11 @@ test('the service token: both values or none, and on the base URL\'s origin only
   }
 });
 
-test('behind the gate, with the token: the sweep runs, and every request to the host carries it', async () => {
-  const login = await serving(otherHost());
-  const site = await serving(standIn(DIST, { gate: { headers: GATE, login: `${login.origin}/cdn-cgi/access/login` } }));
-  const result = await sweep({ base: site.origin, browser, gate: accessHeaders(TOKEN), states: GOA });
-  assert.deepEqual(result.failures, []);
-  assert.deepEqual([result.totals.links, result.totals.opened], [2, 2]);
-  assert.ok(site.seen.length > 20);
-  assert.ok(site.seen.every((r) => r.headers['cf-access-client-id'] === 'id.access' && r.headers['cf-access-client-secret'] === 'the-secret'));
-  assert.deepEqual(login.seen, [], 'nothing was sent to the sign-in page');
-});
-
-test('behind the gate, without the token: the sweep stops and says the gate refused it', async () => {
-  const login = await serving(otherHost());
-  const site = await serving(standIn(DIST, { gate: { headers: GATE, login: `${login.origin}/cdn-cgi/access/login` } }));
-  await assert.rejects(sweep({ base: site.origin, browser, states: GOA }),
-    (e) => e instanceof CannotRun && /the sign-in gate did not let the request through/.test(e.message));
-});
-
-test('a wrong token is redirected to the sign-in page, and never arrives there', async () => {
-  const login = await serving(otherHost());
-  const site = await serving(standIn(DIST, { gate: { headers: GATE, login: `${login.origin}/cdn-cgi/access/login` } }));
-  const wrong = accessHeaders({ CF_ACCESS_CLIENT_ID: 'id.access', CF_ACCESS_CLIENT_SECRET: 'not-the-secret' });
-  await assert.rejects(sweep({ base: site.origin, browser, gate: wrong, states: GOA }), CannotRun);
-  assert.ok(login.seen.length > 0, 'the browser followed the redirect to the sign-in page');
-  for (const r of login.seen) {
-    assert.equal(r.headers['cf-access-client-id'], undefined, 'the token\'s id reached another host');
-    assert.equal(r.headers['cf-access-client-secret'], undefined, 'the token\'s secret reached another host');
-  }
-});
-
-/* ── a host that refuses: Cloudflare in front of the gate ─────────────── */
-
 /*
- * Stand-ins for a refusal Cloudflare gives before the sign-in gate is asked. The
- * first pre-prod deploy's sweep was answered 403 at its first page from a GitHub
- * runner (run 52411564350) and printed nothing of the answer, so its headers and
- * body are not known: these are the shapes Cloudflare documents, not a recording.
+ * Stand-ins for a refusal Cloudflare gives before the sign-in gate is asked: the
+ * challenge page as the pre-prod deploy's sweep was given it from a GitHub runner
+ * (run 52424127376: 403, `cf-mitigated: challenge`, "Just a moment..."), and the
+ * other shapes Cloudflare documents.
  */
 const RAY = '8f00aa11bb22cc33';
 const challengePage = (more = '') => ({
@@ -336,60 +508,138 @@ const challengePage = (more = '') => ({
   body: '<!DOCTYPE html><html lang="en-US"><head><title>Just a moment...</title><style>body{margin:0}</style></head>'
     + `<body><script>window._cf_chl_opt={cRay:'${RAY}'};</script><noscript>Enable JavaScript and cookies to continue</noscript>${more}</body></html>`,
 });
-/* Chrome sends this header with a page's own address and with nothing else; a plain request never sends it. */
-const isPageRequest = (headers) => headers['upgrade-insecure-requests'] !== undefined;
 const gated = async () => {
   const login = await serving(otherHost());
   return { login, gate: { headers: GATE, login: `${login.origin}/cdn-cgi/access/login` } };
 };
+const ANSWERED_CHALLENGE = new RegExp(`^answered +403; server: cloudflare; cf-ray: ${RAY}-IAD; cf-mitigated: challenge; content-type: text/html; charset=UTF-8; x-site-shell: \\(none\\); cf-access-\\*: \\(none\\)$`, 'm');
 
-test('an edge that refuses Chrome\'s headless user agent lets the sweep through: the browser names itself', async () => {
+for (const { how: mode, direct } of MODES) {
+  const asker = direct ? 'the browser itself' : 'the plain client';
+
+  test(`behind the gate, with the token: the sweep runs, and every request to the host carries it (${mode})`, async () => {
+    const { login, gate } = await gated();
+    const site = await serving(standIn(DIST, { gate }));
+    const result = await sweep({ base: site.origin, browser, direct, gate: accessHeaders(TOKEN), states: GOA });
+    assert.deepEqual(result.failures, []);
+    assert.deepEqual([result.totals.links, result.totals.opened], [2, 2]);
+    assert.ok(site.seen.length > 20);
+    assert.ok(site.seen.every((r) => r.headers['cf-access-client-id'] === 'id.access' && r.headers['cf-access-client-secret'] === 'the-secret'));
+    assert.deepEqual(login.seen, [], 'nothing was sent to the sign-in page');
+    // through the plain client the browser is never given the token: nothing of a browser's reached the host at all
+    assert.equal(site.seen.some((r) => r.headers['sec-fetch-mode']), direct);
+  });
+
+  test(`behind the gate, without the token: the sweep stops and says the gate refused it (${mode})`, async () => {
+    const { gate } = await gated();
+    const site = await serving(standIn(DIST, { gate }));
+    await assert.rejects(sweep({ base: site.origin, browser, direct, states: GOA }),
+      (e) => e instanceof CannotRun && /the sign-in gate did not let the request through/.test(e.message));
+  });
+
+  test(`a wrong token is redirected to the sign-in page, and never arrives there (${mode})`, async () => {
+    const { login, gate } = await gated();
+    const site = await serving(standIn(DIST, { gate }));
+    const wrong = accessHeaders({ CF_ACCESS_CLIENT_ID: 'id.access', CF_ACCESS_CLIENT_SECRET: 'not-the-secret' });
+    await assert.rejects(sweep({ base: site.origin, browser, direct, gate: wrong, states: GOA }), CannotRun);
+    assert.ok(login.seen.length > 0, 'the browser followed the redirect to the sign-in page');
+    for (const r of login.seen) {
+      assert.equal(r.headers['cf-access-client-id'], undefined, 'the token\'s id reached another host');
+      assert.equal(r.headers['cf-access-client-secret'], undefined, 'the token\'s secret reached another host');
+    }
+  });
+
+  /* ── a host that refuses: Cloudflare in front of the gate ───────────── */
+
+  test(`a page answered 403 stops the sweep, which prints the request and the answer, and no value of the token (${mode})`, async () => {
+    const { login, gate } = await gated();
+    // the page says more than 300 characters, and repeats the secret and the visitor's address back
+    const more = `<p>Ray ID: ${RAY}</p><p>Your IP address: 20.42.11.5 or 2603:1030:20e:3::2a2</p><p>You sent the-secret.</p><p>${'Why have I been blocked? '.repeat(20)}</p>`;
+    const site = await serving(standIn(DIST, { gate, edge: ({ path }) => (path === '/elections/india/state/?s=IN-GA' ? challengePage(more) : null) }));
+    let stopped;
+    await assert.rejects(sweep({ base: site.origin, browser, direct, gate: accessHeaders(TOKEN), states: GOA, concurrency: 1 }), (e) => { stopped = e; return e instanceof CannotRun; });
+    assert.equal(stopped.message, `${site.origin}/elections/india/state/?s=IN-GA answered 403: the host refused this client or its service token`);
+    const lines = stopped.details;
+    const text = lines.join('\n');
+    assert.match(text, /^the request +GET \/elections\/india\/state\/\?s=IN-GA: the page's own address$/m);
+    assert.match(text, new RegExp(`^sent with +user-agent "election-atlas-sweep/1"; the service token's two headers; asked by ${asker}$`, 'm'));
+    assert.match(text, ANSWERED_CHALLENGE);
+    const body = text.match(/^body +"(.*)" \(the first 300 of (\d+) characters\)$/m);
+    assert.ok(body, text);
+    assert.equal(body[1].length, 300);
+    assert.ok(Number(body[2]) > 300);
+    assert.match(body[1], /^Just a moment\.\.\. Enable JavaScript and cookies to continue Ray ID: 8f00aa11bb22cc33 Your IP address: \(an IP address\) or \(an IP address\) You sent \*\*\*\. Why have I been blocked\? /);
+    // a sweep the plain client asked for says what it withheld, also when it is stopped
+    assert.deepEqual(lines.slice(4), direct ? [] : ['withheld       0 requests that were not a read were withheld and never sent']);
+    // the refusal names no icon, so Chrome may ask for the default one before the page is closed: that is the browser's, not the sweep's
+    assert.deepEqual(site.seen.map((r) => r.path).filter((path) => path !== '/favicon.ico'), ['/elections/india/state/?s=IN-GA'],
+      'the refused page is not asked for again, and no other page or file of the atlas is asked');
+    assert.deepEqual(login.seen, []);
+    // no value of the token, and no address, in anything printed
+    const printed = [cannotRunText('sweep', stopped), cannotRunSummary(site.origin, stopped)];
+    for (const out of printed) {
+      assert.doesNotMatch(out, /the-secret|id\.access|20\.42\.11\.5|2603:1030/);
+      for (const line of lines) assert.ok(out.includes(line), line);
+    }
+    assert.match(printed[0], /^sweep: http:\/\/127\.0\.0\.1:\d+\/elections\/india\/state\/\?s=IN-GA answered 403: [^\n]+\n {2}the request /);
+    assert.match(printed[1], /^### MP page sweep\n\n`http:\/\/127\.0\.0\.1:\d+\/elections\/india\/` was \*\*not swept\*\*: [^\n]+ answered 403: [^\n]+\n\n```text\nthe request /);
+  });
+
+  test(`a file answered with a Cloudflare challenge stops the sweep too, and its page is not opened again to see whether it passes (${mode})`, async () => {
+    const { gate } = await gated();
+    const file = '/elections/india/data/parties.json';
+    const site = await serving(standIn(DIST, { gate, edge: ({ path }) => (path === file ? challengePage() : null) }));
+    let stopped;
+    await assert.rejects(sweep({ base: site.origin, browser, direct, gate: accessHeaders(TOKEN), states: GOA, concurrency: 1, timeout: 8000 }), (e) => { stopped = e; return e instanceof CannotRun; });
+    assert.equal(stopped.message, `${site.origin}${file} answered 403 with a Cloudflare challenge: the host challenged this client instead of answering it`);
+    const text = stopped.details.join('\n');
+    assert.match(text, /^the request +GET \/elections\/india\/data\/parties\.json: a file a page asked for$/m);
+    assert.match(text, new RegExp(`^sent with +user-agent "election-atlas-sweep/1"; the service token's two headers; asked by ${asker}$`, 'm'));
+    assert.match(text, ANSWERED_CHALLENGE);
+    assert.match(text, /^body +"Just a moment\.\.\. Enable JavaScript and cookies to continue"$/m);
+    assert.equal(stopped.details.length, direct ? 4 : 5);
+    assert.equal(site.seen.filter((r) => r.path === '/elections/india/state/?s=IN-GA').length, 1, 'the page is opened once');
+    assert.equal(site.seen.filter((r) => r.path === file).length, 1, 'and the challenged file asked for once');
+    assert.doesNotMatch(cannotRunText('sweep', stopped), /the-secret|id\.access/);
+  });
+
+  test(`a file a page asks for that is answered 403 with no challenge is a failure of that page, and does not stop the sweep (${mode})`, async () => {
+    const file = '/elections/india/data/parties.json';
+    const site = await serving(standIn(DIST, { edge: ({ path }) => (path === file ? { status: 403, body: 'error code: 1010' } : null) }));
+    const result = await sweep({ base: site.origin, browser, direct, states: GOA, timeout: 8000 });
+    assert.ok(result.failures.some((f) => f.includes(`request failed: 403 ${file}`)), result.failures.join('\n'));
+  });
+}
+
+test('an edge that refuses Chrome\'s headless user agent lets the browser through when it asks the host itself: it names itself', async () => {
   assert.match(await browser.userAgent(), /HeadlessChrome\//, 'what the browser would say of itself, and the stand-in refuses');
   const { gate } = await gated();
   const site = await serving(standIn(DIST, { gate, edge: ({ headers }) => (/HeadlessChrome/.test(headers['user-agent'] ?? '') ? challengePage() : null) }));
-  const result = await sweep({ base: site.origin, browser, gate: accessHeaders(TOKEN), states: GOA });
+  const result = await sweep({ base: site.origin, browser, direct: true, gate: accessHeaders(TOKEN), states: GOA });
   assert.deepEqual(result.failures, []);
   assert.deepEqual([result.totals.links, result.totals.opened], [2, 2]);
   assert.ok(site.seen.length > 20);
   assert.ok(site.seen.every((r) => r.headers['user-agent'] === USER_AGENT));
 });
 
-test('a page answered 403 stops the sweep, which prints the request and the answer, and no value of the token', async () => {
-  const { login, gate } = await gated();
-  // the page says more than 300 characters, and repeats the secret and the visitor's address back
-  const more = `<p>Ray ID: ${RAY}</p><p>Your IP address: 20.42.11.5 or 2603:1030:20e:3::2a2</p><p>You sent the-secret.</p><p>${'Why have I been blocked? '.repeat(20)}</p>`;
-  const site = await serving(standIn(DIST, { gate, edge: ({ headers }) => (isPageRequest(headers) ? challengePage(more) : null) }));
-  let stopped;
-  await assert.rejects(sweep({ base: site.origin, browser, gate: accessHeaders(TOKEN), states: GOA, concurrency: 1 }), (e) => { stopped = e; return e instanceof CannotRun; });
-  assert.equal(stopped.message, `${site.origin}/elections/india/state/?s=IN-GA answered 403: the host refused this client or its service token`);
-  const lines = stopped.details;
-  const text = lines.join('\n');
-  assert.match(text, /^the request +GET \/elections\/india\/state\/\?s=IN-GA: the page's own address$/m);
-  assert.match(text, /^sent with +user-agent "election-atlas-sweep\/1"; the service token's two headers$/m);
-  assert.match(text, new RegExp(`^answered +403; server: cloudflare; cf-ray: ${RAY}-IAD; cf-mitigated: challenge; content-type: text/html; charset=UTF-8; x-site-shell: \\(none\\); cf-access-\\*: \\(none\\)$`, 'm'));
-  const body = text.match(/^body +"(.*)" \(the first 300 of (\d+) characters\)$/m);
-  assert.ok(body, text);
-  assert.equal(body[1].length, 300);
-  assert.ok(Number(body[2]) > 300);
-  assert.match(body[1], /^Just a moment\.\.\. Enable JavaScript and cookies to continue Ray ID: 8f00aa11bb22cc33 Your IP address: \(an IP address\) or \(an IP address\) You sent \*\*\*\. Why have I been blocked\? /);
-  assert.equal(lines.length, 4);
-  assert.equal(site.seen.filter((r) => r.path === '/elections/india/state/?s=IN-GA').length, 1, 'the refused page is not asked for again');
-  assert.deepEqual(login.seen, []);
-  // no value of the token, and no address, in anything printed
-  const printed = [cannotRunText('sweep', stopped), cannotRunSummary(site.origin, stopped)];
-  for (const out of printed) {
-    assert.doesNotMatch(out, /the-secret|id\.access|20\.42\.11\.5|2603:1030/);
-    for (const line of lines) assert.ok(out.includes(line), line);
-  }
-  assert.match(printed[0], /^sweep: http:\/\/127\.0\.0\.1:\d+\/elections\/india\/state\/\?s=IN-GA answered 403: [^\n]+\n {2}the request /);
-  assert.match(printed[1], /^### MP page sweep\n\n`http:\/\/127\.0\.0\.1:\d+\/elections\/india\/` was \*\*not swept\*\*: [^\n]+ answered 403: [^\n]+\n\n```text\nthe request /);
-});
+/*
+ * What stopped the pre-prod deploy's sweep on a GitHub runner, as far as it is
+ * known: an edge that answers a browser's requests with its challenge and a plain
+ * client's with the page. Here the stand-in tells them apart by a header only a
+ * browser sends.
+ */
+test('an edge that challenges a browser and answers a plain client: the sweep runs through the plain client, and stops when the browser asks the host itself', async () => {
+  const { gate } = await gated();
+  const edge = ({ headers }) => (headers['sec-fetch-mode'] ? challengePage() : null);
+  const site = await serving(standIn(DIST, { gate, edge }));
+  const result = await sweep({ base: site.origin, browser, gate: accessHeaders(TOKEN), states: GOA });
+  assert.deepEqual(result.failures, []);
+  assert.deepEqual([result.totals.links, result.totals.opened], [2, 2]);
 
-test('a file a page asks for that is answered 403 is a failure of that page, and does not stop the sweep', async () => {
-  const file = '/elections/india/data/parties.json';
-  const site = await serving(standIn(DIST, { edge: ({ path }) => (path === file ? { status: 403, body: 'error code: 1010' } : null) }));
-  const result = await sweep({ base: site.origin, browser, states: GOA, timeout: 8000 });
-  assert.ok(result.failures.some((f) => f.includes(`request failed: 403 ${file}`)), result.failures.join('\n'));
+  const hand = await serving(standIn(DIST, { gate, edge }));
+  await assert.rejects(sweep({ base: hand.origin, browser, direct: true, gate: accessHeaders(TOKEN), states: GOA }),
+    (e) => e instanceof CannotRun && / answered 403: the host refused this client or its service token$/.test(e.message)
+      && /asked by the browser itself$/m.test(e.details.join('\n')) && /cf-mitigated: challenge/.test(e.details.join('\n')));
 });
 
 test('an answer is printed with the names of the gate\'s headers and not their values, a redirect without its query, and the text of its body', () => {
@@ -402,61 +652,181 @@ test('an answer is printed with the names of the gate\'s headers and not their v
   assert.match(answerLines({ status: 0, headers: {}, body: 'fetch failed' }).join('\n'), /^answered +no answer: fetch failed$/);
 });
 
+test('a connection the host closes with no answer is named closed, and one it resets is named reset', async () => {
+  for (const [name, hangUp] of [['closed', (socket) => socket.end()], ['reset', (socket) => socket.resetAndDestroy()]]) {
+    let requests = 0;
+    const server = createServer((socket) => {
+      socket.on('error', () => {});
+      // the request is read whole first, so that ending the connection is a clean close
+      let request = '';
+      socket.on('data', (data) => {
+        request += data;
+        if (request.endsWith('\r\n\r\n')) { requests++; hangUp(socket); }
+      });
+    });
+    await new Promise((listening) => { server.listen(0, '127.0.0.1', listening); });
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const client = await PlainClient.start({ origin, headers: { 'user-agent': USER_AGENT } });
+    try {
+      assert.equal((await client.ask('GET', `${origin}/`)).failed, name);
+      assert.equal(requests, 1, 'asked once');
+    } finally {
+      await client.close();
+      await new Promise((closed) => { server.close(closed); });
+    }
+  }
+});
+
+/* ── nothing is sent once the sweep has stopped ───────────────────────── */
+
+const wait = (ms) => new Promise((done) => { setTimeout(done, ms); });
+
+test('a plain client closed on an answer sends nothing more: what waited its turn is answered as failed, at once, and never reaches the host', async () => {
+  // the first address is challenged at once, and every other answer is held back
+  const site = await serving(standIn(DIST, {
+    edge: ({ path }) => (path === '/0' ? challengePage() : null),
+    replace: () => ({ status: 200, body: '{}', after: 1500 }),
+  }));
+  const client = await PlainClient.start({ origin: site.origin, headers: { 'user-agent': USER_AGENT, ...GATE } });
+  const answers = Array.from({ length: 40 }, (_, i) => client.ask('GET', `${site.origin}/${i}`));
+  assert.equal((await answers[0]).status, 403);
+  const from = Date.now();
+  const closed = client.close();
+  const rest = await Promise.all(answers.slice(1));
+  await closed;
+  assert.ok(Date.now() - from < 1000, 'it does not wait for the answers held back');
+  assert.ok(rest.every((a) => a.failed === 'failed' && a.why === 'the plain client was closed'));
+  await wait(2000);
+  assert.ok(site.seen.length <= AT_ONCE, `${site.seen.length} requests reached the host, of which at most ${AT_ONCE} were on the way`);
+  assert.equal(site.seen.filter((r) => r.path === '/0').length, 1);
+});
+
+test('what a page asked and had not been sent is called off with the page, and the next page\'s requests take the slots', async () => {
+  const site = await serving(standIn(DIST, {
+    replace: (path) => (path === '/blank' ? { status: 200, type: 'text/html; charset=utf-8', body: '<!doctype html><title>blank</title>' } : { status: 200, body: '{}', after: path.startsWith('/held') ? 1000 : 0 }),
+  }));
+  const client = await PlainClient.start({ origin: site.origin, headers: { 'user-agent': USER_AGENT } });
+  const context = await browser.createBrowserContext();
+  try {
+    const page = await context.newPage();
+    const letGo = await prepare(page, { origin: site.origin, through: { client } });
+    await page.goto(`${site.origin}/blank`, { waitUntil: 'load' });
+    await page.evaluate((n) => { for (let i = 0; i < n; i++) fetch(`/held/${i}`).catch(() => {}); }, 40);
+    const held = () => site.seen.filter((r) => r.path.startsWith('/held')).length;
+    while (held() < AT_ONCE) await wait(10);
+    await letGo();
+    await page.close();
+    const answer = await client.ask('GET', `${site.origin}/next`);
+    assert.equal(answer.status, 200);
+    await wait(1500);
+    assert.equal(held(), AT_ONCE, 'only what was already on the way when the page was closed');
+  } finally {
+    await context.close();
+    await client.close();
+  }
+});
+
+test('a page closed while its files are on the way: the browser asks the host for none of them itself, and each is counted when it is answered', async () => {
+  // a seat's page is done with once it is drawn, and its party's symbol, held back here, is then still on the way
+  const site = await serving(standIn(DIST, {
+    replace: (path) => (path.startsWith('/elections/india/data/photos/') ? { status: 200, type: 'image/png', body: readFileSync(join(DIST, path)), after: 800 } : null),
+  }));
+  const result = await sweep({ base: site.origin, browser, states: ['IN-PB'] });
+  assert.deepEqual(result.failures, []);
+  assert.ok(site.seen.some((r) => r.path.startsWith('/elections/india/data/photos/')), 'the pages ask for files that are held back');
+  assert.deepEqual(site.seen.filter((r) => headerNames(r) !== PLAIN_HEADERS).map((r) => r.path), [], 'every request was the plain client\'s');
+  assert.equal(result.run.requests.sent, site.seen.length);
+});
+
+for (const { how, refuses, says } of [
+  { how: 'a file is challenged', refuses: (path) => !path.includes('/state/?'), says: / answered 403 with a Cloudflare challenge: / },
+  { how: 'a page\'s own address is challenged', refuses: (path) => path === '/elections/india/state/?s=IN-GA', says: / answered 403: the host refused this client or its service token$/ },
+]) {
+  test(`once ${how} the sweep asks the host for nothing more, with four pages open`, async () => {
+    const { gate } = await gated();
+    let refused = null;
+    const site = await serving(standIn(DIST, {
+      gate,
+      // the first address of its kind is challenged, that one and no other
+      edge: ({ path }) => {
+        if (!refused && refuses(path)) refused = path;
+        return path === refused ? challengePage() : null;
+      },
+      // every file is held back, so the pages' other requests wait their turn when the challenge comes
+      replace: (path) => (path === '/elections/india/state/' ? null : { status: 200, type: 'text/plain', body: '', after: 2500 }),
+    }));
+    await assert.rejects(sweep({ base: site.origin, browser, gate: accessHeaders(TOKEN), states: ['IN-GA', 'IN-DL', 'IN-PB', 'IN-WB'], timeout: 4000 }),
+      (e) => e instanceof CannotRun && says.test(e.message));
+    await wait(500);
+    const pages = site.seen.filter((r) => r.path.includes('/state/?')).map((r) => r.path);
+    const files = site.seen.filter((r) => !r.path.includes('/state/?')).map((r) => r.path);
+    assert.equal(new Set(pages).size, pages.length, 'no page is opened again');
+    assert.ok(files.length <= AT_ONCE, `${files.length} files were asked for, of which at most ${AT_ONCE} were on the way`);
+  });
+}
+
 /* ── the gate probe ───────────────────────────────────────────────────── */
 
 const FIRST = '/elections/india/state/?s=IN-AP';
-const asked = (site) => site.seen.filter((r) => r.path === FIRST);
 
-test('the gate probe: with no token, every client the gate redirects has reached it, and the sign-in page is never asked', async () => {
+test('the gate probe: with no token, a client the gate redirects has reached it, and the sign-in page is never asked', async () => {
   const { login, gate } = await gated();
   const site = await serving(standIn(DIST, { gate }));
-  const result = await probe({ base: site.origin, browser });
-  assert.equal(result.url, site.origin + FIRST);
-  assert.deepEqual(result.clients.map((c) => [c.key, c.verdict]), [['plain', 'gate'], ['contrast', 'gate'], ['sweep', 'gate']]);
-  assert.equal(result.found, 'undecided');
-  assert.deepEqual(result.clients.map((c) => c.agent.replace(/^Mozilla.*HeadlessChrome\/[\d.]+ Safari\/[\d.]+$/, 'Chrome\'s own')), [USER_AGENT, 'Chrome\'s own', USER_AGENT]);
-  assert.deepEqual(asked(site).map((r) => r.headers['user-agent']), result.clients.map((c) => c.agent), 'each asked the page once, under the name printed');
-  assert.ok(site.seen.every((r) => r.headers['cf-access-client-id'] === undefined && r.headers['cf-access-client-secret'] === undefined), 'it has no token to send');
+  const result = await probe({ base: site.origin });
+  assert.deepEqual([result.url, result.agent, result.verdict, result.found, result.again], [site.origin + FIRST, USER_AGENT, 'gate', 'gate', null]);
+  // asked once, as the sweep's plain client asks, with no token to send
+  assert.deepEqual(site.seen.map((r) => [r.method, r.path, r.headers['user-agent'], Object.keys(r.headers).sort().join(',')]), [['GET', FIRST, USER_AGENT, PLAIN_HEADERS]]);
   assert.deepEqual(login.seen, [], 'the redirect is read, not followed');
   const printed = probeReport(result);
   assert.match(printed, new RegExp(`^gate probe: ${site.origin}${FIRST.replace(/[?]/g, '\\?')}, asked with no service token$`, 'm'));
-  assert.equal(printed.match(/^ {2}verdict +reached the sign-in gate, which asked for a sign-in$/gm).length, 3);
-  assert.match(printed, /^ {2}answered +302; location: http:\/\/127\.0\.0\.1:\d+\/cdn-cgi\/access\/login; /m);
+  assert.match(printed, /^the sweep's plain client \(Python's urllib\) \(user-agent "election-atlas-sweep\/1"\)\n {2}verdict +reached the sign-in gate, which asked for a sign-in\n {2}answered +302; location: http:\/\/127\.0\.0\.1:\d+\/cdn-cgi\/access\/login; /m);
   assert.doesNotMatch(printed, /^ {2}body /m);
-  assert.match(printed, /^All three clients reached the sign-in gate: .* neither confirmed nor ruled out\.$/m);
-  assert.doesNotMatch(printed, /is confirmed/);
-  assert.match(probeSummary(result), /^### Sign-in gate probe\n\n`http[^`]+`, asked with no service token: All three clients reached[^\n]+\n\n```text\na plain request, named as the sweep is /);
+  assert.match(printed, /^The sweep's plain client reached the sign-in gate from here: /m);
+  assert.match(probeSummary(result), /^### Sign-in gate probe\n\n`http[^`]+`, asked with no service token: The sweep's plain client reached[^\n]+\n\n```text\nthe sweep's plain client /);
 });
 
-test('the gate probe: an edge that refuses Chrome\'s headless user agent refuses the contrast alone, which confirms the user-agent explanation', async () => {
+test('the gate probe: refused before the gate, and the answer it was given', async () => {
   const { gate } = await gated();
-  const site = await serving(standIn(DIST, { gate, edge: ({ headers }) => (/HeadlessChrome/.test(headers['user-agent'] ?? '') ? challengePage() : null) }));
-  const result = await probe({ base: site.origin, browser });
-  assert.deepEqual(result.clients.map((c) => c.verdict), ['gate', 'refused', 'gate']);
-  assert.equal(result.found, 'confirmed');
+  const site = await serving(standIn(DIST, { gate, edge: () => challengePage() }));
+  const result = await probe({ base: site.origin });
+  assert.deepEqual([result.verdict, result.found], ['refused', 'refused']);
   const printed = probeReport(result);
-  assert.match(printed, /^the browser, with Chrome's own user agent \(user-agent "Mozilla[^"]+HeadlessChrome[^"]+"\)\n {2}verdict +refused before the sign-in gate\n {2}answered +403; server: cloudflare; /m);
+  assert.match(printed, /^the sweep's plain client \(Python's urllib\) \(user-agent "election-atlas-sweep\/1"\)\n {2}verdict +refused before the sign-in gate\n {2}answered +403; server: cloudflare; /m);
   assert.match(printed, /^ {2}body +"Just a moment\.\.\. Enable JavaScript and cookies to continue"$/m);
-  assert.match(printed, /the user-agent explanation is confirmed at the edge from here\.$/m);
+  assert.match(printed, /^The sweep's plain client was refused before the sign-in gate from here, asked with no token\. /m);
 });
 
-test('the gate probe: the sweep\'s browser refused before the gate, answered with no gate at all, or not answered', async () => {
-  const { gate } = await gated();
-  const refusing = await serving(standIn(DIST, { gate, edge: ({ headers }) => (isPageRequest(headers) ? { status: 403, headers: { server: 'cloudflare' }, body: 'error code: 1010' } : null) }));
-  const refused = await probe({ base: refusing.origin, browser });
-  assert.deepEqual([refused.clients.map((c) => c.verdict), refused.found], [['gate', 'refused', 'refused'], 'refused']);
-  assert.match(probeReport(refused), /^The sweep's browser was refused before the sign-in gate from here/m);
+test('the gate probe: asked many more times, it counts the answers and prints the first that did not reach the gate', async () => {
+  const { login, gate } = await gated();
+  const through = await serving(standIn(DIST, { gate }));
+  const all = await probe({ base: through.origin, more: 40 });
+  assert.deepEqual([all.again.asked, all.again.verdicts, all.again.first, all.found], [40, { gate: 40 }, null, 'gate']);
+  assert.equal(through.seen.length, 41);
+  assert.ok(through.seen.every((r) => r.path === FIRST && Object.keys(r.headers).sort().join(',') === PLAIN_HEADERS), 'the further requests are the same, with no token');
+  assert.deepEqual(login.seen, []);
+  assert.match(probeReport(all), /^the sweep's plain client, asked 40 more times, at most 8 at a time, in \d+\.\d s\n {2}verdicts +40 reached the sign-in gate, which asked for a sign-in\n\nThe sweep's plain client reached the sign-in gate from here: /m);
 
-  const open = await probe({ base: (await serving(standIn(DIST))).origin, browser });
-  assert.deepEqual([open.clients.map((c) => c.verdict), open.found], [['open', 'open', 'open'], 'open']);
-  assert.match(probeReport(open), /^No sign-in was asked of at least one client: /m);
+  // an edge that lets the first ten requests through and challenges the rest
+  let requests = 0;
+  const tiring = await serving(standIn(DIST, { gate, edge: () => (++requests > 10 ? challengePage() : null) }));
+  const some = await probe({ base: tiring.origin, more: 40 });
+  assert.deepEqual([some.verdict, some.again.verdicts, some.found], ['gate', { gate: 9, refused: 31 }, 'refused']);
+  const printed = probeReport(some);
+  assert.match(printed, /^ {2}verdicts +9 reached the sign-in gate, which asked for a sign-in; 31 refused before the sign-in gate\n {2}the first that did not reach the gate:\n {2}answered +403; server: cloudflare; [^\n]*cf-mitigated: challenge; [^\n]+\n {2}body +"Just a moment\.\.\. Enable JavaScript and cookies to continue"\n\nThe sweep's plain client was refused before the sign-in gate from here/m);
+  assert.match(probeSummary(some), /^the sweep's plain client, asked 40 more times, /m);
+});
 
-  const none = await probe({ base: 'http://127.0.0.1:9', browser, timeout: 5000 });
-  assert.deepEqual([none.clients.map((c) => c.verdict), none.found], [['unclear', 'unclear', 'unclear'], 'unclear']);
+test('the gate probe: answered with no gate at all, or not answered', async () => {
+  const open = await probe({ base: (await serving(standIn(DIST))).origin });
+  assert.deepEqual([open.verdict, open.found], ['open', 'open']);
+  assert.match(probeReport(open), /^No sign-in was asked of the sweep's plain client: /m);
+
+  const none = await probe({ base: 'http://127.0.0.1:9', timeout: 5000 });
+  assert.deepEqual([none.verdict, none.found], ['unclear', 'unclear']);
   assert.match(probeReport(none), /^No readable result: /m);
 });
 
-test('the gate probe: what an answer to a request with no token means, which case three make, and its arguments', () => {
+test('the gate probe: what an answer to a request with no token means, and its arguments', () => {
   assert.equal(passage({ status: 302, headers: { location: 'https://team.cloudflareaccess.com/cdn-cgi/access/login/h?kid=1' } }), 'gate');
   assert.equal(passage({ status: 401, headers: { 'cf-access-domain': 'h' } }), 'gate');
   assert.equal(passage({ status: 403, headers: { 'cf-mitigated': 'challenge' } }), 'refused');
@@ -467,18 +837,9 @@ test('the gate probe: what an answer to a request with no token means, which cas
   assert.equal(passage({ status: 200, headers: {} }), 'open');
   assert.equal(passage({ status: 503, headers: {} }), 'unclear');
   assert.equal(passage({ status: 0, headers: {}, body: 'fetch failed' }), 'unclear');
-  for (const [plain, contrast, sweeps, found] of [
-    ['gate', 'refused', 'gate', 'confirmed'],
-    ['gate', 'gate', 'gate', 'undecided'],
-    ['gate', 'gate', 'refused', 'refused'],
-    ['refused', 'refused', 'refused', 'refused'],
-    ['gate', 'open', 'gate', 'open'],
-    ['gate', 'unclear', 'gate', 'unclear'],
-    ['refused', 'gate', 'gate', 'unclear'],
-    ['gate', 'refused', 'unclear', 'unclear'],
-  ]) assert.equal(caseOf({ plain, contrast, sweep: sweeps }), found, `${plain}, ${contrast}, ${sweeps}`);
-  assert.deepEqual(probeArgs(['https://preprod.example.com', '--summary', '/tmp/summary.md']), { base: 'https://preprod.example.com', summary: '/tmp/summary.md' });
-  for (const bad of [[], ['preprod.example.com'], ['https://a', 'https://b'], ['https://a', '--summary'], ['https://a', '--expect', 'states=36']]) {
+  assert.deepEqual(probeArgs(['https://preprod.example.com', '--summary', '/tmp/summary.md']), { base: 'https://preprod.example.com', summary: '/tmp/summary.md', more: 0 });
+  assert.deepEqual(probeArgs(['https://preprod.example.com', '--more', '1000']), { base: 'https://preprod.example.com', summary: null, more: 1000 });
+  for (const bad of [[], ['preprod.example.com'], ['https://a', 'https://b'], ['https://a', '--summary'], ['https://a', '--more'], ['https://a', '--more', 'many'], ['https://a', '--expect', 'states=36']]) {
     assert.throws(() => probeArgs(bad), CannotRun, JSON.stringify(bad));
   }
 });
@@ -487,11 +848,14 @@ test('the gate probe: what an answer to a request with no token means, which cas
 
 test('arguments: one base URL, the totals to expect, and the states to keep to', () => {
   assert.deepEqual(parseArgs(['https://preprod.example.com', '--expect', 'named=542,fund=82', '--expect', 'assembly=256', '--states', 'in-wb, IN-PB', '--out', 'sweep.json', '--concurrency', '2']),
-    { base: 'https://preprod.example.com', out: 'sweep.json', summary: null, expect: { named: 542, fund: 82, assembly: 256 }, states: ['IN-WB', 'IN-PB'], concurrency: 2 });
-  assert.deepEqual(parseArgs(['http://127.0.0.1:8788']), { base: 'http://127.0.0.1:8788', out: null, summary: null, expect: {}, states: null, concurrency: 4 });
+    { base: 'https://preprod.example.com', out: 'sweep.json', summary: null, expect: { named: 542, fund: 82, assembly: 256 }, states: ['IN-WB', 'IN-PB'], concurrency: 2, direct: false });
+  assert.deepEqual(parseArgs(['http://127.0.0.1:8788']), { base: 'http://127.0.0.1:8788', out: null, summary: null, expect: {}, states: null, concurrency: 4, direct: false });
+  // by hand, the browser asking the host itself
+  assert.deepEqual(parseArgs(['https://akshayprabhakant.com', '--direct', '--states', 'IN-GA']),
+    { base: 'https://akshayprabhakant.com', out: null, summary: null, expect: {}, states: ['IN-GA'], concurrency: 4, direct: true });
   // what a deploy asks for: every state page, every seat's link and every seat's page, and the counts in the job summary
   assert.deepEqual(parseArgs(['https://preprod.example.com', '--expect', 'states=36,links=543,opened=543', '--summary', '/tmp/summary.md']),
-    { base: 'https://preprod.example.com', out: null, summary: '/tmp/summary.md', expect: { states: 36, links: 543, opened: 543 }, states: null, concurrency: 4 });
+    { base: 'https://preprod.example.com', out: null, summary: '/tmp/summary.md', expect: { states: 36, links: 543, opened: 543 }, states: null, concurrency: 4, direct: false });
   for (const bad of [[], ['preprod.example.com'], ['ftp://x'], ['https://a', 'https://b'], ['https://a', '--expect', 'seats=543'], ['https://a', '--expect', 'fund=many'],
     ['https://a', '--concurrency', '0'], ['https://a', '--out'], ['https://a', '--summary'], ['https://a', '--yes']]) {
     assert.throws(() => parseArgs(bad), CannotRun, JSON.stringify(bad));
