@@ -12,19 +12,22 @@ name: Deploy
 # - production: the live Worker election-atlas, on akshayprabhakant.com, with
 #   the D1 database election-atlas and the bucket election-atlas-docs. Called
 #   only by release.yml. A merge never deploys it, and a manual run of this
-#   workflow cannot ask for it.
+#   workflow cannot ask for it. This job is also the only thing that writes the
+#   live database (steps 6 and 7), so the live site's code and its data move
+#   together, by a release and by nothing else.
 #
 # Steps, in this order:
 #  1. Guard: the environment is one of the two; the run is on main; the commit is
 #     a full sha; pre-prod takes only the commit the run was started on, so it
 #     always equals one commit of main; both deploy secrets are set and, for
-#     preprod, both values of the service token that steps 10 and 12 need. The
+#     preprod, both values of the service token that steps 11 and 13 need. The
 #     commit is then checked out.
 #  2. production only, the release gate: the commit is on main, GitHub's newest
 #     preprod deployment of it succeeded, and Cloudflare says
 #     election-atlas-preprod is running it now. It runs here, in the job that
-#     deploys, before any file of the commit is run, so nothing that calls this
-#     workflow can reach the live Worker around it.
+#     deploys, before any file of the commit is run and before any step that
+#     writes, so nothing that calls this workflow can reach the live Worker or
+#     the live database around it.
 #  3. Every database and bucket name the later steps use is read from the
 #     commit's Worker config for this environment (backend/worker_config.py),
 #     never written in a step. Then check-env: refuses a config whose pre-prod
@@ -35,27 +38,40 @@ name: Deploy
 #     Asked of the Cloudflare API, before anything is deployed.
 #  5. preprod only, seed: replaces election-atlas-preprod with a copy of the live
 #     database, on every run (one export of election-atlas, a rewrite of the
-#     twin). So whatever was imported into the live database reaches pre-prod
-#     here, and an import made only into pre-prod is lost here.
-#  6. preprod only, migrate: applies the migrations the live database, and so the
-#     copy, does not have yet: the restore point, the migration, D1's foreign-key
-#     check and each table's rows before and after. When one is pending the
-#     tool copies the live database a second time first.
-#     The production job has neither step 5 nor step 6: it reads election-atlas
-#     and never writes it. A migration reaches the live database through the
-#     "Import into D1" workflow, which asks the same release gate first.
-#  7. Exports this environment's database, refuses to go on unless the data
+#     twin). So the twin starts every run as the live database is, and whatever
+#     an earlier run migrated or imported into the twin alone is lost here.
+#  6. migrate, the tool's step, for this environment's database: the migrations
+#     it does not have yet, with the restore point, D1's foreign-key check and
+#     each table's rows before and after. For preprod that is the copy (when
+#     one is pending the tool copies the live database a second time first), so
+#     a merge rehearses the migration on the live data. For production it is the
+#     live database, after the gate of step 2: a migration reaches it only
+#     inside a release, from a commit whose green pre-prod deploy was that
+#     rehearsal.
+#  7. import: every document the commit lists (the data of the pinned github.io
+#     commit, with countries/IN/inputs laid over it) that this environment's
+#     database does not hold yet, validated and written in one
+#     `wrangler d1 execute --file`. One step for both environments. For preprod
+#     it fills the copy, so a merge that adds documents is green by itself and
+#     pre-prod shows them; for production it fills the live database, from the
+#     released commit and its data files, so new data reaches the live site
+#     with its release and never before. A document is known by its path: one
+#     the database holds is left as it is, so a second run of a failed job
+#     imports nothing and goes on, and a commit that changes the content of a
+#     document already imported is not supported (step 8 fails it). The step
+#     says "documents imported: yes" or "none needed" and prints no count.
+#  8. Exports this environment's database, refuses to go on unless the data
 #     files written from it are what the pinned github.io commit committed,
 #     builds the frontend, assembles the site, and runs the provenance gate over
 #     the export and over the database itself.
-#  8. wrangler deploy, with the commit as the version's tag and message.
-#  9. verify-deploy: Cloudflare must say the Worker is running this commit.
-# 10. The smoke check at the deployment's own address (backend/smoke.py <base
-#     URL> --commit <the commit>). Step 9 is Cloudflare's API saying the version
+#  9. wrangler deploy, with the commit as the version's tag and message.
+# 10. verify-deploy: Cloudflare must say the Worker is running this commit.
+# 11. The smoke check at the deployment's own address (backend/smoke.py <base
+#     URL> --commit <the commit>). Step 10 is Cloudflare's API saying the version
 #     is deployed; for a few seconds after that a request can still be answered
 #     by the version before it. So the check asks the Worker itself: every
 #     answer of the Worker's names the commit it was deployed from
-#     (x-atlas-commit, from the tag step 8 gave the version), and no page is
+#     (x-atlas-commit, from the tag step 9 gave the version), and no page is
 #     checked before the atlas root has been answered by this commit three times
 #     in a row. An answer that names another commit afterwards is asked for
 #     again; one from this commit is judged at once. Both waits are bounded and
@@ -66,10 +82,10 @@ name: Deploy
 #     production: the live Worker's workers.dev address.
 #     preprod: https://preprod.akshayprabhakant.com, with the Access service
 #     token "preprod-checks".
-# 11. What the run read from this environment's database, in D1's own numbers
+# 12. What the run read from this environment's database, in D1's own numbers
 #     (backend/d1/rows_read.py). For preprod that is the twin: step 5's read of
 #     the live database is not in it.
-# 12. preprod only, the MP page sweep (frontend/sweep/mp-pages.mjs) of what was
+# 13. preprod only, the MP page sweep (frontend/sweep/mp-pages.mjs) of what was
 #     just deployed, in a browser, with the same service token: all 36 state
 #     pages, each of the 543 seat links they give, an address that names no
 #     seat in every state, and each renamed address. It fails the job when a
@@ -80,7 +96,7 @@ name: Deploy
 #     to the job summary; a section still empty (no fund record, no Parliament
 #     record) is counted there and fails nothing. The browser draws the pages
 #     and asks the host for nothing: every request a page makes to the host is
-#     asked by a plain client of the kind step 10's two checks are (Python's
+#     asked by a plain client of the kind step 11's two checks are (Python's
 #     urllib, named "election-atlas-sweep/1", with the token), and the page is
 #     given the host's answer. From a runner Cloudflare challenged the browser
 #     twice and those checks never. That client only reads, so what
@@ -98,12 +114,21 @@ name: Deploy
 #     record that ended in success. A commit is released only after a pre-prod
 #     deploy of it whose sweep passed.
 #
-# Steps 2, 3, 4, 5, 6 and 9 are the portfolio-app tool's actions
+# Steps 2, 3, 4, 5, 6 and 10 are the portfolio-app tool's actions
 # (akshaydev17-portfolio-apps/my-skills-package), the same for every app.
 #
 # The workflow file that runs is main's; the code it builds and deploys is the
 # commit's. For pre-prod the two are the same commit. A release of an older
 # commit runs today's steps over that commit's files.
+#
+# What a run may write, and nothing else: preprod, the twin (steps 5, 6 and 7);
+# production, the live database (steps 6 and 7, after the gate). If a release
+# fails after step 7, the live database is ahead of the live Worker until the
+# release is run again: no page changes, because the Worker reads no database
+# when it answers (a version serves the data files it was built with), and the
+# second run finds nothing to migrate or import and goes on.
+# docs/adr/0006-new-data-reaches-pre-prod-on-the-merge-and-the-live-database-inside-the-release.md
+# gives the cases and the way back.
 #
 # GitHub environments `preprod` and `production`, each with the secrets
 # CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (the same narrow deploy token);
@@ -124,7 +149,7 @@ on:
         options: [preprod]
         default: preprod
       pending_ok:
-        description: 'Deploy before every import day has run: list the data files D1 does not hold yet as pending (the pages show "not available yet") instead of failing'
+        description: 'List the data files D1 does not hold as pending (the pages show "not available yet") instead of failing'
         type: boolean
         default: false
   # Called by ci.yml after the tests pass on a push to main, with `preprod` and
@@ -141,7 +166,7 @@ on:
         type: string
         required: true
       pending_ok:
-        description: 'Deploy before every import day has run: list the data files D1 does not hold yet as pending (the pages show "not available yet") instead of failing'
+        description: 'List the data files D1 does not hold as pending (the pages show "not available yet") instead of failing'
         type: boolean
         default: false
 
@@ -155,16 +180,16 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     # One deploy per environment at a time, never cancelled halfway, whether this
-    # workflow was dispatched by hand or called from ci.yml or release.yml. A
-    # pre-prod run of "Import into D1" is in the pre-prod group too: both write
-    # the twin. GitHub keeps only one more run of a group pending, and a newer
-    # pending run replaces an older one. So a newer deploy or import can cancel a
-    # merge's pending pre-prod deploy, a deploy can cancel a pending import, and
-    # a second release can cancel a pending one. A cancelled run shows as
-    # cancelled. Re-run a cancelled pre-prod deploy only if no newer merge has
-    # deployed since: the newer deploy already contains its commit, and a re-run
-    # would put the older commit back on pre-prod. A cancelled import is simply
-    # run again, and so is a cancelled release: the gate decides again.
+    # workflow was dispatched by hand or called from ci.yml or release.yml. So
+    # each database has one writer at a time: the twin is written only by a job
+    # of the pre-prod group, the live database only by one of the production
+    # group. GitHub keeps only one more run of a group pending, and a newer
+    # pending run replaces an older one. So a newer deploy can cancel a merge's
+    # pending pre-prod deploy, and a second release can cancel a pending one. A
+    # cancelled run shows as cancelled. Re-run a cancelled pre-prod deploy only
+    # if no newer merge has deployed since: the newer deploy already contains
+    # its commit, and a re-run would put the older commit back on pre-prod. A
+    # cancelled release is simply run again: the gate decides again.
     concurrency:
       group: deploy-${{ inputs.environment }}
       cancel-in-progress: false
@@ -214,10 +239,12 @@ jobs:
         with:
           ref: ${{ env.SHA }}
 
-      # production only, and before any file of the commit is run: the commit must
-      # be on main, GitHub's newest preprod deployment of it must have succeeded, and
-      # Cloudflare must say the pre-prod Worker is running it now. So a commit
-      # pre-prod is not running is refused, whoever calls this workflow.
+      # production only, before any file of the commit is run and before any
+      # step that writes: the commit must be on main, GitHub's newest preprod
+      # deployment of it must have succeeded, and Cloudflare must say the
+      # pre-prod Worker is running it now. So a commit pre-prod is not running is
+      # refused, whoever calls this workflow, and neither its code nor its
+      # migrations nor its documents reach anything live.
       - name: Release gate (production)
         if: inputs.environment == 'production'
         uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v2.0.0
@@ -289,21 +316,90 @@ jobs:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-      # Pre-prod only. `env: preprod` is written out, not taken from the input, so
-      # this step can never be handed the live database: the production job
-      # applies no migration. When one is pending, the tool copies the live
-      # database again before it applies it.
-      - name: Apply pending migrations to the pre-prod database (preprod)
-        if: env.ENVIRONMENT == 'preprod'
+      # Both environments, one step. `env` is the workflow's input, which no step
+      # can change and the Guard has held to one of the two. preprod: the copy
+      # just made; when a migration is pending the tool copies the live database
+      # again before it applies it. production: the live database, which only a
+      # release reaches here, after the release gate above. With none pending
+      # the tool writes nothing.
+      - name: Apply pending migrations to this environment's database
         uses: akshaydev17-portfolio-apps/my-skills-package/actions/migrate@v2.0.0
         with:
-          env: preprod
+          env: ${{ inputs.environment }}
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
+      # Both environments, one step: the documents this commit lists that the
+      # database does not hold yet. preprod: into the copy, so a merge that adds
+      # documents is green by itself. production: into the live database, inside
+      # a release, from the released commit and its data files.
+      #
+      # 1. The paths the database holds (one SELECT, read only). An answer that
+      #    is not one successful statement stops the run: a database is never
+      #    read as empty because the question went unanswered.
+      # 2. backend/d1/ingest.py validates every record of the documents that are
+      #    not among them (harvest/validate.py) and writes their SQL, or refuses
+      #    with no SQL written when a record fails.
+      # 3. With nothing to write the step ends here: "none needed". That is what
+      #    a second run of a failed job finds, and every run with no new data.
+      # 4. Otherwise it prints the database's Time Travel bookmark, the point to
+      #    restore to, and runs the one command that writes. wrangler says of a
+      #    file import: "if the execution fails to complete, your DB will return
+      #    to its original state and you can safely retry".
+      #
+      # A document is known by its path and one the database holds is skipped,
+      # so this step never changes a document: a commit that changes the content
+      # of one already imported fails at the comparison below, in every order.
+      # Nothing measured from the database is printed: no count of documents or
+      # rows, in the plan or the result. They stay in files under RUNNER_TEMP,
+      # which end with the job.
+      - name: Import the documents this commit lists and the database lacks
+        working-directory: backend
+        run: |
+          set -o pipefail
+          work="$RUNNER_TEMP/atlas-import"
+          mkdir -p "$work"
+          # shellcheck disable=SC2086
+          if ! $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --json \
+                 --command "SELECT path FROM document" > "$work/present.json"; then
+            # with --json wrangler puts its error in the answer: show its text, which is not a row of the database
+            jq -r '.error.text? // empty' "$work/present.json" 2> /dev/null || true
+            echo "::error title=Nothing imported::wrangler could not list the documents $D1_DATABASE holds (its message, if it gave one, is above). The database was not touched."
+            exit 1
+          fi
+          # -s: everything wrangler printed, as a list, so that printing nothing is an error too
+          if ! jq -rs 'if length == 1 and (.[0] | type) == "array" and (.[0] | length) == 1
+                         and .[0][0].success == true and (.[0][0].results | type) == "array"
+                       then .[0][0].results[].path
+                       else error("not the answer of one successful SELECT") end' "$work/present.json" > "$work/present.txt"; then
+            echo "::error title=Nothing imported::wrangler's answer was not the list of the documents $D1_DATABASE holds, so nothing was assumed about it. The database was not touched."
+            exit 1
+          fi
+          if ! python3 d1/ingest.py --data ../atlas-source/work/election-atlas/data --day all \
+                 --skip-present "$work/present.txt" --out "$work/import.sql" \
+                 > "$work/plan.txt" 2> "$work/refused.txt"; then
+            cat "$work/refused.txt"
+            echo "::error title=Nothing imported::backend/d1/ingest.py refused the commit's data (above). No SQL was written and the database was not touched."
+            exit 1
+          fi
+          if ! grep -q '^INSERT INTO document ' "$work/import.sql"; then
+            echo "documents imported: none needed ($D1_DATABASE holds every document this commit lists)"
+            exit 0
+          fi
+          # shellcheck disable=SC2086
+          $WRANGLER d1 time-travel info "$D1_DATABASE" $WRANGLER_ENV \
+            || echo "::warning::could not read the Time Travel bookmark; to undo this import, restore with --timestamp set to a moment before this step"
+          # shellcheck disable=SC2086
+          if ! $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --file "$work/import.sql" --yes > "$work/import.log" 2>&1; then
+            grep -v -i -E 'rows? (read|written)' "$work/import.log" | tail -n 40 || true
+            echo "::error title=Import failed::wrangler did not complete the import into $D1_DATABASE (its last lines are above). wrangler's own note on a file import is that a database returns to its original state when the execution fails to complete; run the job again."
+            exit 1
+          fi
+          echo "documents imported: yes (into $D1_DATABASE)"
+
       # D1's analytics for the database (the 24-hour figures `wrangler d1 info`
       # shows), taken before the export below; the step "D1 rows read by this deploy" takes them again. For
-      # preprod they are the twin's, after the copy and the migrations.
+      # preprod they are the twin's, after the copy, the migrations and the import.
       # A failure here is reported there as a warning and does not stop the deploy.
       - name: D1's analytics before the export
         working-directory: backend
@@ -382,7 +478,7 @@ jobs:
           cat ../d1-gate.json
           test "$(jq '.[0].results[0].not_published' ../d1-gate.json)" = 0
 
-      # With every import day in D1, IndiasCardFromTheImport also runs: India's card
+      # With every document in D1, IndiasCardFromTheImport also runs: India's card
       # from the database just exported must be the pinned one.
       - name: Negative tests (the gate must fail on planted synthetic and dummy data), and India's card from D1
         env:

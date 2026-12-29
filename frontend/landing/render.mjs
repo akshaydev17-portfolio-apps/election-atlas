@@ -149,7 +149,7 @@ export function card(c, pic) {
 </article></li>`;
 }
 
-/** What the page says while D1 lists no country (a deploy made before every import day has run). */
+/** What the page says while D1 lists no country (built only with --pending-ok). */
 export const NONE_YET = 'Not available yet: no country’s national result is published in the atlas.';
 
 /** The cards of page `n`, as the pager and search insert them. */

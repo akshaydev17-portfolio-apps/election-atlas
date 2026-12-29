@@ -10,19 +10,23 @@ name: Release
 # refused. deploy.yml checks out exactly that commit and, for `production`, runs
 # the release gate before it runs any file of it. The gate passes only when the
 # commit is on main, GitHub's newest preprod deployment of it succeeded, and
-# Cloudflare says election-atlas-preprod is running it now. deploy.yml then
-# exports the live database (which it never writes), builds the
-# site, deploys it to the live Worker tagged with the sha, requires Cloudflare
-# to read the sha back, and runs the smoke check and the provenance gate against
-# what the live Worker serves.
+# Cloudflare says election-atlas-preprod is running it now. Only then does
+# deploy.yml write the live database: it applies the migrations of that commit
+# the database does not have, and imports the documents that commit lists and
+# the database does not hold, with the same two steps the merge's pre-prod job
+# ran on a copy of the live database. It then exports the live database, builds
+# the site, deploys it to the live Worker tagged with the sha, requires
+# Cloudflare to read the sha back, and runs the smoke check and the provenance
+# gate against what the live Worker serves.
 #
-# Nothing else deploys the live Worker: a merge to main reaches pre-prod only,
-# and a manual run of deploy.yml offers pre-prod only.
+# Nothing else deploys the live Worker or writes the live database: a merge to
+# main reaches pre-prod only, a manual run of deploy.yml offers pre-prod only,
+# and no other workflow runs a D1 command.
 #
-# A release does not migrate or import. A commit that carries a migration needs
-# "Import into D1" run from main with `production` before it is released (the
-# README gives the order); released without it, this run fails before anything
-# is uploaded if the build reads what the migration adds.
+# A release that fails after its import leaves the live database ahead of the
+# live Worker, and no page changes: the Worker reads no database when it
+# answers. Run the release again; it finds nothing to migrate or import and
+# goes on (README, "Releases").
 
 on:
   workflow_dispatch:

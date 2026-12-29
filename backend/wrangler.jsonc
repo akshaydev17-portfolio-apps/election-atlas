@@ -107,7 +107,7 @@
     // top level into an environment that does not state them, and copies no
     // binding: so every one is stated here, each binding under the live name
     // with the twin's resource. `portfolio-app check-env` (ci.yml, deploy.yml,
-    // d1-import.yml, r2-upload.yml) refuses this file if one goes missing, if a
+    // r2-upload.yml) refuses this file if one goes missing, if a
     // name is not the live one plus the environment's suffix, or if the database
     // id is the live one. main, compatibility_date, assets and observability are
     // inherited: the twin runs the same code over the same build.
