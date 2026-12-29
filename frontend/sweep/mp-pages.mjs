@@ -40,10 +40,10 @@
 //     is opened once more, and fails only if the second visit has one too), and list as
 //     many assembly seats as the assembly map gives the seat. A page is read, and closed,
 //     when everything it has asked the host for is answered: its party's symbol is asked
-//     for in the step that draws the seat. What each section shows is recorded, one record per seat, in the shape
-//     of the hand-run sweep of 2026-12-28: S, c, uid, name, ready, head, hero, fund,
-//     rec, ac, news, mlaLinks, len; and beside those what the record's text amounts
-//     to: named, hasParty, hasFund, hasRec, hasNews.
+//     for in the step that draws the seat. What each section shows is recorded, one
+//     record per seat, in the shape of the hand-run sweep of 2026-12-28: S, c, uid,
+//     name, ready, head, hero, fund, rec, ac, news, mlaLinks, len; and beside those
+//     what the record's text amounts to: named, hasParty, hasFund, hasRec, hasNews.
 //  4. For each state one address that names no seat is opened (and, for West Bengal,
 //     ?c=krishnagar, which the map spells Krishnanagar). The page must say there is no
 //     such seat in that state, list the state's seats as the same links the state page

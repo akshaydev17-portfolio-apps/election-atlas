@@ -165,8 +165,8 @@ page asks for its party's symbol in the same step that draws the seat, so the sy
 on the way at the moment the page says it is drawn. Read and closed at that moment, the page never
 said what the symbol was answered with: a symbol the deployment lacks passed, with `--direct` the
 count of the host's answers was one short for each such page, and the plain client did not send a
-symbol's request that was still waiting its turn. A request of the atlas's that has no answer when
-the page's 30 s have passed is a failed request.
+symbol's request that was still waiting its turn. A request of the atlas's that has no answer 30 s
+after the page is drawn is a failed request.
 
 It prints one row per state and the totals, counted over the whole run: seats, seat links found,
 pages opened, and how many pages show a member's name, a party, the development fund, the
