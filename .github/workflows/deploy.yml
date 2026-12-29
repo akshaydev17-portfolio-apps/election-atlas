@@ -44,13 +44,6 @@ name: Deploy
 #  4. preprod only, check-access: refuses to deploy unless one Access app guards
 #     the whole pre-prod hostname with the sign-in policy and has no Bypass.
 #     Asked of the Cloudflare API, before anything is deployed.
-#     Then, for both environments, check-workers: refuses to go on unless
-#     Cloudflare reports the Worker this job deploys (election-atlas-preprod, or
-#     election-atlas), before anything is copied, migrated or deployed. A deploy
-#     must not be what creates a Worker: `portfolio-app bootstrap` does that,
-#     from the owner's machine, and waits until Cloudflare reports it. Both
-#     Workers exist, so the step reads, takes about 12 seconds and changes
-#     nothing.
 #  5. preprod only, seed: replaces election-atlas-preprod with a copy of the live
 #     database, on every run (one export of election-atlas, a rewrite of the
 #     twin). So the twin starts every run as the live database is, and whatever
@@ -278,9 +271,10 @@ jobs:
           ref: ${{ env.SHA }}
 
       # production only, before any file of the commit is run and before any
-      # step that writes: the commit must be on main, GitHub's newest preprod deployment of it must have succeeded,
-      # Cloudflare must say the pre-prod Worker is running it now, and pre-prod's
-      # release record must hold the commit under exactly this version. So a
+      # step that writes: the commit must be on main, GitHub's newest preprod
+      # deployment of it must have succeeded, Cloudflare must say the pre-prod
+      # Worker is running it now, and pre-prod's release record must hold the
+      # commit under exactly this version. So a
       # commit pre-prod is not running is refused, whoever calls this workflow,
       # and neither its code nor its migrations nor its documents reach anything
       # live; so is a version the owner did not read on pre-prod for this commit:
@@ -347,18 +341,6 @@ jobs:
         with:
           env: preprod
           domain: ${{ env.DOMAIN }}
-          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-
-      # Both environments. Cloudflare must report the Worker this job is about to
-      # deploy, on each of the three endpoints a deploy asks, five rounds in a
-      # row, before anything is copied, migrated or deployed: the deploy must not
-      # be what creates it. It only reads, with the deploy token, and creates
-      # nothing. `env` is the input, which no step can change.
-      - name: Refuse to go on unless Cloudflare reports the Worker this job deploys
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-workers@v8.0.0
-        with:
-          env: ${{ inputs.environment }}
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 

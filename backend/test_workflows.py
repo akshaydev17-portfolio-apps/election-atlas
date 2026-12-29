@@ -56,7 +56,7 @@ WORKFLOWS = REPO / '.github' / 'workflows'
 ALL = ('ci.yml', 'deploy.yml', 'harvest-probe.yml', 'r2-upload.yml', 'release.yml')
 # The workflows whose own steps build, deploy or write on Cloudflare. release.yml's deploy job
 # and the deploy job of ci.yml call deploy.yml: its steps are theirs. release.yml's own steps
-# check the version and, after the deploy, tag the commit (AReleaseIsTaggedWithItsVersion).
+# tag the commit after the deploy (AReleaseIsTaggedWithItsVersion).
 WITH_STEPS = ('ci.yml', 'deploy.yml', 'r2-upload.yml')
 DEPLOY = './.github/workflows/deploy.yml'
 GATE_READS = {'contents': 'read', 'deployments': 'read'}
@@ -334,7 +334,7 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
 
     def test_the_copy_is_pre_prod_only_and_the_action_can_write_only_the_twin(self):
         actions = [(tool_action(step), step) for _, _, step in steps('deploy.yml') if tool_action(step)]
-        self.assertEqual([action for action, _ in actions], ['release-gate', 'check-env', 'check-access', 'check-workers', 'seed', 'migrate', 'verify-deploy'])
+        self.assertEqual([action for action, _ in actions], ['release-gate', 'check-env', 'check-access', 'seed', 'migrate', 'verify-deploy'])
         seed = dict(actions)['seed']
         self.assertEqual(seed['name'], SEED)
         self.assertEqual(seed['if'], PREPROD_ONLY)
@@ -532,7 +532,7 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
         assembles = runs('python3', 'backend/build_site.py')
         deploys = runs('$WRANGLER', 'deploy')
         smokes = index('deploy.yml', 'deploy', lambda step: any('backend/smoke.py' in w for w in commands(step.get('run', ''))))
-        order = [at('release-gate'), at('check-env'), at('check-access'), at('check-workers'), at('seed'), at('migrate'), imports, exports, compares, assembles,
+        order = [at('release-gate'), at('check-env'), at('check-access'), at('seed'), at('migrate'), imports, exports, compares, assembles,
                  deploys, at('verify-deploy'), smokes]
         self.assertEqual(order, sorted(order))
         self.assertEqual(imports, at('migrate') + 1, 'the import follows the migrations directly: it writes rows for the commit\'s schema')
@@ -545,25 +545,6 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
         access = jobs('deploy.yml')['deploy']['steps'][at('check-access')]
         self.assertEqual((access['if'], access['with']['env']), ("env.ENVIRONMENT == 'preprod'", 'preprod'))
 
-    def test_a_deploy_goes_on_only_when_cloudflare_reports_the_worker_it_deploys_in_both_environments(self):
-        job_steps = jobs('deploy.yml')['deploy']['steps']
-        guard = job_steps[index('deploy.yml', 'deploy', lambda step: tool_action(step) == 'check-workers')]
-        self.assertNotIn('if', guard, 'a release asks it too: a deploy must never be what creates a Worker')
-        self.assertNotIn('continue-on-error', guard)
-        self.assertEqual(guard['with'], {'env': '${{ inputs.environment }}', 'cloudflare-api-token': '${{ secrets.CLOUDFLARE_API_TOKEN }}',
-                                         'cloudflare-account-id': '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}'},
-                         'the environment is the input, which no step can change; the checkout, the repository and the Worker config are the action\'s defaults')
-        # before the twin is copied or migrated, before this repository's first D1 command, and before the deploy
-        at = job_steps.index(guard)
-        later = [i for i, step in enumerate(job_steps) if tool_action(step) in ('seed', 'migrate')
-                 or any(words[:1] == ['$WRANGLER'] for words in commands(step.get('run', '')))]
-        self.assertLess(at, min(later))
-        # the action runs on Node, and reads the Worker config of the checkout
-        self.assertLess(index('deploy.yml', 'deploy', lambda s: s.get('uses', '').startswith('actions/setup-node@')), at)
-        for name in ALL:
-            if name != 'deploy.yml':
-                self.assertNotIn('check-workers', [tool_action(step) for _, _, step in steps(name)], f'{name} deploys no Worker')
-
     def test_the_tools_actions_are_taken_at_one_exact_version(self):
         self.assertEqual(sorted(path.name for path in WORKFLOWS.iterdir()), sorted(ALL), 'a workflow this test does not read')
         versions = []
@@ -574,8 +555,8 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
                     versions.append(uses.rpartition('@')[2])
                     with self.subTest(workflow=name, uses=uses):
                         # Three numbers: a moving tag (`v1`), a branch and a bare sha are all refused.
-                        self.assertRegex(uses, '^' + re.escape(TOOL) + r'(release-gate|check-env|check-access|check-workers|seed|migrate|verify-deploy|release-tag|flags-check)@v\d+\.\d+\.\d+$')
-        self.assertEqual(len(versions), 11)
+                        self.assertRegex(uses, '^' + re.escape(TOOL) + r'(release-gate|check-env|check-access|seed|migrate|verify-deploy|release-tag|flags-check)@v\d+\.\d+\.\d+$')
+        self.assertEqual(len(versions), 10)
         self.assertEqual(len(set(versions)), 1, 'every line names the same version')
 
     def test_dependabot_watches_the_actions_the_workflows_use(self):
@@ -595,7 +576,7 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
             return matches(group['patterns']) and not matches(group['exclude-patterns'])
         used = {step['uses'].rpartition('@')[0] for name in ALL for _, _, step in steps(name) if 'uses' in step and not step['uses'].startswith('./')}
         tools = {uses for uses in used if uses.startswith(TOOL)}
-        self.assertEqual(len(tools), 9)
+        self.assertEqual(len(tools), 8)
         self.assertGreaterEqual(len(used - tools), 3)
         cooldown = block['cooldown']
         self.assertEqual(sorted(cooldown), ['default-days', 'exclude'])
@@ -1240,8 +1221,9 @@ class TheSwitches(unittest.TestCase):
     A store is written by the tool's commands alone, run by hand: a flip, with the owner's recorded
     word for a live switch, and the record of a release and its notes
     (docs/adr/0004-feature-switches-read-through-openfeature-and-a-public-release-notes-page.md).
-    One step of one workflow reads the stores: the release's tag step, which asks both release
-    records whether they hold the commit under the version (AReleaseIsTaggedWithItsVersion)."""
+    Two of the tool's steps read the stores' release records: the release gate, in a release and in
+    a production import that applies a migration, and the release's tag step after the deploy
+    (AReleaseIsTaggedWithItsVersion)."""
 
     @staticmethod
     def loads_the_worker(step):
@@ -1269,7 +1251,7 @@ class TheSwitches(unittest.TestCase):
         self.assertEqual(sorted(declared), ['flags', 'retired', 'version'])
         self.assertEqual(declared['version'], 1)
 
-    def test_no_workflow_writes_a_switch_store_and_only_the_releases_tag_step_reads_one(self):
+    def test_no_workflow_writes_a_switch_store_and_only_the_release_gate_and_the_tag_step_read_one(self):
         for name in ALL:
             for step, words in wrangler(name):
                 with self.subTest(workflow=name, step=step.get('name')):
@@ -1278,11 +1260,13 @@ class TheSwitches(unittest.TestCase):
                 with self.subTest(workflow=name):
                     self.assertNotRegex(value, r'^flags$|portfolio-app\b.*\bflags\b|\bkv\b', 'the tool\'s flags command, or a key-value store')
         # Of the tool's actions, two can write a store (`rollback`, when told a release is broken, and
-        # `flags-record-check`) and no workflow here uses either. `release-tag` reads the two release
-        # records and writes neither; it is used once, by the release.
+        # `flags-record-check`) and no workflow here uses either. `release-gate` and `release-tag`
+        # read the two release records and write neither: the gate in the deploy, for a
+        # release, and the tag step after it.
         used = sorted({tool_action(step) for name in ALL for _, _, step in steps(name) if tool_action(step)})
-        self.assertEqual(used, ['check-access', 'check-env', 'check-workers', 'flags-check', 'migrate', 'release-gate', 'release-tag', 'seed', 'verify-deploy'])
-        self.assertEqual([(name, job_name) for name in ALL for job_name, _, step in steps(name) if tool_action(step) == 'release-tag'], [('release.yml', 'tag')])
+        self.assertEqual(used, ['check-access', 'check-env', 'flags-check', 'migrate', 'release-gate', 'release-tag', 'seed', 'verify-deploy'])
+        reading = [(name, job_name, tool_action(step)) for name in ALL for job_name, _, step in steps(name) if tool_action(step) in ('release-gate', 'release-tag')]
+        self.assertEqual(reading, [('deploy.yml', 'deploy', 'release-gate'), ('release.yml', 'tag', 'release-tag')])
 
     def test_the_tests_and_the_bundle_of_a_pull_request_have_the_workers_dependencies(self):
         test = jobs('ci.yml')['test']['steps']

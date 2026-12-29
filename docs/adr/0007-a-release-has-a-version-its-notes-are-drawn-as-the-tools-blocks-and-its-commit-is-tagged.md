@@ -32,25 +32,24 @@ and this change takes it before it merges ("What `v7.0.0` could not be asked", b
 
 ## Decision
 
-1. **Every `uses:` line of the tool names `@v8.0.0`.** Fourteen lines and nine actions now, in
-   five workflow files, all one version (ADR 0003). The steps each version asks for, and what
+1. **Every `uses:` line of the tool names `@v8.0.0`.** Ten lines and eight actions now, in
+   four workflow files, all one version (ADR 0003). The steps each version asks for, and what
    each changed here:
 
    | version | what it brought | what changed here |
    |---|---|---|
    | 3.0.0 | a switch goes on in live only with a check recorded on pre-prod; `rollback --broken` | Nothing in the workflows: the atlas declares no switch, so no turn-on can be refused. The README now says a recorded check is made by hand, and gives the `--broken` form of a rollback |
    | 4.0.0 | `check-env`, `seed` and `migrate` refuse a database with no declaration of the columns that hold a person's email address | `preprod/contact-columns.json`, new: `{ "election-atlas": [] }`. The atlas stores no personal data, so the list is empty, and no `preprod-owner-email` input or secret is needed. The file is pull request 43's, byte for byte |
-   | 5.0.0 | every seed and pre-prod migrate scans every column that is not a declared contact column for a value shaped like an email address, and fails, emptying the twin, if one holds such a value | Nothing added: no file, input or secret. With an empty declaration the scan covers every column of the copy, on every pre-prod deploy and every pre-prod import. It costs one more read of every row for each copy |
-   | 5.0.1 | `seed` and `migrate` print no figure about the data | No step changed: the atlas read none of those lines. Its logs lose the tool's counts: the tables and rows of a copy, the rows of each table before and after a migration, and how many migrations. The comments in `deploy.yml` and `d1-import.yml` that said the tool prints them now say what it prints: `counts match: yes` or `no`, and the names of the tables whose row count changed |
-   | 6.0.0 | `check-workers`: a deploy is refused unless Cloudflare reports the Worker it deploys | One step in `deploy.yml`, for both environments, after the config and Access checks and before `seed`, `migrate` and this repository's first D1 command. Both Workers exist, so it reads and changes nothing. `d1-import.yml` and `r2-upload.yml` deploy no Worker and do not have it |
+   | 5.0.0 | every seed and pre-prod migrate scans every column that is not a declared contact column for a value shaped like an email address, and fails, emptying the twin, if one holds such a value | Nothing added: no file, input or secret. With an empty declaration the scan covers every column of the copy, on every pre-prod deploy. It costs one more read of every row for each copy |
+   | 5.0.1 | `seed` and `migrate` print no figure about the data | No step changed: the atlas read none of those lines. Its logs lose the tool's counts: the tables and rows of a copy, the rows of each table before and after a migration, and how many migrations. The comments in `deploy.yml` that said the tool prints them now say what it prints: `counts match: yes` or `no`, and the names of the tables whose row count changed |
+   | 6.0.0 | `check-workers`: a deploy is refused unless Cloudflare reports the Worker it deploys | Nothing: the step was not added. Both atlas Workers exist, so it would guard nothing here, and it would add a way for a live release to stop |
    | 7.0.0 | a release's version, the block from before versions, `releaseNoteBlocks`, `release-tag` | Decisions 2, 3, 5 and 6 |
    | 7.1.0 | a third kind of entry in `preprod/contact-columns.json`, `notAddress`, for a column whose values hold an `@` and are not addresses | Nothing: the scan stops at no column of the atlas, so its list stays empty |
-   | 8.0.0 | `release-gate` takes the version a release is started with and refuses, before the deploy, unless pre-prod's release record holds the commit under exactly that version. Asked with no version, it refuses once live's record holds one | Decision 4: `version` reaches the gate in `deploy.yml` and in `d1-import.yml` |
+   | 8.0.0 | `release-gate` takes the version a release is started with and refuses, before the deploy, unless pre-prod's release record holds the commit under exactly that version. Asked with no version, it refuses once live's record holds one | Decision 4: `version` reaches the gate in `deploy.yml` |
 
-   **Not changed, and said here because the repository is public:** other steps of these
-   workflows print counts of their own, which are this repository's and not the tool's: D1's
-   rows read and written, and the import's "What D1 now holds". They are left for their own
-   change.
+   **Not changed, and said here because the repository is public:** the deploy's reading of D1's
+   rows read and written prints counts, which are this repository's and not the tool's. It is
+   left for its own change.
 
 2. **The provider file is the tool's**, the one `v7.0.0` brought, which `v8.0.0` did not
    change. It is copied over the old one and not edited.
@@ -79,7 +78,8 @@ and this change takes it before it merges ("What `v7.0.0` could not be asked", b
    version the owner did not read on pre-prod for that commit.** `release.yml` has a second
    required input, `version`, and hands it to `deploy.yml`, which hands it to the tool's
    `release-gate` step. That step already ran first in the deploy job, for `production` only,
-   before any file of the commit is run (ADR 0002). Its fourth rule now:
+   before any file of the commit is run (ADR 0002) and before the release's migrations and import
+   write the live database (ADR 0006). Its fourth rule now:
    - pre-prod's release record must hold the commit under exactly that version, and live's record
      must hold it under that version or be able to take it;
    - refused, with nothing deployed: a version never recorded on pre-prod for the commit; a
@@ -89,7 +89,7 @@ and this change takes it before it merges ("What `v7.0.0` could not be asked", b
    - it reads the key `releases` of the two stores, with the deploy token the step already has,
      and writes nothing.
 
-   Three things follow in the workflows:
+   Two things follow in the workflows:
    - **The Guard of `deploy.yml` refuses a production deploy given no version.** Asked with
      none, the gate passes for as long as live's record holds no version, which is the case at
      the first versioned release. The Guard asks only that one is given; whether it is a version,
@@ -97,11 +97,6 @@ and this change takes it before it merges ("What `v7.0.0` could not be asked", b
    - **The atlas has no check of the version's form of its own.** The first build of this change
      had a job for it, with the tool's pattern copied into a script. The gate refuses a malformed
      version before any request, so the copy is gone and the rule is in one place.
-   - **`d1-import.yml` takes an optional `version` for its gate step.** A `production` import that
-     would apply a migration asks the same gate (ADR 0002). Asked with no version, the gate
-     refuses a commit once live's record holds a version. So from the first versioned release on,
-     such an import is given the version pre-prod's record holds the commit under, which is
-     recorded there before a release in any case. Until then it passes with none.
 
 5. **After a deploy that succeeded, a second job tags the commit.** `tag` needs `production`, so
    it runs only when the whole deploy job passed, its smoke check and provenance gate over the
@@ -142,15 +137,11 @@ and this change takes it before it merges ("What `v7.0.0` could not be asked", b
   gate, each with nothing deployed.
 - **The owner releases what he read.** A release given `v1.0.1` when pre-prod holds the commit as
   `v1.0.0`, or a release of a commit never recorded on pre-prod, stops at the gate with the live
-  site untouched and the command to run. On `v7.0.0` it would have deployed and then failed at
+  site and the live database untouched and the command to run. On `v7.0.0` it would have deployed and then failed at
   the tag.
 - What the tag step can still refuse after a deploy is a record that changed in the minutes
   between the gate and the tag: a version moved to another commit on pre-prod, or another release
   recorded on live. The README says what to do then.
-- **A `production` import that applies a migration needs `version` once live has recorded one.**
-  Without it the gate refuses, naming the command that records the commit's version on pre-prod.
-  This is new with `v8.0.0` and is the one place the upgrade changes how a workflow other than
-  the release is run.
 - The gate makes more reads than before: the list of the account's key-value stores and the key
   `releases` of the two stores. The tool's README says the deploy token's key-value permission
   covers them, and that no release has run them; nothing was added for them here, and only the
@@ -160,7 +151,7 @@ and this change takes it before it merges ("What `v7.0.0` could not be asked", b
   repository's, and that no workflow script runs `git tag` or `git push`.
 - A re-run of a pre-prod deploy still must not follow a newer merge (README); nothing here
   changes that.
-- The next version of the tool comes as Dependabot's pull request, fourteen lines in one.
+- The next version of the tool comes as Dependabot's pull request, ten lines in one.
 
 ## What the tests show, and what only pre-prod and the first release can show
 
@@ -193,14 +184,12 @@ and this change takes it before it merges ("What `v7.0.0` could not be asked", b
 - `backend/test_workflows.py`: the deploy's Guard run with and without a version; that the
   version a release is started with is the text the gate and the tag step are given; that the
   gate comes before every other step that reaches Cloudflare; the jobs, their order and
-  permissions; the Worker guard's place in the deploy.
+  permissions.
 - `actionlint` over the workflow files.
 
 **Shown first by this change's pull request and its merge's pre-prod deploy:**
 
 - the actions resolving at `@v8.0.0` on a runner;
-- `check-workers` with the deploy token: that the token may ask the three endpoints, and that
-  the step passes for a Worker that exists. It has not run on a runner for the atlas;
 - the scan over a real copy of the live database, and `seed` and `migrate` printing no figure;
 - the page still reading "No release notes yet." behind pre-prod's sign-in, which the deploy's
   smoke check asks.
@@ -217,7 +206,6 @@ cache the document for 60 seconds).
   release has run it;
 - that the version typed into the run reaches the gate through `release.yml` and `deploy.yml`
   as given;
-- that `check-workers` passes for the live Worker;
 - that a job in the environment `production` whose token has `contents: write` can push a tag,
   with the tag ruleset the repository then has;
 - that `actions/checkout` with the released commit as `ref` and `fetch-depth: 0` leaves
@@ -238,8 +226,6 @@ cache the document for 60 seconds).
 - **Keeping the job that checked the version's form.** It refused a malformed version a few
   seconds earlier, before the job that holds the secrets starts. Rejected: the gate refuses the
   same before any request, and a second copy of the pattern has to be kept equal to the tool's.
-- **Leaving `d1-import.yml` without a version.** Nothing changes until live records a version;
-  from then on no import that applies a migration could pass the gate. Rejected.
 - **Keeping the atlas's own grouping and adding versions to it.** Rejected: the headings are the
   same for every app only if every app takes them from the tool.
 - **Calling the provider object's `releaseNoteBlocks()`.** It returns the same blocks. Not used

@@ -13,8 +13,8 @@ name: Release
 # commit is on main, GitHub's newest preprod deployment of it succeeded,
 # Cloudflare says election-atlas-preprod is running it now, and pre-prod's
 # release record holds the commit under exactly the version given here. Only
-# then does deploy.yml write the live database: it applies the migrations of that commit
-# the database does not have, and imports the documents that commit lists and
+# then does deploy.yml write the live database: it applies the migrations of
+# that commit the database does not have, and imports the documents that commit lists and
 # the database does not hold, with the same two steps the merge's pre-prod job
 # ran on a copy of the live database. It then exports the live database, builds
 # the site, deploys it to the live Worker tagged with the sha, requires

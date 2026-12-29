@@ -9,6 +9,9 @@ the `environment` input of `d1-import.yml` (decision 7), and the consequences th
 imported by hand before its merge and that a migration reaches the live database by hand. In
 ADR 0002: decision 4 (that rule), decision 5 (the gate on a `production` import), the
 table "Which job touches which database", and every "documented order" about the import.
+[ADR 0007](0007-a-release-has-a-version-its-notes-are-drawn-as-the-tools-blocks-and-its-commit-is-tagged.md)
+adds a fourth rule to the release gate, the release's version, and moves the tool to `v8.0.0`,
+whose `migrate` no longer prints the rows per table that decision 5 names.
 Date: 2026-12-30
 
 ## Context
