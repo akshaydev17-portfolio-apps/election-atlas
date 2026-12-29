@@ -52,20 +52,24 @@ check recorded no header that would tell these apart, so which it was is not kno
    already reads back from the API; the Worker reads it from the version metadata binding,
    `VERSION`, stated in both environments of `backend/wrangler.jsonc` because a binding is not
    copied into an environment. Every answer: a page, a composed page, a redirect, a bill PDF and
-   a 404. A path handed to the origin is not named. A version with no tag names nothing.
+   a 404. A path handed to the origin is not named. A version with no tag names nothing, and
+   neither does the 5xx Cloudflare answers with when the script throws.
 
 2. **A deploy tells the smoke check its commit** (`backend/smoke.py --commit "$SHA"`), and the
    check then checks no page before the atlas root has been answered by that commit three times
    in a row, each on a new connection. It asks every 5 seconds for up to `--wait` seconds (120)
    and then fails, saying which commit answered and that no page was checked.
 
-3. **After that, an answer that names another commit, or none, is not the deploy's.** The path is
-   asked again every 5 seconds, for up to `--wait` seconds more over the whole run, and then
-   fails as "answered by …", whatever its status: a 200 from the version before is no pass.
+3. **After that, an answer that names another commit, or none, is not the deploy's**, but for
+   the 5xx of point 4. The path is asked again every 5 seconds, for up to `--wait` seconds more
+   over the whole run, and then fails as "answered by …", whatever its status: a 200 from the
+   version before is no pass.
 
 4. **An answer the deploy's own commit gave is judged at once and never asked twice**, a 404
-   included. Nothing passes by being repeated, and nothing is slept on that is not a wait for the
-   named commit.
+   included. **So is a 5xx that names no commit**, which fails as a server error: it may be the
+   deployed script throwing, and asking again would hide that. Only the wait of point 2 goes on
+   through one, within its bound. Nothing passes by being repeated, and nothing is slept on that
+   is not a wait for the named commit.
 
 ## Rejected
 
@@ -99,7 +103,7 @@ check recorded no header that would tell these apart, so which it was is not kno
 - `backend/test_smoke.py` (`RolloutTest`): the check against one address answered by two
   versions, over HTTP, with time that passes only while it sleeps: the run's own case, the wait
   for three in a row, both bounds, the version before's 200, and that the deployed commit's own
-  404 is asked once.
+  404 and a 5xx that names no commit are asked once.
 - `frontend/shell-contract/rollout.test.mjs`, in local workerd: two versions of the Worker as
   deployed for pre-prod, with the real site-shell, behind one address, and `smoke.py` run as the
   deploy runs it. It also holds that each version names its commit through site-shell, and that

@@ -41,6 +41,9 @@ answer it gives names the commit it was deployed from, in the x-atlas-commit hea
     more over the whole run. It then fails as "answered by …", whatever its status.
     An answer the deploy's own commit gave is judged at once and never asked twice,
     a 404 included: no check passes by being repeated;
+  - a 5xx that names no commit is judged at once and fails as a server error: when the
+    Worker's script throws, Cloudflare answers for it and names nothing, so it may be the
+    deploy's own fault. Only the wait for the commit, above, goes on through one;
   - a path that came late is named in a "late" line, with who answered first (its commit
     and Cloudflare's cf-ray, which names the location that answered).
 
@@ -190,6 +193,11 @@ def smallest_pdf(data_dir):
     return best
 
 
+def unnamed_server_error(res):
+    """A 5xx that names no commit: what Cloudflare answers when the script of any version, this deploy's too, throws."""
+    return res.status >= 500 and not res.commit
+
+
 def short(commit):
     return commit[:12] if re.fullmatch(r'[0-9a-f]{40}', commit) else commit
 
@@ -213,18 +221,21 @@ class Smoke:
         if res.status == 0:
             return 'no answer at all'
         ray = res.headers.get('cf-ray')
-        return (f'commit {short(res.commit)}' if res.commit else 'a version that names no commit') + (f' (cf-ray {ray})' if ray else '')
+        named = f'commit {short(res.commit)}' if res.commit else 'a version that names no commit'
+        return ('a server error that names no commit' if unnamed_server_error(res) else named) + (f' (cf-ray {ray})' if ray else '')
 
     def other(self, res):
-        """Why an answer of the Worker's is not this deploy's, or None when it is (or no commit was given)."""
+        """Why an answer is not one this deploy's commit gave, or None when it is (or no commit was given)."""
         if not self.commit or res.commit == self.commit:
             return None
+        if unnamed_server_error(res):
+            return self.who(res)
         return f'answered by {self.who(res)}, not by this deploy\'s commit {short(self.commit)}'
 
     def wait_for_commit(self, seconds):
         """Asks the atlas root until this deploy's commit has answered IN_A_ROW times in a row, each on a
         connection of its own. True when it has. False, with the failure printed, when the answer is a
-        refusal or `seconds` have passed with another version still answering."""
+        refusal or `seconds` have passed without that."""
         started = self.clock()
         row, others, last = 0, 0, None
         while True:
@@ -237,24 +248,26 @@ class Smoke:
                 if row == IN_A_ROW:
                     waited = self.clock() - started
                     return self.check(True, f'commit {short(self.commit)} answers {ATLAS}: {IN_A_ROW} answers in a row'
-                                      + (f', after {others} from another version over {waited:.0f} s, the last of them {self.who(last)}'
+                                      + (f', after {others} that did not name it over {waited:.0f} s, the last of them {self.who(last)}'
                                          if others else ''))
                 continue
             row, others, last = 0, others + 1, res
             waited = self.clock() - started
             if waited >= seconds:
+                cause = ('the Worker\'s script failed, or Cloudflare before it' if unnamed_server_error(res) else
+                         'the deploy has not reached the machine that answered, or the Worker names another commit than the one deployed')
                 return self.check(False, f'{res.status} {ATLAS}', why or (
-                    f'{self.other(res)}, {waited:.0f} s after this check began: the deploy has not reached the '
-                    'machine that answered, or the Worker names another commit than the one deployed. No page was checked'))
+                    f'{self.other(res)}, {waited:.0f} s after this check began: {cause}. No page was checked'))
             self.sleep(ASK_EVERY)
 
     def ask(self, path):
         """An answer of the Worker's own to `path`. With a commit, one that another version gave is asked
-        for again every ASK_EVERY seconds until this deploy's commit answers or the time is up; the last
-        answer is returned either way, and other() says which it is."""
+        for again every ASK_EVERY seconds until this deploy's commit answers or the time is up; a server
+        error that names no commit is never asked again. The last answer is returned either way, and
+        other() says which it is."""
         res = self.client.get(path)
         first, started, asked = res, self.clock(), 1
-        while self.other(res) and not refusal(res) and self.clock() < self.until:
+        while self.other(res) and not unnamed_server_error(res) and not refusal(res) and self.clock() < self.until:
             self.sleep(ASK_EVERY)
             res, asked = self.client.get(path), asked + 1
         if asked > 1 and not self.other(res):
@@ -334,7 +347,7 @@ class Smoke:
 
         last = pages.get(ATLAS + PAGES[-1])
         picker = PICKER.search(last.text) if last is not None and last.status == 200 else None
-        # A page another version answered has failed above as that; what it links says nothing of this deploy.
+        # A page this deploy's commit did not answer has failed above as that; what it links says nothing of this deploy.
         if not (last is not None and self.other(last)) and self.check(
                 picker is not None, f'{ATLAS + PAGES[-1]} links the picker script under /_site/', 'no /_site/<build>/site.js in the page'):
             res = self.client.get(site.rstrip('/') + picker.group(1))

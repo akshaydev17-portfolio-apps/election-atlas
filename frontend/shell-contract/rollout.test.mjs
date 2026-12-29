@@ -170,7 +170,7 @@ test('the same deploy, the check told its commit: it waits for that commit, asks
   const f = await front(t, (path, asked) => ((path === ROOT || path === NOTES) && asked === 1 ? was : now));
   const { code, out } = await smoke(f.origin, '--commit', AFTER, '--wait', '60');
   assert.equal(code, 0, out);
-  assert.match(out, new RegExp(`^ok {3}commit ${short(AFTER)} answers /elections/india/: 3 answers in a row, after 1 from another version over \\d+ s, the last of them commit ${short(BEFORE)}$`, 'm'));
+  assert.match(out, new RegExp(`^ok {3}commit ${short(AFTER)} answers /elections/india/: 3 answers in a row, after 1 that did not name it over \\d+ s, the last of them commit ${short(BEFORE)}$`, 'm'));
   assert.match(out, new RegExp(`^late /elections/release-notes/ — first answered 404 by commit ${short(BEFORE)}; this deploy's commit answered at asking 2, \\d+ s later$`, 'm'));
   assert.match(out, /^ok {3}200 \/elections\/release-notes\/$/m);
   assert.match(out, /^ok {3}\/elections\/release-notes\/ carries PRE-PROD ribbon$/m);

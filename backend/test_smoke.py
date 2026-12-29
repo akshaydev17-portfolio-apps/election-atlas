@@ -15,6 +15,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import sys
 import tempfile
 import threading
@@ -431,7 +432,7 @@ class RolloutTest(Fixture):
         roots = len(order) + smoke.IN_A_ROW + 1
         self.assertEqual([path for path, _ in d.seen[:roots]], [smoke.ATLAS] * roots, 'only the root until three answers in a row')
         self.assertNotEqual(d.seen[roots][0], smoke.ATLAS)
-        self.assertIn(f'ok   commit {NEW[:12]} answers /elections/india/: 3 answers in a row, after 3 from another version over 15 s, the last of them commit {OLD[:12]}', out)
+        self.assertIn(f'ok   commit {NEW[:12]} answers /elections/india/: 3 answers in a row, after 3 that did not name it over 15 s, the last of them commit {OLD[:12]}', out)
         self.assertEqual(clock.slept, [smoke.ASK_EVERY] * 3, 'a wait only after an answer from another version')
 
     def test_a_deploy_that_never_answers_fails_within_the_wait_and_checks_no_page(self):
@@ -456,6 +457,46 @@ class RolloutTest(Fixture):
         self.assertIn(f'FAIL 404 {smoke.NOTES} — expected 200', out)
         self.assertEqual(self.asked(d, smoke.NOTES), 1)
         self.assertEqual(clock.slept, [], 'no check passes by being repeated')
+
+    def test_a_server_error_that_names_no_commit_is_asked_once_and_fails_as_one(self):
+        # The deployed script threw: Cloudflare answers 500 for it, with no commit named.
+        new = Version(NEW, healthy(ribbon=True))
+        pdf, redirect = f'/elections/india/{PDF_PATH}', '/elections?page=1'
+        for path in (smoke.NOTES, pdf, redirect):
+            for steady in (False, True):
+                with self.subTest(path, steady=steady):
+                    threw = Version(None, {path: (500, {'cf-ray': 'abc-BOM'}, b'')})
+                    d = self.rollout(lambda p, asked: threw if p == path and (steady or asked == 1) else new)
+                    failures, out, clock = self.check(d)
+                    self.assertEqual(failures, 1, out)
+                    self.assertRegex(out, rf'(?m)^FAIL 500 {re.escape(path)}.* — a server error that names no commit \(cf-ray abc-BOM\)$')
+                    self.assertNotIn('late ', out)
+                    self.assertEqual(self.asked(d, path), 1)
+                    self.assertEqual(clock.slept, [], 'none of the --wait time is spent on it')
+
+    def test_a_server_error_at_a_later_asking_ends_the_asking(self):
+        new, before = Version(NEW, healthy(ribbon=True)), previous()
+        threw = Version(None, {smoke.NOTES: (500, {}, b'')})
+        d = self.rollout(lambda path, asked: {1: before, 2: threw}.get(asked, new) if path == smoke.NOTES else new)
+        failures, out, _ = self.check(d)
+        self.assertEqual(failures, 1, out)
+        self.assertIn(f'FAIL 500 {smoke.NOTES} — a server error that names no commit', out)
+        self.assertNotIn('late ', out)
+        self.assertEqual(self.asked(d, smoke.NOTES), 2)
+
+    def test_the_wait_for_the_commit_goes_on_through_a_server_error_within_its_bound(self):
+        new = Version(NEW, healthy(ribbon=True))
+        threw = Version(None, {smoke.ATLAS: (500, {}, b'')})
+        d = self.rollout(lambda path, asked: threw if path == smoke.ATLAS and asked == 1 else new)
+        failures, out, _ = self.check(d)
+        self.assertEqual(failures, 0, out)
+        self.assertIn('after 1 that did not name it over 5 s, the last of them a server error that names no commit', out)
+        d = self.rollout(lambda path, asked: threw)
+        failures, out, clock = self.check(d, wait=10)
+        self.assertEqual(failures, 1)
+        self.assertIn(f'FAIL 500 {smoke.ATLAS} — a server error that names no commit, 10 s after this check began', out)
+        self.assertNotIn('the deploy has not reached', out)
+        self.assertEqual(clock.slept, [smoke.ASK_EVERY] * 2)
 
     def test_a_page_only_the_version_before_ever_answers_fails_whatever_its_status(self):
         new, before = Version(NEW, healthy(ribbon=True)), previous()

@@ -155,6 +155,9 @@ runs the smoke check with `--commit <the commit>`, and then:
   every 5 seconds for up to `--wait` seconds more over the whole run, and then fails as "answered
   by …" whatever its status. An answer the deploy's own commit gave is judged at once and never
   asked twice, a 404 included, so no check passes by being repeated;
+- a 5xx that names no commit is judged at once too, and fails as a server error: when the Worker's
+  script throws, Cloudflare answers for it and names nothing, so it may be the deploy's own fault.
+  Only the wait for the commit goes on through one, within its bound;
 - a path that was answered late is named in a `late` line with who answered first.
 
 What this does not cover: the data files and the search index are served by the assets without
