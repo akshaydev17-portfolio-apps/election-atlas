@@ -400,17 +400,6 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
         for job in calls.values():
             self.assertEqual(job['secrets'], 'inherit')
 
-    def test_the_worker_reads_no_database_when_it_answers(self):
-        """Why a database ahead of the deployed Worker changes no page: a version serves the data files
-        it was built with. The Worker config binds the database as DB, and nothing the Worker runs names it."""
-        sources = [path for path in sorted((REPO / 'backend' / 'src').iterdir()) if path.suffix in ('.js', '.mjs') and 'test' not in path.name]
-        self.assertGreaterEqual(len(sources), 5)
-        for path in sources:
-            with self.subTest(file=path.name):
-                self.assertNotRegex(path.read_text(encoding='utf-8'), r'\bDB\b|\.prepare\(|D1Database')
-        config = (REPO / 'backend' / 'wrangler.jsonc').read_text(encoding='utf-8')
-        self.assertEqual(len(re.findall(r'"binding":\s*"DB"', config)), 2, 'the binding the Worker would read a database through, once per environment')
-
 
 class PreProdIsItsOwnPlace(unittest.TestCase):
     def test_only_the_deploy_job_runs_in_the_github_environment_preprod(self):
@@ -737,16 +726,30 @@ class TheLiveDatabaseIsWrittenOnlyBehindTheReleaseGate(unittest.TestCase):
         self.assertEqual([step['with'].get('ref') for step in checkouts], ['${{ env.SHA }}', '${{ steps.src.outputs.commit }}'],
                          'the commit being deployed, then the data commit that commit pins')
         self.assertEqual(checkouts[1]['with']['path'], 'atlas-source')
-        pin = [step for step in before if step.get('id') == 'src'][0]
-        self.assertIn('backend/atlas-source.json', pin['run'], 'the pin is read from the checkout of the commit')
+        self.assertEqual(checkouts[1]['with']['repository'], '${{ steps.src.outputs.repo }}')
+        self.assertIn('src', [step.get('id') for step in job['steps'][:job['steps'].index(checkouts[1])]], 'the pin is read before its commit is checked out')
         (ingest,) = [words for words in commands(job['steps'][importing]['run']) if 'd1/ingest.py' in words]
         self.assertEqual(job['steps'][importing]['working-directory'], 'backend')
         self.assertEqual(ingest[ingest.index('--data') + 1], '../atlas-source/work/election-atlas/data')
         self.assertEqual(ingest[ingest.index('--day') + 1], 'all', 'every document the commit lists, not one import day')
         self.assertEqual(ingest[ingest.index('--skip-present') + 1], '$work/present.txt')
-        self.assertEqual(ingest[ingest.index('--max-rows') + 1], '$IMPORT_MAX_ROWS')
         self.assertNotIn('--inputs', ingest, 'countries/IN/inputs of the commit is laid over the pinned data, the script\'s default')
         self.assertNotIn('--years', ingest)
+
+    def test_the_data_commit_is_the_one_the_checkout_pins(self):
+        job = jobs('deploy.yml')['deploy']
+        (pin,) = [step for step in job['steps'] if step.get('id') == 'src']
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout = Path(tmp)
+            (checkout / 'backend').mkdir()
+            output = checkout / 'output'
+            for repository, commit in (('an-owner/a-repository', 'a' * 40), ('another-owner/another', 'b' * 40)):
+                with self.subTest(repository=repository):
+                    (checkout / 'backend' / 'atlas-source.json').write_text(json.dumps({'repository': repository, 'commit': commit}))
+                    output.write_text('')
+                    done = run_step(job, pin, {'GITHUB_OUTPUT': str(output)}, checkout / pin.get('working-directory', '.'))
+                    self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                    self.assertEqual(output.read_text().splitlines(), [f'repo={repository}', f'commit={commit}'])
 
 
 def wrangler_stand_in(path):
@@ -809,11 +812,13 @@ class TheImport(unittest.TestCase):
     uses, with the real backend/d1/ingest.py over a real excerpt of published data, and a stand-in
     for wrangler over local SQLite databases (wrangler_stand_in).
 
-    Shown here: which documents it imports, that a second run imports nothing, that the database
-    then holds what a database built from nothing holds, that each refusal comes before the one
-    command that writes, and what it prints. Not shown here: anything D1 or wrangler does (that a
-    failed file import leaves the database as it was is wrangler's statement, which the stand-in
-    only repeats)."""
+    Shown here: which documents it imports, that a second run imports nothing, that for
+    these documents (an assembly pair and a Lok Sabha file) the database then holds what one built
+    from nothing holds, that each refusal comes before the one command that writes, and what it
+    prints. Not shown here: that equality for cabinets and by-elections, whose rows can depend on
+    which documents arrive together (docs/adr/0006); and anything D1 or wrangler does (that a failed
+    file import leaves the database as it was is wrangler's statement, which the stand-in only
+    repeats)."""
 
     PAIR = ['results/ac/IN-CT/2023-detail.json', 'results/ac/IN-CT/2023.json']
     LOK_SABHA = 'results/ls/1980.json'
@@ -877,7 +882,7 @@ class TheImport(unittest.TestCase):
         runner_temp = self.root / 'runner-temp'
         runner_temp.mkdir(exist_ok=True)
         env = {'PATH': f"{self.root / 'bin'}:{os.environ['PATH']}", 'WRANGLER': self.settings['WRANGLER'],
-               'IMPORT_MAX_ROWS': str(self.settings['IMPORT_MAX_ROWS']), 'D1_DATABASE': database, 'WRANGLER_ENV': flag,
+               'D1_DATABASE': database, 'WRANGLER_ENV': flag,
                'RUNNER_TEMP': str(runner_temp), 'STUB_D1': str(self.state), **more}
         done = run_step(self.job, self.step, env, self.checkout / self.step['working-directory'])
         calls = [json.loads(line) for line in (self.state / 'calls.jsonl').read_text().splitlines()]
@@ -895,13 +900,10 @@ class TheImport(unittest.TestCase):
     def assertNothingWritten(self, calls):
         self.assertEqual([words for words in calls if '--file' in words], [], 'the command that writes was run')
 
-    def assertNoFigure(self, done, but=()):
-        """The step printed no number, but for the ones `but` names: nothing counted in the database
-        (documents held, documents or rows to write, rows D1 read or wrote) reaches the log."""
-        printed = done.stdout + done.stderr
-        for allowed in but:
-            printed = printed.replace(allowed, '')
-        self.assertNotRegex(printed, r'\d', 'a figure in what the step printed')
+    def assertNoFigure(self, done):
+        """The step printed no number: nothing counted in the database (documents held, documents or
+        rows to write, rows D1 read or wrote) reaches the log."""
+        self.assertNotRegex(done.stdout + done.stderr, r'\d', 'a figure in what the step printed')
 
     def test_it_imports_the_documents_the_commit_lists_and_the_database_lacks_and_no_other(self):
         for holding, missing in (({'pair': False}, self.PAIR), ({'lok_sabha': False}, [self.LOK_SABHA])):
@@ -994,32 +996,6 @@ class TheImport(unittest.TestCase):
         self.assertEqual([line.split('::')[1] for line in done.stdout.splitlines()[:-1]], ['warning'])
         self.assertIn('--timestamp', done.stdout)
         self.assertEqual(done.stdout.splitlines()[-1], f'documents imported: yes (into {TWIN})')
-
-    def test_an_import_over_the_limit_is_refused_before_anything_is_written(self):
-        self.assertEqual(self.settings['IMPORT_MAX_ROWS'], '100000', 'what one run may write, by the import\'s own estimate')
-        twin = self.database(TWIN, pair=False)
-        self.lists()
-        held = self.rows(twin)
-        present = self.root / 'present.txt'
-        present.write_text(self.LOK_SABHA + '\n')
-        plan = self.ingest(self.data, self.root / 'plan.sql', '--skip-present', str(present))
-        estimate = int(re.search(r'estimated rows written[^:]*: (\d+)', plan.stdout).group(1))
-        self.assertGreater(estimate, 10)
-        for limit, passes in ((estimate - 1, False), (estimate, True)):
-            with self.subTest(limit=limit):
-                done, calls = self.run_import(IMPORT_MAX_ROWS=str(limit))
-                self.assertEqual(done.returncode == 0, passes, done.stdout + done.stderr)
-                if not passes:
-                    self.assertNothingWritten(calls)
-                    self.assertEqual(self.rows(twin), held)
-                    self.assertEqual([words[:2] for words in calls], [['d1', 'execute']], 'refused before the bookmark is even read')
-                    (line,) = done.stdout.splitlines()
-                    self.assertTrue(line.startswith('::error title=Nothing imported::'), line)
-                    self.assertIn(f'the limit of {limit} ', line)
-                    self.assertIn('No SQL was written', line)
-                    self.assertFalse((self.root / 'runner-temp' / 'atlas-import' / 'import.sql').exists())
-                    self.assertNoFigure(done, but=(f'the limit of {limit} ', 'backend/d1/ingest.py'))
-                    self.assertNotIn('documents imported', done.stdout)
 
     def test_a_record_that_fails_validation_is_refused_before_anything_is_written_and_the_reason_is_printed(self):
         twin = self.database(TWIN, pair=False)

@@ -592,6 +592,42 @@ test("a version with no tag names no commit, and a tag that is no header value n
   assert.match(String(errors.mock.calls[0].arguments[0]), /could not be written as a header/);
 });
 
+test("no answer reads the database: with a DB binding that throws on any use, every route answers as it does without one", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => new Response("the origin's"));
+  const touched = [];
+  const refuse = (_, name) => {
+    touched.push(String(name));
+    throw new Error(`the Worker used the database: ${String(name)}`);
+  };
+  const DB = new Proxy({}, { get: refuse, has: refuse, ownKeys: refuse, getOwnPropertyDescriptor: refuse });
+  assert.throws(() => DB.prepare("SELECT 1"), /used the database/);
+  assert.deepEqual(touched.splice(0), ["prepare"]);
+
+  const FLAGS = { get: async () => null };
+  const composing = { compose: async (res, { app }) => new Response(`${app}: ${await res.text()}`, res) };
+  const cases = [
+    ["/elections/", 200], ["/elections/?page=2", 200], ["/elections/release-notes/", 200],
+    ["/elections/india/", 200], ["/elections/india/state/?s=IN-BR", 200],
+    ["/elections/india/mp/?s=IN-UP&c=gorakhpur", 200], ["/elections/india/mla/?s=IN-BR", 200],
+    ["/elections/india/data/availability.json", 200], [PDF, 200], [PDF.replace("f6d43f9459", "0000000000"), 404],
+    ["/elections", 308], ["/elections/page/2/", 308], ["/work/election-atlas/state/?s=IN-BR", 308],
+    ["/electionsfoo", 200],
+  ];
+  const answered = async (path, bound) => {
+    const res = await worker.fetch(new Request(`https://x${path}`), bound);
+    return [res.status, [...res.headers], await res.text()];
+  };
+  for (const SHELL of [undefined, composing]) {
+    for (const [path, status] of cases) {
+      const bound = () => ({ ...env({ [KEY]: BYTES }), ASSETS: assets(), FLAGS, SHELL, VERSION: version(COMMIT) });
+      const normal = await answered(path, bound());
+      assert.equal(normal[0], status, path);
+      assert.deepEqual(await answered(path, { ...bound(), DB }), normal, path);
+      assert.deepEqual(touched, [], path);
+    }
+  }
+});
+
 test("a path handed to the origin is the origin's answer: it names no commit of this Worker", async (t) => {
   t.mock.method(globalThis, "fetch", async () => new Response("the origin's", { status: 404 }));
   const res = await worker.fetch(new Request("https://x/electionsfoo"), { ...env({}), VERSION: version(COMMIT) });

@@ -598,9 +598,6 @@ What the import does and does not do:
   live database. The way back is under [Releases](#releases), "Rollback".
 - **Until a bump is released, every pre-prod deploy imports it again**, because each starts from
   a copy of the live database, which does not have it yet.
-- **One run imports at most 100,000 rows written**, by `ingest.py`'s estimate (`IMPORT_MAX_ROWS`
-  in `deploy.yml`). A larger set of documents is refused before any SQL is written, first on
-  pre-prod: add it in more than one merge.
 - **Before it writes, the import prints the database's Time Travel bookmark**, and the tool's
   `migrate` prints one before a migration. To undo either on the live database, restore to it
   (`npx wrangler d1 time-travel restore election-atlas --bookmark=<bookmark>`, or
@@ -608,8 +605,8 @@ What the import does and does not do:
   and 30 on the paid one, and a restore overwrites the database in place. That is a write to the
   live database outside a release, so it is the owner's call. The pre-prod database needs no
   restore: the next pre-prod deploy replaces it.
-- **Nothing counted in a database is printed by the import**: not the documents held, the
-  documents or rows written, or the estimate that was refused.
+- **Nothing counted in a database is printed by the import**: not the documents held, and not the
+  documents or rows written.
 
 Re-run a failed or cancelled pre-prod deploy only if no newer merge has deployed since. The newer
 deploy already contains its commit, and a re-run would put the older commit back on pre-prod.
@@ -669,9 +666,9 @@ What the run checks, in this order, stopping at the first that fails:
 Until step 4 a failed or cancelled run (`gh run cancel <run id>`) leaves everything live as it
 was. **A run that stops in step 4 or 5 may have changed the live database and has not changed the
 live site.** No page changes: the Worker reads no database when it answers, and each version
-serves the data files it was built with (`backend/test_workflows.py` holds that nothing in
-`backend/src/` names the database binding). Run the release again for the same commit: the gate
-decides again, the migrations and the import find nothing left to do, and the run goes on to the
+serves the data files it was built with (`backend/src/test_index.mjs` asks the Worker for each
+kind of route with a database binding that throws on any use, and requires the normal answers).
+Run the release again for the same commit: the gate decides again, the migrations and the import find nothing left to do, and the run goes on to the
 build. If pre-prod has moved on to a newer commit by then, the gate refuses the old one; release
 the newer commit, which lists the same documents. From step 6 on the new version is live even if
 step 7 then fails: the run goes red, and the way back is the rollback below.

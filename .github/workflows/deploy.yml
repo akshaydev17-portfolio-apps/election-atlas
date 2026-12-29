@@ -175,13 +175,6 @@ permissions:
 
 env:
   WRANGLER: npx --yes wrangler@4.151.1
-  # The most rows one run's import may write, by backend/d1/ingest.py's estimate
-  # (rows x (1 + secondary indexes), D1's counting rule), in either environment.
-  # Over it the import step refuses before any SQL exists. It is more than twice
-  # the largest set of documents added in one merge so far and less than the
-  # whole database: an import that large is not a data bump. D1's free plan
-  # allows 100,000 rows written a day; the paid plan has no daily limit.
-  IMPORT_MAX_ROWS: '100000'
 
 jobs:
   deploy:
@@ -346,8 +339,7 @@ jobs:
       #    read as empty because the question went unanswered.
       # 2. backend/d1/ingest.py validates every record of the documents that are
       #    not among them (harvest/validate.py) and writes their SQL, or refuses
-      #    with no SQL written: a record that fails, or an estimate of more rows
-      #    written than IMPORT_MAX_ROWS.
+      #    with no SQL written when a record fails.
       # 3. With nothing to write the step ends here: "none needed". That is what
       #    a second run of a failed job finds, and every run with no new data.
       # 4. Otherwise it prints the database's Time Travel bookmark, the point to
@@ -359,8 +351,8 @@ jobs:
       # so this step never changes a document: a commit that changes the content
       # of one already imported fails at the comparison below, in every order.
       # Nothing measured from the database is printed: no count of documents or
-      # rows, in the plan, the result or a refusal. They stay in files under
-      # RUNNER_TEMP, which end with the job.
+      # rows, in the plan or the result. They stay in files under RUNNER_TEMP,
+      # which end with the job.
       - name: Import the documents this commit lists and the database lacks
         working-directory: backend
         run: |
@@ -384,14 +376,10 @@ jobs:
             exit 1
           fi
           if ! python3 d1/ingest.py --data ../atlas-source/work/election-atlas/data --day all \
-                 --skip-present "$work/present.txt" --max-rows "$IMPORT_MAX_ROWS" --out "$work/import.sql" \
+                 --skip-present "$work/present.txt" --out "$work/import.sql" \
                  > "$work/plan.txt" 2> "$work/refused.txt"; then
-            if grep -q '^refusing: an estimated ' "$work/refused.txt"; then
-              echo "::error title=Nothing imported::The documents this commit lists and $D1_DATABASE lacks would write more rows than one run may: backend/d1/ingest.py's estimate is over the limit of $IMPORT_MAX_ROWS (IMPORT_MAX_ROWS in this workflow). No SQL was written and the database was not touched. Add the documents in more than one merge."
-            else
-              cat "$work/refused.txt"
-              echo "::error title=Nothing imported::backend/d1/ingest.py refused the commit's data (above). No SQL was written and the database was not touched."
-            fi
+            cat "$work/refused.txt"
+            echo "::error title=Nothing imported::backend/d1/ingest.py refused the commit's data (above). No SQL was written and the database was not touched."
             exit 1
           fi
           if ! grep -q '^INSERT INTO document ' "$work/import.sql"; then

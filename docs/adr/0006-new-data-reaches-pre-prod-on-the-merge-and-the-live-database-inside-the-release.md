@@ -1,10 +1,13 @@
 # 6. New data reaches pre-prod on the merge and the live database inside the release
 
-Status: Accepted. Supersedes, in [ADR 0001](0001-pre-prod-twin-on-the-shared-pre-prod-host.md):
+Status: Accepted. Supersedes the rule of
+[ADR 0002](0002-a-merge-deploys-to-pre-prod-only-a-release-promotes-the-commit.md) that a release
+never writes the live database, for both data and schema: a release now writes the commit's new
+documents and applies its pending migrations to the live database. Also supersedes, in
+[ADR 0001](0001-pre-prod-twin-on-the-shared-pre-prod-host.md):
 the `environment` input of `d1-import.yml` (decision 7), and the consequences that a data bump is
 imported by hand before its merge and that a migration reaches the live database by hand. In
-[ADR 0002](0002-a-merge-deploys-to-pre-prod-only-a-release-promotes-the-commit.md): decision 4 (a
-release never writes the live database), decision 5 (the gate on a `production` import), the
+ADR 0002: decision 4 (that rule), decision 5 (the gate on a `production` import), the
 table "Which job touches which database", and every "documented order" about the import.
 Date: 2026-12-30
 
@@ -33,14 +36,13 @@ every later one until the import has run and the job is run again.
 
 Four facts shape the change. Each was checked against `main` at `9c7b1a6`:
 
-- **The Worker reads no database when it answers.** Nothing under `backend/src/` names the `DB`
+- **The Worker reads no database when it answers.** Nothing under `backend/src/` uses the `DB`
   binding. A deployed version serves the data files it was built with, so writing a database
   changes no page until a version built from it is deployed.
 - **The import reads what the checkout lists**: the data of the commit `backend/atlas-source.json`
   pins, with `countries/IN/inputs/` of the checkout laid over it.
 - **`backend/d1/ingest.py --skip-present` leaves out every document whose path the database
-  holds**, with all its rows, and `--max-rows` refuses, with no SQL written, an import whose
-  estimate is over a bound.
+  holds**, with all its rows.
 - **The comparison after the export is strict both ways for what the database holds**
   (`backend/d1/export.py --compare`): a document whose export differs from the commit's file, or
   that the commit does not list, fails the deploy before anything is built.
@@ -66,7 +68,9 @@ Four facts shape the change. Each was checked against `main` at `9c7b1a6`:
    the commit's pending migrations to the live database, before the import. This follows from
    decision 3: with no other writer, a migration has no other way to the live database.
 
-3. **The live database is written by a release and by nothing else.** `d1-import.yml` is
+3. **The live database is written by a release and by nothing else.** This supersedes ADR 0002's
+   "a release never writes the live database" for data (documents) and for schema (migrations)
+   alike: a release writes both, and it is the only thing that writes either. `d1-import.yml` is
    removed, whole. Nothing else needed it: a pre-prod import is lost at the next pre-prod
    deploy and is now made by that deploy; the live database holds every document, so nothing is
    built from nothing in two days any more; and keeping it for pre-prod alone would keep a
@@ -82,8 +86,8 @@ Four facts shape the change. Each was checked against `main` at `9c7b1a6`:
    pre-prod is running it now; and that green pre-prod deploy ran the same two steps on a copy
    of the live database, so it is the rehearsal of both.
 
-5. **The import prints nothing counted in a database.** The plan, wrangler's output and a
-   refusal's estimate are written to files in the runner's temporary directory. The log gets
+5. **The import prints nothing counted in a database.** The plan and wrangler's output are
+   written to files in the runner's temporary directory. The log gets
    `documents imported: yes` or `none needed`, the bookmark, and on a failure wrangler's last
    lines without its rows read and written. The repository is public. The steps that printed
    counts before still do, unchanged. Two of them now say more than they did: the tool's
@@ -91,12 +95,7 @@ Four facts shape the change. Each was checked against `main` at `9c7b1a6`:
    in a release's log as it did in `d1-import.yml`'s; and the deploy's reading of D1's
    analytics, which prints the database's rows written over 24 hours, now includes an import's.
 
-6. **One run's import is bounded: `IMPORT_MAX_ROWS`, 100,000 rows written by `ingest.py`'s
-   estimate.** Over it the step refuses before any SQL exists, first on pre-prod. The bound is
-   more than twice the largest bump prepared so far (about 45,000) and less than the whole
-   database (about 120,000): an import that large is not a data bump.
-
-7. **Content changes stay unsupported.** A document is known by its path. A commit that changes
+6. **Content changes stay unsupported.** A document is known by its path. A commit that changes
    the content of a document already imported is skipped by the import and fails the
    comparison, in every environment and every order. Nothing here re-imports or removes a
    document. That was so before; it is now written down and held by a test.
@@ -150,8 +149,9 @@ The steps of a release, with what has changed when it stops after each:
 | after `wrangler deploy`: `verify-deploy`, smoke check, served files | at the commit | at the commit |
 
 **No page changes while the database is ahead**, because of the first fact above. It is held by
-a test (`test_the_worker_reads_no_database_when_it_answers`), so a change that makes the Worker
-read the database fails CI and has to revisit this record.
+a test in `backend/src/test_index.mjs`: it runs the Worker with a `DB` binding that throws on any
+use, asks for each kind of route, and requires the same answers as without the binding. A change
+that makes one of those answers read the database fails CI and has to revisit this record.
 
 **Running the release again converges.** For the same commit: the gate is asked again, `migrate`
 finds none pending, the import finds every document and says `none needed`, and the run goes on.
@@ -223,13 +223,11 @@ with or without this change, because the copy alone exceeds the day.
 
 **How the job fails if an allowance is hit**, in the order the checks come:
 
-1. Over `IMPORT_MAX_ROWS`: the step refuses before any SQL is written and before the bookmark
-   is read. Nothing is touched. Tested.
-2. D1 refusing queries (the Free plan's daily limit): in a pre-prod job the copy fails first, in
+1. D1 refusing queries (the Free plan's daily limit): in a pre-prod job the copy fails first, in
    the tool's `seed`, which empties the twin again and is run whole by the next deploy. In a
    release the first refused query is the import's own `SELECT` or the import itself; either
    way the step fails. Not tested: it cannot be provoked without writing.
-3. An import that starts and does not complete. wrangler 4.151.1 prints, before a file import:
+2. An import that starts and does not complete. wrangler 4.151.1 prints, before a file import:
    "if the execution fails to complete, your DB will return to its original state and you can
    safely retry" (read in its source, and in the logs of this repository's past imports). On
    that statement the next run finds the documents missing and imports them. Cloudflare's
@@ -269,14 +267,21 @@ ADR 0001's decision and is not changed here.
   import; a copy refused for that reason fails the pre-prod job, which is run again. Not
   observed.
 - The live database is no longer built from nothing by a workflow. Its restore is Time Travel
-  (30 days on the paid plan). Rebuilding it from the data files would take a release of a
-  commit whose documents exceed `IMPORT_MAX_ROWS`, so the bound would have to be raised for it,
-  in a reviewed change.
+  (30 days on the paid plan).
+- **An import in parts can leave less in the database than one import of everything.**
+  `ministry.term_id` stays empty (NULL) when a cabinet document and the results of that cycle
+  arrive in different imports, whichever comes first: `ingest.py` fills it only when both are in
+  the same run, and a ministry row already there is not rewritten. No error is raised. This
+  predates this change. Nothing reads that column today, so no page, export or comparison is
+  affected; a later change that joins ministries to terms has to deal with it first.
+  `seat_holding.to_date` and `ended_by` have the same limit: a by-election imported after the
+  general result of its seat does not close the holding that result opened. The country list
+  reads that table, but only who won at the general election, which this does not change.
 - `pending_ok` on a manual pre-prod deploy is left as it was. With the import in the deploy it
   has little left to do, and removing it touches the build and the smoke check; not here.
 - A release of a commit from before this change still runs the step: the workflow file is
   `main`'s, and the step uses only what `backend/d1/ingest.py` has had since 2026-11-02
-  (`--day all`, `--skip-present`, `--max-rows`), which is before `a379796`, the oldest commit a
+  (`--day all`, `--skip-present`), which is before `a379796`, the oldest commit a
   release or a rollback can reach.
 
 ## What the tests show, and what only real runs can show
@@ -284,7 +289,8 @@ ADR 0001's decision and is not changed here.
 Writing this change ran no import, dispatched no workflow, deployed nothing and wrote no
 database.
 
-**Shown by tests that run in CI** (`backend/test_workflows.py`):
+**Shown by tests that run in CI** (`backend/test_workflows.py`, and the last one in
+`backend/src/test_index.mjs`):
 
 - Over the workflow files as parsed: the steps that can write a database are three, by name
   (the copy, the migrations, the import), all in the deploy job; the one wrangler command that
@@ -296,21 +302,26 @@ database.
 - The gate comes before every step that can write, cannot be skipped by a step and is not
   allowed to fail; the migrations and the import have no condition; the import directly follows
   the migrations and precedes the export and the comparison; the import reads the commit's own
-  checkout and the data commit it pins, the whole of it and not one day.
+  checkout and the data commit it pins, the whole of it and not one day. The step that reads the
+  pin is run over a made-up `atlas-source.json` and hands on the repository and commit in it.
 - The import step itself, run as a runner runs it, with the real `ingest.py` over a real
   excerpt of published data and a stand-in for wrangler over local SQLite: it imports the
-  documents that are missing and no other, changes no row that was there, and leaves the
-  database equal, table for table, to one built from nothing; the comparison the deploy runs
+  documents that are missing and no other, changes no row that was there, and, for the documents
+  the test uses (one state's assembly results and one Lok Sabha file, in either order), leaves the
+  database equal, table for table, to one built from nothing. It does not show that for cabinets
+  or by-elections, where it does not always hold (Consequences). The comparison the deploy runs
   next passes; a second and a third run issue no write; the run for the live database differs
   from the run for the twin in the names it was given and in nothing else; it prints no number
-  of its own, and not ingest's plan or wrangler's rows written; an import over the limit, a
-  record that fails validation and nine kinds
-  of unreadable answer each stop it before the command that writes; a failed import fails the
-  job, and the next run finishes it; a changed document and an unlisted document each fail the
+  of its own, and not ingest's plan or wrangler's rows written; a record that fails validation
+  and nine kinds of unreadable answer each stop it before the command that writes; a failed
+  import fails the job, and the next run finishes it; a changed document and an unlisted document each fail the
   comparison.
-- That nothing in `backend/src/` names the database binding.
+- That the Worker, run with a `DB` binding that throws on any use, gives the same answers as
+  without one: the country list, the release notes, the four pages, a data file, a bill PDF, the
+  redirects, a 404 and a path handed to the origin, with and without `site-shell`.
 
-39 ways of breaking these rules were tried on a copy (the import or the migrations made
+39 ways of breaking these rules were tried on a copy, before review changed the tests of the
+pin and of the Worker to run what they check (the import or the migrations made
 conditional, moved, allowed to fail or handed a name; the gate removed or weakened; the answer
 unchecked; a count printed; a second writer added; the Worker reading the database; and so on).
 Each failed at least one test.
