@@ -25,6 +25,19 @@ class PublishedFiles(unittest.TestCase):
             self.assertEqual([p.as_posix() for p in build_site.tracked_files(root)], ['docs/adr/0001-a-decision.md', 'tools/check.py'])
             self.assertEqual([p.as_posix() for p in build_site.published_files(root)], ['tools/check.py'])
 
+    def test_the_switch_declaration_stays_in_the_repository(self):
+        """flags.json names every switch and what it will show, the ones that are off too: the site never serves it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in ('flags.json', 'tools/check.py'):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text('{}', encoding='utf-8')
+            subprocess.run(['git', 'init', '-q', tmp], check=True)
+            subprocess.run(['git', '-C', tmp, 'add', '-A'], check=True)
+            self.assertEqual([p.as_posix() for p in build_site.published_files(root)], ['tools/check.py'])
+        self.assertTrue((build_site.REPO / 'flags.json').is_file(), 'the declaration is at the root of the repository')
+        self.assertNotIn('flags.json', [p.as_posix() for p in build_site.published_files(build_site.REPO)])
+
 
 if __name__ == '__main__':
     unittest.main()

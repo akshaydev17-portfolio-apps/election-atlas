@@ -10,7 +10,7 @@
 //
 // Serves SMOKE_DIST the way the Worker's asset layer does (a directory URL serves
 // its index.html), or the Worker itself with SITE_THEMES_DIR, and opens the
-// country list and the national, state, MP and MLA pages in a real browser. Each page must
+// country list, the release notes and the national, state, MP and MLA pages in a real browser. Each page must
 // draw its content with zero console errors, no uncaught exception and no failed
 // request: a page fetches only the files availability.json lists, so even a
 // missing file never costs a 404.
@@ -130,6 +130,8 @@ async function visit(path, ready, expect) {
 
 const PAGES = [
   ['country list', '/elections/', '.card img[src$=".webp"]', /Election results, by country/],
+  // as built it says there are none; the Worker writes a store's notes into it (shell-contract/flags.test.mjs)
+  ['release notes', '/elections/release-notes/', 'main .log [data-release-notes]', /No release notes yet/],
   ['national, 2024', '/elections/india/?y=2024', '#map path.pc', /Union council of ministers · 2024/],
   ['national, 2024 as it stands', '/elections/india/?y=2024&t=stands', '#map path.pc', /As it stands · \d+ by-election/],
   ['national, 1980 (state level)', '/elections/india/?y=1980', '#map path.stf', /state-level result/],
@@ -416,6 +418,18 @@ test('country list: India\'s card, search by alias, and the page in the address'
    unbound), no theme reaches the page. It must still draw in Classic Light from
    the :where(:root) fallback block, pin no theme, and leave the picker an empty
    element, with no error (the page tests above already cover errors). */
+test('release notes: the link at the foot of the country list opens the page, and its own link leads back', async () => {
+  const { page, problems } = await openPage('/elections/', '.card');
+  await Promise.all([page.waitForNavigation(), page.click('footer.foot a[href="/elections/release-notes/"]')]);
+  assert.equal(new URL(page.url()).pathname, '/elections/release-notes/');
+  assert.equal(await page.$eval('main h1', (el) => el.textContent), 'Release notes');
+  assert.equal(await page.$eval('main .log [data-release-notes]', (el) => el.textContent), 'No release notes yet.');
+  await Promise.all([page.waitForNavigation(), page.click('footer.foot a[href="/elections/"]')]);
+  assert.equal(new URL(page.url()).pathname, '/elections/');
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('no site-shell: the page draws in Classic Light from the fallback block', { skip: !!siteThemes && 'site-shell composes this run' }, async () => {
   const page = await browser.newPage();
   await page.goto(`${origin}/elections/india/?y=2024`, { waitUntil: 'networkidle0' });
@@ -527,6 +541,7 @@ for (const [stored, scheme, expected] of [['slate-light', 'light', 'classic-ligh
 const ATLAS_ROOT = '/elections/';
 const TRAILS = {
   'country list': [],
+  'release notes': ['Election Atlas', 'Release notes'],
   'national, 2024': ['Election Atlas', 'India'],
   'state, Uttar Pradesh 2024': ['Election Atlas', 'India', 'Uttar Pradesh'],
   'MP, Gorakhpur': ['Election Atlas', 'India', 'Uttar Pradesh', 'Gorakhpur'],
@@ -657,6 +672,7 @@ test('site path: the trail leads back up the atlas to the country list', themed,
 test('no site-shell: each page keeps its back link', { skip: !!siteThemes && 'site-shell composes this run' }, async () => {
   for (const [path, ready, text, href] of [
     ['/elections/', '.card', '← Akshay Prabhakant', '/'],
+    ['/elections/release-notes/', 'main .log', '← Election Atlas', '/elections/'],
     ['/elections/india/?y=2024', '#map path.pc', '← Election Atlas', '/elections/'],
     ['/elections/india/state/?s=IN-UP&y=2024', '#map-pc path', '← India', '/elections/india/'],
     ['/elections/india/mp/?s=IN-PB&c=bathinda', '.page', '← State', '/elections/india/state/?s=IN-PB'],
@@ -767,7 +783,7 @@ for (const viewport of [
     const wrong = [];
     for (const theme of PHONE_THEMES) {
       const context = await browser.createBrowserContext();
-      for (const [name, path, ready] of PAGES.filter(([n]) => n !== 'country list')) {
+      for (const [name, path, ready] of PAGES.filter(([n]) => n !== 'country list' && n !== 'release notes')) {
         const hits = await readFooterOverlaps(context, viewport, theme, path, ready);
         const label = theme ? `${name} (${theme})` : name;
         if (hits === null) wrong.push(`${label}: no footer.credits`);

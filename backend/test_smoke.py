@@ -27,6 +27,9 @@ PDF_PATH = 'data/state-legislation/IN-KA/bills/documents/aa-bills.pdf'
 LOGIN = 'https://team.cloudflareaccess.com/cdn-cgi/access/login/preprod.example.com?kid=x'
 TOKEN = {'CF_ACCESS_CLIENT_ID': 'id.access', 'CF_ACCESS_CLIENT_SECRET': 'the-secret'}
 RIBBON_STYLE = '<style data-site-shell>html::before{content:"PRE-PROD"}</style>'
+NO_NOTES = '<p class="none" data-release-notes>No release notes yet.</p>'
+SOME_NOTES = ('<ol class="notes" data-release-notes>\n<li><time datetime="2027-01-20">20 January 2027</time>'
+              '<ul><li>MP pages open for every seat.</li></ul></li>\n</ol>')
 
 
 def page(body='', ribbon=False):
@@ -48,8 +51,9 @@ def healthy(ribbon=False):
         '/elections/india/data/results/ac/IN-UP/2022.json': plain,
         '/work/election-atlas/state/?s=IN-UP&y=2024': (308, {'location': '{base}/elections/india/state/?s=IN-UP&y=2024'}, b''),
         '/elections?page=1': (308, {'location': '{base}/elections/?page=1'}, b''),
-        '/elections/': page(smoke.OPEN_INDIA, ribbon=ribbon),
+        '/elections/': page(smoke.OPEN_INDIA + smoke.NOTES_LINK, ribbon=ribbon),
         '/elections/index.json': plain,
+        '/elections/release-notes/': page(NO_NOTES, ribbon=ribbon),
         '/_site/abcdef012345/site.js': (200, {'content-type': 'text/javascript'}, b'//'),
         f'/elections/india/{PDF_PATH}': (200, {'content-type': 'application/pdf'}, PDF),
     }
@@ -213,13 +217,49 @@ class SmokeTest(unittest.TestCase):
 
     def test_a_country_list_without_india_passes_only_with_pending_ok(self):
         answers = healthy()
-        answers['/elections/'] = page('<p>Not available yet</p>')
+        answers['/elections/'] = page('<p>Not available yet</p>' + smoke.NOTES_LINK)
         d = self.deployment(answers=answers)
         self.assertEqual(self.run_smoke(d.base)[0], 1)
         code, out = self.run_smoke(d.base, '--pending-ok')
         self.assertEqual(code, 0, out)
-        answers['/elections/'] = page('<p>Not available yet</p><article>a card</article>')
+        answers['/elections/'] = page('<p>Not available yet</p><article>a card</article>' + smoke.NOTES_LINK)
         self.assertEqual(self.run_smoke(d.base, '--pending-ok')[0], 1)
+
+    def test_the_release_notes_page_passes_with_notes_and_with_none(self):
+        for body in (NO_NOTES, SOME_NOTES):
+            answers = healthy()
+            answers['/elections/release-notes/'] = page(body)
+            code, out = self.run_smoke(self.deployment(answers=answers).base)
+            self.assertEqual(code, 0, out)
+            self.assertIn('ok   /elections/release-notes/ has one place for its notes', out)
+            self.assertIn('ok   x-site-shell: abcdef012345; app=atlas /elections/release-notes/', out)
+
+    def test_a_release_notes_page_that_is_missing_or_has_no_place_for_notes_fails(self):
+        answers = healthy()
+        del answers['/elections/release-notes/']
+        code, out = self.run_smoke(self.deployment(answers=answers).base)
+        self.assertEqual(code, 1)
+        self.assertIn('FAIL 404 /elections/release-notes/', out)
+        for body, found in (('<p>some other page</p>', 0), (NO_NOTES + SOME_NOTES, 2)):
+            answers = healthy()
+            answers['/elections/release-notes/'] = page(body)
+            code, out = self.run_smoke(self.deployment(answers=answers).base)
+            self.assertEqual(code, 1)
+            self.assertIn(f'FAIL /elections/release-notes/ has one place for its notes — the page has {found}', out)
+
+    def test_a_release_notes_page_site_shell_did_not_compose_fails(self):
+        answers = healthy()
+        answers['/elections/release-notes/'] = (200, {'content-type': 'text/html'}, NO_NOTES.encode())
+        code, out = self.run_smoke(self.deployment(answers=answers).base)
+        self.assertEqual(code, 1)
+        self.assertIn('FAIL x-site-shell: (none) /elections/release-notes/', out)
+
+    def test_a_country_list_that_does_not_link_the_release_notes_fails(self):
+        answers = healthy()
+        answers['/elections/'] = page(smoke.OPEN_INDIA)
+        code, out = self.run_smoke(self.deployment(answers=answers).base)
+        self.assertEqual(code, 1)
+        self.assertIn('FAIL /elections/ links the release notes', out)
 
     def test_a_missing_data_file_fails(self):
         answers = healthy()

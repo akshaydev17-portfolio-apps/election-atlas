@@ -2,7 +2,7 @@
 // Cloudflare account): the atlas Worker (backend/wrangler.jsonc, which serves
 // ../dist) alone or together with a site-shell. Used by contract.test.mjs and,
 // when SITE_THEMES_DIR is set, by smoke.test.mjs.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,6 +18,8 @@ const wrangler = join(frontend, 'node_modules/.bin/wrangler');
 export const APP = join(backend, 'wrangler.jsonc');
 /** Test only: a site-shell whose compose() always rejects. */
 export const THROWING_SHELL = join(here, 'throwing-shell.jsonc');
+/** Test only: the atlas Worker with a switch declaration of the test's own (fixtures/flags-proof.js). */
+const PROOF_WORKER = join(here, 'fixtures/flags-proof.js');
 /** The checkout of akshaydev17-portfolio-apps/site-themes named by SITE_THEMES_DIR, if any. */
 export const siteThemes = process.env.SITE_THEMES_DIR ? resolve(process.env.SITE_THEMES_DIR) : null;
 export const SHELL = siteThemes && join(siteThemes, 'shell/wrangler.jsonc');
@@ -68,22 +70,53 @@ export function shellAssetBase() {
 }
 
 /**
- * The deployed config minus its SHELL binding, written to a scratch file (its
- * relative paths made absolute), so the unbound case can never drift from it.
+ * The deployed config with one thing changed by `change`, written to a scratch
+ * file (its relative paths made absolute), so a test's variant of it can never
+ * drift from what is deployed.
  */
-export function unboundConfig() {
+function variantConfig(name, change) {
   const config = JSON.parse(stripJsonc(readFileSync(APP, 'utf8')));
-  delete config.services;
   config.main = resolve(backend, config.main);
   config.assets.directory = resolve(backend, config.assets.directory);
-  for (const db of config.d1_databases ?? []) db.migrations_dir = resolve(backend, db.migrations_dir);
-  const path = join(scratch, 'unbound.json');
+  for (const part of [config, ...Object.values(config.env ?? {})]) {
+    for (const db of part.d1_databases ?? []) db.migrations_dir = resolve(backend, db.migrations_dir);
+  }
+  change(config);
+  const path = join(scratch, `${name}.json`);
   writeFileSync(path, JSON.stringify(config, null, 2));
   return path;
 }
 
+/** The deployed config minus its SHELL binding. */
+export const unboundConfig = () => variantConfig('unbound', (config) => delete config.services);
+
+/**
+ * The deployed config, every binding of both environments as deployed, running
+ * the test-only Worker that declares the test's own switches in place of
+ * flags.json (fixtures/flags-proof.js).
+ */
+export const proofConfig = () => variantConfig('flags-proof', (config) => (config.main = PROOF_WORKER));
+
 /** `wrangler dev` arguments that run every config's pre-prod environment (env.preprod). */
 export const PREPROD = ['--env', 'preprod'];
+
+// Where every session of this run keeps its local resources.
+const STATE = join(scratch, 'state');
+
+/**
+ * Writes `values` (key to JSON value, or to a string written as it is) into
+ * the local switch store `config` binds as FLAGS, in the environment `extra`
+ * selects (PREPROD), for the sessions of this run. Local workerd only: the
+ * wrangler command is given --local, and no test here holds a token.
+ */
+export function storeLocally(config, values, extra = []) {
+  for (const [key, value] of Object.entries(values)) {
+    const text = typeof value === 'string' ? value : JSON.stringify(value);
+    const run = spawnSync(wrangler, ['kv', 'key', 'put', key, text, '--binding', 'FLAGS', '--local', '--persist-to', STATE, '-c', config, ...extra],
+      { cwd: backend, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' }, encoding: 'utf8' });
+    if (run.status !== 0) throw new Error(`could not write ${key} to the local switch store:\n${run.stdout}${run.stderr}`);
+  }
+}
 
 /**
  * Starts one `wrangler dev` over `configs` (the first is the Worker that
@@ -95,7 +128,7 @@ export const PREPROD = ['--env', 'preprod'];
 export async function startSession(configs, extra = []) {
   const [port, inspector] = [await freePort(), await freePort()];
   const args = ['dev', ...configs.flatMap((c) => ['-c', c]), ...extra, '--ip', '127.0.0.1', '--port', String(port),
-    '--inspector-port', String(inspector), '--persist-to', join(scratch, 'state'), '--log-level', 'info'];
+    '--inspector-port', String(inspector), '--persist-to', STATE, '--log-level', 'info'];
   const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_REGISTRY_PATH: join(scratch, 'registry') };
   const child = spawn(wrangler, args, { cwd: backend, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';

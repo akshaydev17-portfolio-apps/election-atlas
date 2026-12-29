@@ -2,5 +2,9 @@
   "name": "election-atlas-worker",
   "private": true,
   "type": "module",
-  "description": "The Election Atlas Worker; deployed with npx wrangler@4.151.1 (see .github/workflows/deploy.yml)."
+  "description": "The Election Atlas Worker; deployed with npx wrangler@4.151.1 (see .github/workflows/deploy.yml).",
+  "dependencies": {
+    "@openfeature/core": "1.12.0",
+    "@openfeature/server-sdk": "1.23.0"
+  }
 }

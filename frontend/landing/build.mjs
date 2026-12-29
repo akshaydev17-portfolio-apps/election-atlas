@@ -13,16 +13,19 @@
 //   index.json           the search index: name, aliases, slug and page of every country
 //   img/*.webp           each country's picture at 240, 360 and 720 px wide
 //   fonts/newsreader.woff2
+//   release-notes/index.html  the release-notes page with no notes in it; the Worker
+//                        writes the notes in as it serves it (release-notes.mjs)
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { cardsHtml, page, pageCount, searchIndex } from './render.mjs';
 import { pictureOf, rasterise } from './pictures.mjs';
+import { releaseNotesPage } from './release-notes.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Paths of their own under /elections/: no country slug may take one.
-export const RESERVED = new Set(['page', 'cards', 'img', 'fonts', 'index.json', 'index.html']);
+export const RESERVED = new Set(['page', 'cards', 'img', 'fonts', 'release-notes', 'index.json', 'index.html']);
 
 const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
 
@@ -81,6 +84,7 @@ export async function build({ countries: derived, site, outlines = readJson(join
     write(`cards/${n}.json`, JSON.stringify({ html: cardsHtml(countries, n, pictures) }));
   }
   write('index.json', JSON.stringify(searchIndex(countries, aliases)));
+  write('release-notes/index.html', releaseNotesPage({ fallbackCss: css }));
   mkdirSync(join(root, 'fonts'), { recursive: true });
   copyFileSync(join(here, 'fonts/newsreader.woff2'), join(root, 'fonts/newsreader.woff2'));
   return { countries: countries.length, pages, imageBytes: bytes };

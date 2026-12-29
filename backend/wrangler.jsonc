@@ -27,9 +27,10 @@
     // bill PDFs, which it streams from R2, for the old address, which it
     // redirects (308) to /elections/india/, for the country list (/elections/,
     // which serves ?page=N's prerendered page, and /elections and
-    // /elections/page/*, which it redirects to it), and for the four atlas
-    // pages and the list, whose HTML it passes through site-shell for the
-    // shared theme. The pages are listed one by one so every chunk, card file,
+    // /elections/page/*, which it redirects to it), for the release notes
+    // (/elections/release-notes/, which it fills from the switch store), and
+    // for the four atlas pages, the list and the release notes, whose HTML it
+    // passes through site-shell for the shared theme. The pages are listed one by one so every chunk, card file,
     // picture and data file stays free; a query (state/?s=IN-UP&y=2024) still
     // matches, as patterns match the path only.
     "run_worker_first": [
@@ -45,6 +46,9 @@
       "/elections%2f*",
       "/elections/",
       "/elections/page/*",
+      // The release notes: the page as built says there are none; the Worker
+      // writes this environment's notes into it (src/release-notes.js).
+      "/elections/release-notes/",
       "/elections/india/data/state-legislation/*",
       "/work/election-atlas",
       "/work/election-atlas/*",
@@ -55,7 +59,7 @@
     ]
   },
 
-  // The shared site parts (the theme, for now): the five pages' HTML goes
+  // The shared site parts (the theme, for now): the six pages' HTML goes
   // through site-shell's compose() (akshaydev17-portfolio-apps/site-themes, shell/).
   // site-shell must be deployed before this binding is, or this deploy fails.
   // src/index.js fails open: if site-shell is down, the page is served exactly
@@ -72,6 +76,13 @@
       "migrations_dir": "migrations"
     }
   ],
+
+  // The atlas's switch store, a Workers KV namespace: which feature switches
+  // are on, and the release notes the page at /elections/release-notes/ shows.
+  // This id is the live store, election-atlas-flags. src/flags.js reads it
+  // through OpenFeature with the portfolio-app tool's provider; the tool's
+  // `flags` commands are the only thing that writes it. The id is not a secret.
+  "kv_namespaces": [{ "binding": "FLAGS", "id": "d3a0c4ff3fd446e48734f2c4ca9c4e10" }],
 
   "observability": { "enabled": true },
 
@@ -118,7 +129,11 @@
           "database_id": "464df4de-9a51-4a9f-80ed-80996eef6491",
           "migrations_dir": "migrations"
         }
-      ]
+      ],
+
+      // The twin's own switch store, election-atlas-flags-preprod: never the
+      // live one. A switch turned on here shows on pre-prod only.
+      "kv_namespaces": [{ "binding": "FLAGS", "id": "d18f40c4d9ea434f888633ecaeb598c5" }]
     }
   }
 }

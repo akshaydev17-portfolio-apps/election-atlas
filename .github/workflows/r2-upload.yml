@@ -8,10 +8,13 @@ name: Upload bill PDFs to R2
 # environment (backend/worker_config.py). Prints the bucket, the counts, every
 # mismatch, and the files over 25 MiB.
 #
-# A pre-prod run may start from any branch, unlike a pre-prod deploy or import,
-# so the pre-prod bucket can be filled before the first pre-prod deploy: the
-# script writes an object only when its bytes match its manifest's sha256, under
-# its own key, so two branches at the same pinned commit write the same objects.
+# A run starts from main only, for either bucket: the job runs in the GitHub
+# environment `production`, and both GitHub environments (`production` and
+# `preprod`) take jobs from main alone, so GitHub refuses a run started on any
+# other branch before a step of it runs. The pre-prod bucket can still be filled
+# before the first pre-prod deploy, from main. The script writes an object only
+# when its bytes match its manifest's sha256, under its own key, so a second run
+# at the same pinned commit writes the same objects.
 #
 # The job's GitHub environment is `production` for both: it holds the same
 # narrow deploy token as `preprod`, and no job outside deploy.yml may declare

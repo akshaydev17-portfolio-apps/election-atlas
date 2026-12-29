@@ -262,7 +262,7 @@ class TheDeployNeverWritesTheLiveDatabase(unittest.TestCase):
             self.assertNotIn('secrets.', value)
         for step, words in wrangler('ci.yml'):
             self.assertEqual(words[:2], ['deploy', '--dry-run'], step.get('name'))
-        self.assertEqual([tool_action(step) for _, _, step in steps('ci.yml') if tool_action(step)], ['check-env'])
+        self.assertEqual([tool_action(step) for _, _, step in steps('ci.yml') if tool_action(step)], ['check-env', 'flags-check'])
         self.assertEqual(d1('ci.yml'), [])
         calls = {job_name: job for job_name, job in jobs('ci.yml').items() if 'uses' in job}
         self.assertEqual(sorted(calls), ['deploy-preprod'])
@@ -426,8 +426,8 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
                     versions.append(uses.rpartition('@')[2])
                     with self.subTest(workflow=name, uses=uses):
                         # Three numbers: a moving tag (`v1`), a branch and a bare sha are all refused.
-                        self.assertRegex(uses, '^' + re.escape(TOOL) + r'(release-gate|check-env|check-access|seed|migrate|verify-deploy)@v\d+\.\d+\.\d+$')
-        self.assertEqual(len(versions), 11)
+                        self.assertRegex(uses, '^' + re.escape(TOOL) + r'(release-gate|check-env|check-access|seed|migrate|verify-deploy|flags-check)@v\d+\.\d+\.\d+$')
+        self.assertEqual(len(versions), 12)
         self.assertEqual(len(set(versions)), 1, 'every line names the same version')
 
     def test_dependabot_watches_the_actions_the_workflows_use(self):
@@ -447,7 +447,7 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
             return matches(group['patterns']) and not matches(group['exclude-patterns'])
         used = {step['uses'].rpartition('@')[0] for name in ALL for _, _, step in steps(name) if 'uses' in step and not step['uses'].startswith('./')}
         tools = {uses for uses in used if uses.startswith(TOOL)}
-        self.assertEqual(len(tools), 6)
+        self.assertEqual(len(tools), 7)
         self.assertGreaterEqual(len(used - tools), 3)
         cooldown = block['cooldown']
         self.assertEqual(sorted(cooldown), ['default-days', 'exclude'])
@@ -667,6 +667,87 @@ class AMigrationReachesTheLiveDatabaseOnlyThroughTheGate(unittest.TestCase):
                   if tool_action(step) in ('migrate', 'seed') or step.get('name') in writing]
         self.assertEqual(len(writes), 2, 'the migrate step and the import')
         self.assertLess(gate, min(writes))
+
+
+class TheSwitches(unittest.TestCase):
+    """flags.json is checked against the code on every pull request, and no workflow touches a switch store.
+
+    A store is written by the tool's flip command alone, run by hand with the owner's recorded
+    word for a live switch (docs/adr/0004-feature-switches-read-through-openfeature-and-a-public-release-notes-page.md)."""
+
+    @staticmethod
+    def loads_the_worker(step):
+        """Whether the step runs or bundles the Worker's code, and so needs its dependencies."""
+        run = step.get('run', '')
+        return any(word in run for word in ('backend/src/', 'test:landing', 'test:shell', 'test:flags', 'test:smoke', 'test:config', 'deploy'))
+
+    def test_every_pull_request_checks_the_declaration_against_the_code_with_no_token(self):
+        test = jobs('ci.yml')['test']
+        checking = [step for step in test['steps'] if tool_action(step) == 'flags-check']
+        self.assertEqual(len(checking), 1)
+        (step,) = checking
+        # nothing handed to it: it reads the checkout it runs in, and the job holds no secret
+        self.assertEqual(sorted(step), ['name', 'uses'])
+        self.assertNotIn('if', test)
+        self.assertNotIn('environment', test)
+        self.assertLess(index('ci.yml', 'test', lambda s: s.get('uses', '').startswith('actions/setup-node@')),
+                        index('ci.yml', 'test', lambda s: tool_action(s) == 'flags-check'), 'the action needs Node on the PATH')
+        for name in ALL:
+            if name != 'ci.yml':
+                self.assertNotIn('flags-check', [tool_action(s) for _, _, s in steps(name)], name)
+
+    def test_the_shipped_declaration_is_one_the_check_reads(self):
+        declared = json.loads((REPO / 'flags.json').read_text(encoding='utf-8'))
+        self.assertEqual(sorted(declared), ['flags', 'retired', 'version'])
+        self.assertEqual(declared['version'], 1)
+
+    def test_no_workflow_reads_or_writes_a_switch_store(self):
+        for name in ALL:
+            for step, words in wrangler(name):
+                with self.subTest(workflow=name, step=step.get('name')):
+                    self.assertNotEqual(words[:1], ['kv'], 'a wrangler command on a key-value store')
+            for value in given(name):
+                with self.subTest(workflow=name):
+                    self.assertNotRegex(value, r'^flags$|portfolio-app\b.*\bflags\b|\bkv\b', 'the tool\'s flags command, or a key-value store')
+
+    def test_the_tests_and_the_bundle_of_a_pull_request_have_the_workers_dependencies(self):
+        test = jobs('ci.yml')['test']['steps']
+        installs = index('ci.yml', 'test', lambda step: step.get('working-directory') == 'backend' and 'npm ci' in step.get('run', ''))
+        self.assertEqual(commands(test[installs]['run']), [['npm', 'ci', '--ignore-scripts']])
+        loading = [i for i, step in enumerate(test) if self.loads_the_worker(step)]
+        self.assertGreaterEqual(len(loading), 8)
+        self.assertLess(installs, min(loading), test[min(loading)].get('name'))
+        unit = named('ci.yml', 'Worker unit tests')[1]
+        self.assertEqual(commands(unit['run']), [['node', '--experimental-strip-types', '--test', 'backend/src/test_index.mjs', 'backend/src/flags.test.mjs']])
+        in_workerd = [step for step in test if 'test:flags' in step.get('run', '')]
+        self.assertEqual([step['env'] for step in in_workerd], [{'SITE_THEMES_DIR': '${{ github.workspace }}/site-themes'}])
+
+    def test_a_deploy_installs_the_workers_dependencies_before_it_tests_and_bundles_it(self):
+        deploy = jobs('deploy.yml')['deploy']['steps']
+        installs = index('deploy.yml', 'deploy', lambda step: step.get('working-directory') == 'backend' and 'npm ci' in step.get('run', ''))
+        step = deploy[installs]
+        self.assertNotIn('if', step)
+        self.assertNotIn('env', step, 'it is handed no secret')
+        loading = [i for i, other in enumerate(deploy) if 'test:landing' in other.get('run', '')
+                   or any(words[:2] == ['$WRANGLER', 'deploy'] for words in commands(other.get('run', '')))]
+        self.assertEqual(len(loading), 2)
+        self.assertLess(installs, min(loading))
+        # The workflow is main's and the files are the commit's: a commit from before the
+        # Worker had dependencies has no lock file, and the step must not fail on it.
+        with tempfile.TemporaryDirectory() as tmp:
+            stubs, backend = Path(tmp) / 'bin', Path(tmp) / 'backend'
+            stubs.mkdir()
+            backend.mkdir()
+            (stubs / 'npm').write_text('#!/bin/sh\necho "npm $*"\n')
+            (stubs / 'npm').chmod(0o755)
+            env = {'PATH': f"{stubs}:{os.environ['PATH']}"}
+            before = run_step(None, step, env, backend)
+            self.assertEqual((before.returncode, before.stdout), (0, "this commit's Worker has no dependencies to install\n"), before.stderr)
+            (backend / 'package-lock.json').write_text('{}')
+            after = run_step(None, step, env, backend)
+            self.assertEqual((after.returncode, after.stdout), (0, 'npm ci --ignore-scripts\n'), after.stderr)
+            (stubs / 'npm').write_text('#!/bin/sh\nexit 1\n')
+            self.assertEqual(run_step(None, step, env, backend).returncode, 1, 'an install that fails stops the deploy')
 
 
 class TheServiceToken(unittest.TestCase):
