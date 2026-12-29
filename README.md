@@ -23,7 +23,7 @@ at build time as WebP (`frontend/landing/`). The page self-hosts one Newsreader 
 covers Latin Extended-A, so an accented name never pulls a second font file.
 
 The shared site theme comes from site-shell (`akshaydev17-portfolio-apps/site-themes`, `shell/`). The Worker binds
-it as `SHELL` and passes each of the five pages' HTML (the four atlas pages and the country list)
+it as `SHELL` and passes each of the six pages' HTML (the four atlas pages, the country list and the [release notes](#feature-switches-and-the-release-notes))
 through its `compose()`, which adds the theme's boot script and tokens right after
 `<meta charset>`, and fills the `<site-slot name="site-path">` at the top of each page's masthead
 (`frontend/components/SitePath.tsx`, and the country list's header) with the site path: the row of
@@ -54,12 +54,13 @@ history, no bill PDFs and no stored portraits. `CONTEXT.md` defines the terms us
 |---|---|
 | `frontend/` | the pages: Next.js 15 + React 19 + TypeScript, a static export with basePath `/elections/india` (national, `state/`, `mp/`, `mla/`), built the way the other apps on the site build theirs |
 | `frontend/sweep/` | the MP page sweep: every state page and every seat link of a deployment, opened in a browser; the plain client that asks the host for that browser; and the gate probe: whether that client reaches a host's sign-in gate, asked with no token (below, "The MP page sweep") |
-| `frontend/landing/` | the `/elections` country list: its renderer, card pictures, outlines (`outlines.json`, keyed by ISO code), search aliases and font; `backend/build_site.py --db` runs it over the countries `backend/d1/countries.py` derives from D1 |
+| `frontend/landing/` | the `/elections` country list: its renderer, card pictures, outlines (`outlines.json`, keyed by ISO code), search aliases and font; and the release-notes page as built, with no notes in it; `backend/build_site.py --db` runs it over the countries `backend/d1/countries.py` derives from D1 |
 | `data/` | data the pages read that is not in D1: geometry, regions, parties, MPLADS, Sansad records, member directory, bill indexes, `manifest.json`, `availability.json` |
 | `countries/IN/` | everything India-specific: `sources.json` (the publisher registry and each election's source and cross-check), `harvest/` (the harvesters, `countries/IN/harvest/README.md`), `inputs/` (import inputs) and `tests/` |
 | `harvest/` | country-neutral harvest code: fetch-and-hash plumbing, the registry reader and the per-record gate `harvest/validate.py`; `politefetch.py`, the requests of the scheduled Harvesters (one at a time per host, 1.5 s apart, a request retried 3 times when it got no complete answer or 408, 429 or 5xx, which can pass, and not when the host refused it, as with 403 or 404, so as not to press a host that said no; a host left alone after five failed requests in a row, under the one client string of `config.json`); and `probe.py`, which asks sansad.in and the MPLADS portal twelve things and says whether each answered as expected, had nothing published yet or failed |
 | `tools/` | the repo-wide gates and builders: the provenance gate and its negative tests, `build-availability.py` (`tools/README.md`) |
 | `backend/` | the Cloudflare Worker, its D1 schema, import and export, and the deploy checks |
+| `flags.json` | the feature switches the atlas declares (none yet); not published. See [Feature switches and the release notes](#feature-switches-and-the-release-notes) |
 | `docs/` | decision records (not published) |
 | `.design/` | design notes (not published) |
 
@@ -100,6 +101,7 @@ Access app covers that whole hostname, so nothing there is public. The twin is `
 | other addresses | `workers.dev` | none |
 | D1 database | `election-atlas` | `election-atlas-preprod`, replaced by a copy of the live one on every pre-prod deploy |
 | R2 bucket | `election-atlas-docs` | `election-atlas-docs-preprod` |
+| switch store (Workers KV, bound as `FLAGS`) | `election-atlas-flags` | `election-atlas-flags-preprod` |
 | site-shell | `site-shell` | `site-shell-preprod`, which marks every page with a PRE-PROD ribbon |
 | GitHub environment | `production` | `preprod` |
 
@@ -112,7 +114,7 @@ The names are the live ones plus `-preprod`, and before any workflow touches a d
 bucket, or deploys, it runs `portfolio-app check-env`
 (`akshaydev17-portfolio-apps/my-skills-package`), which refuses the config if the twin
 could reach anything live: a route off the pre-prod host or on a path the live Worker does not
-have, a public address, a cron, or the live database, bucket or site-shell. The workflows read
+have, a public address, a cron, or the live database, bucket, site-shell or switch store. The workflows read
 each environment's database and bucket names from the config (`backend/worker_config.py`) and
 never write one in a step. `docs/adr/0001-pre-prod-twin-on-the-shared-pre-prod-host.md` records the decisions, what
 the tests show and what only the first real runs can;
@@ -448,14 +450,78 @@ Cloudflare documents); checks that a page is handed what the host answered, that
 which is not a read is withheld and counted, and that nothing is sent once the sweep has stopped; and runs the gate probe against the same. CI runs it
 on every pull request.
 
+## Feature switches and the release notes
+
+A feature can be merged and released switched off, looked at on pre-prod switched on, and turned
+on for visitors later, by the owner's word. The pieces, all from the `portfolio-app` tool
+(`akshaydev17-portfolio-apps/my-skills-package`, its README, "Feature switches"):
+
+| piece | where | what |
+|---|---|---|
+| the declaration | `flags.json`, at the repository's root | every switch the atlas has: its description, the line a visitor reads once it is on (`release_note`), and the switches it depends on. **It declares none today**: nothing in the atlas is behind a switch yet |
+| the stores | Workers KV, bound as `FLAGS` in `backend/wrangler.jsonc` | whether each switch is on. `election-atlas-flags` for the live Worker, `election-atlas-flags-preprod` for the twin; each Worker is bound to its own and never the other's. No switch state is kept in D1 or in a file |
+| the reader | `backend/src/flags.js` and `backend/src/flags-provider.mjs` | the Worker asks OpenFeature (`@openfeature/server-sdk`); the provider behind it is the tool's, copied as the tool ships it and never edited (a test holds its bytes) |
+| the page | `/elections/release-notes/`, linked from the foot of the country list | the approved notes of each release and the line of each feature that is on, newest first |
+
+**Reading a switch.** In the Worker, with the name written out as a literal:
+
+```js
+import { switches } from "./flags.js";
+
+if (await switches(env).client.getBooleanValue("a-declared-switch", false)) { /* the new side */ }
+```
+
+A switch reads as on only when this build's `flags.json` declares it, the store holds it as on,
+and every switch it depends on reads as on too. In every other case it reads as off, whatever
+default the call passes: not declared, not stored, stored as off, held off by a dependency, no
+store bound. When the store cannot be reached, the answer is the last state that running copy of
+the Worker read, and all off if it has read none. The provider's header lists every case.
+A flip shows within a minute or two (the reader lets Cloudflare cache a read for 30 seconds and
+reuses its own for 5); that delay has not been measured here.
+
+**Adding a switch.** Declare it in `flags.json` and read it, in the same pull request. `ci.yml`
+runs the tool's `flags check` on every pull request and refuses a malformed entry, a dependency
+that is not declared or that makes a cycle, a switch the code reads but does not declare, and a
+declared switch nothing reads. The check finds a read by its text, so a call written inside a
+comment counts as one; it skips test files and `fixtures/` directories.
+
+**Turning a switch** is the tool's `flags on` and `flags off`, run by hand against one
+environment's store; no workflow here reads or writes a store (`backend/test_workflows.py` holds
+that). Turning a switch on in live needs the owner's recorded word, like a release.
+
+**The release-notes page** is public, like the rest of the atlas, and sits under the atlas's own
+path: no route was added. The page is built with the line "No release notes yet."
+(`frontend/landing/release-notes.mjs`). For each request the Worker asks the provider for the
+notes and writes them into the page in place of that line (`backend/src/release-notes.js`),
+then passes the page through site-shell like the others. It shows only what the provider
+returns: a release's approved notes, and a feature's line only while its switch reads as on in
+that Worker. **A switch that is off appears nowhere on the page or in its data: not its name,
+not its description, not its note.** No switch is named at all, on or off. With no store, a
+store that cannot be read, or nothing recorded yet, the page is served as built. Pre-prod's page
+shows pre-prod's notes, behind pre-prod's sign-in. `flags.json` itself is not published
+(`backend/build_site.py`).
+
+The notes reach a store through the tool's `flags release`, run after a release with the lines
+the owner approved; until the first one is recorded, the live page says there are none.
+
+**What the tests show.** `backend/src/flags.test.mjs` runs the Worker with the real OpenFeature
+SDK and a stand-in store. `frontend/shell-contract/flags.test.mjs` runs it in local workerd with
+the deployed config's bindings over a local key-value store and the real site-shell: once as
+deployed, and once handed switches that exist only for the test
+(`frontend/shell-contract/fixtures/`), since `flags.json` has none. Neither reaches Cloudflare.
+**Only the first pre-prod deploy shows** that the deploy token may deploy a Worker bound to a
+store, that the two ids in the config are the stores of those names, that the deployed Worker
+starts with the SDK, and how long a flip takes. `docs/adr/0004-feature-switches-read-through-openfeature-and-a-public-release-notes-page.md`
+records the decisions and the full list.
+
 ## Workflows (GitHub Actions, environments `preprod` and `production`)
 
 | workflow | trigger | does |
 |---|---|---|
-| `ci.yml` | pull request, push | gate tests, Worker tests, `check-env` over the Worker config and the config as wrangler resolves it for each environment, the deploy helpers' tests (the smoke check against a stand-in deployment, which files the site publishes, and what the workflows may do to each database), the full JSON → D1 → JSON round trip in a local SQLite, migration 0003 and every later one over a copy of the import as D1 held it before (India's export, byte for byte, before and after), India's card from that import against its pinned figures, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site, the MP page sweep over it: every state page and all 543 seat links, with the plain client asking, and five states again with the browser asking, and, on a pull request that changes the sweep or a workflow, what the runner is answered with no token, which fails nothing: the gate probe of pre-prod, and four states of the live site swept both ways), the Worker with `akshaydev17-portfolio-apps/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, the pre-prod twin with the pre-prod site-shell, then the browser smoke again through it), and a dry-run bundle of both environments; the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below for `preprod`, with the merge commit, and for nothing else |
+| `ci.yml` | pull request, push | gate tests, Worker tests, the tool's `flags check` over `flags.json` and the code, `check-env` over the Worker config and the config as wrangler resolves it for each environment, the deploy helpers' tests (the smoke check against a stand-in deployment, which files the site publishes, and what the workflows may do to each database), the full JSON → D1 → JSON round trip in a local SQLite, migration 0003 and every later one over a copy of the import as D1 held it before (India's export, byte for byte, before and after), India's card from that import against its pinned figures, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site, the MP page sweep over it: every state page and all 543 seat links, with the plain client asking, and five states again with the browser asking, and, on a pull request that changes the sweep or a workflow, what the runner is answered with no token, which fails nothing: the gate probe of pre-prod, and four states of the live site swept both ways), the Worker with `akshaydev17-portfolio-apps/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, the pre-prod twin with the pre-prod site-shell, the switch store and the release-notes page over a local key-value store, then the browser smoke again through it), and a dry-run bundle of both environments; the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below for `preprod`, with the merge commit, and for nothing else |
 | `r2-upload.yml` | manual, `environment` = `preprod` or `production` | uploads every manifest-listed PDF of the pinned commit to that environment's bucket, verifying sha256 before and after |
 | `d1-import.yml` | manual, `environment` = `preprod` or `production`, `day` = 1 or 2 | writes that environment's database, and is the only workflow that writes the live one: prints the Time Travel bookmark to restore to, applies outstanding migrations (the tool's `migrate` step; for `preprod`, on a fresh copy of the live database when one is pending), then imports one day (1: assembly, cabinets, by-elections; 2: Lok Sabha), printing D1's rows written, and has D1 check its own foreign keys. With every document already in D1 it applies the migrations and imports nothing. `preprod` runs from main only, and what it imports is lost at the next pre-prod deploy. With `production`, a run that would apply a migration must first pass the release gate (below), so it is refused from a branch and from main until pre-prod is running the commit |
-| `deploy.yml` | for `preprod`: automatically after a passing push to main, and by hand on main (the only environment a manual run offers). For `production`: only when `release.yml` calls it | checks out the one commit it was given. For `production` only, first asks the release gate, before any file of that commit is run. For `preprod` only, replaces `election-atlas-preprod` with a copy of the live database (the tool's `seed` step), then applies the migrations that copy does not have (`migrate`). Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py`: the pages, the old address's redirect, the country list, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read from the environment's database in D1's own numbers (`backend/d1/rows_read.py`; the copy's read of the live database is not in them). For `preprod` only, it then sweeps every state page and every MP page of the deployment in a browser, whose requests to the host the sweep's plain client asks (`frontend/sweep/mp-pages.mjs`, above), and writes what the pages show to the job summary; a failed sweep fails the job, and the release gate then refuses the commit. It reads the live database and never writes it. Both run from main only; `preprod` takes only the commit the run was started on, and refuses to start without the Access service token its smoke check and sweep need |
+| `deploy.yml` | for `preprod`: automatically after a passing push to main, and by hand on main (the only environment a manual run offers). For `production`: only when `release.yml` calls it | checks out the one commit it was given. For `production` only, first asks the release gate, before any file of that commit is run. For `preprod` only, replaces `election-atlas-preprod` with a copy of the live database (the tool's `seed` step), then applies the migrations that copy does not have (`migrate`). Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py`: the pages, the old address's redirect, the country list, the release notes, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read from the environment's database in D1's own numbers (`backend/d1/rows_read.py`; the copy's read of the live database is not in them). For `preprod` only, it then sweeps every state page and every MP page of the deployment in a browser, whose requests to the host the sweep's plain client asks (`frontend/sweep/mp-pages.mjs`, above), and writes what the pages show to the job summary; a failed sweep fails the job, and the release gate then refuses the commit. It reads the live database and never writes it. Both run from main only; `preprod` takes only the commit the run was started on, and refuses to start without the Access service token its smoke check and sweep need |
 | `release.yml` | manual, `sha` = the full commit pre-prod is running | calls `deploy.yml` with `production` and that commit: the release gate, then the live deploy of exactly that commit. See [Releases](#releases) |
 | `harvest-probe.yml` | manual, no inputs | runs `harvest/probe.py` on a GitHub runner: twelve requests to sansad.in and the MPLADS portal through `harvest/politefetch.py`, and one to Cloudflare's trace page for the country the runner's requests leave from. Prints each answer's status, size, time and whether its fields are there, then one table of the twelve; an empty list is "nothing published for this yet" and fails nothing. Fails when a request fails, lacks its fields or is not attempted because of a failure, naming the host and status. Ends itself, table printed, before the job's time limit. No secret, no GitHub environment; it writes nothing |
 
@@ -523,9 +589,11 @@ gh workflow run release.yml --repo akshaydev17-portfolio-apps/election-atlas --r
 The commit to give is the one the merge's pre-prod job ended on: its step "Cloudflare must say
 the Worker is running this commit" prints `preprod is running <sha>`, and
 `portfolio-app status --env preprod`, run in a checkout of this repository, reads it from
-Cloudflare. Releases are cut when that pre-prod job is green and, for a change a visitor can see,
-after the change has been looked at on `https://preprod.akshayprabhakant.com/elections/`, signed
-in. No workflow checks that someone looked.
+Cloudflare. A release is run only on the owner's explicit word for that release. A green
+pre-prod job is not that word, and neither is the word given for an earlier release. For a change
+a visitor can see, the word comes after the change has been looked at on
+`https://preprod.akshayprabhakant.com/elections/`, signed in. No workflow checks either: the
+gate below asks GitHub and Cloudflare, never whether the word was given.
 
 What the run checks, in this order, stopping at the first that fails:
 
@@ -548,7 +616,8 @@ was. From step 4 on the new version is live even if step 5 then fails: the run g
 the way back is the rollback below. A release does not migrate and does not import (see the
 order above for a commit that carries a migration).
 
-**Rollback.** The live Worker goes back to the version a past release deployed from a commit.
+**Rollback.** A live release that turns out broken is rolled back at once, without waiting for
+anyone's word, and the owner is told after. The live Worker goes back to the version a past release deployed from a commit.
 Run it in a checkout of this repository, first without `--apply`, which prints the plan and
 changes nothing:
 
@@ -596,7 +665,8 @@ portfolio-app rollback --env preprod --to <full sha of the merge commit, main's 
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 python3 -m unittest discover -s backend/d1 -p 'test_*.py'
 python3 -m unittest discover -s backend -p 'test_*.py'   # the smoke check, environment names, published files, workflow rules (needs PyYAML, from requirements.txt)
-node --experimental-strip-types --test backend/src/test_index.mjs
+npm --prefix backend ci                    # the Worker's dependencies: the OpenFeature SDK
+node --experimental-strip-types --test backend/src/test_index.mjs backend/src/flags.test.mjs
 python3 tools/check_provenance.py data
 
 # the frontend (Node 22)
@@ -614,6 +684,7 @@ npm --prefix frontend run probe:gate -- https://preprod.akshayprabhakant.com   #
 
 # the Worker with the real site-shell, in local workerd (no account), over dist/
 SITE_THEMES_DIR=<site-themes checkout> npm --prefix frontend run test:shell
+SITE_THEMES_DIR=<site-themes checkout> npm --prefix frontend run test:flags   # the switch store and the release-notes page, over a local key-value store
 SITE_THEMES_DIR=<site-themes checkout> CHROME_PATH=<chrome binary> npm --prefix frontend run test:smoke
 ```
 

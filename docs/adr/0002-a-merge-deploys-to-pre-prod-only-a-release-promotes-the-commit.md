@@ -11,8 +11,13 @@ from the design the owner approved on 2026-12-28:
 
 - a merge deploys to pre-prod only;
 - a release promotes the exact commit pre-prod is running to the live site;
-- releases are cut when the gate is green and, for a change a visitor can see, after the change
-  has been looked at on pre-prod; the owner can stop any release.
+- a release is run only on the owner's explicit word for that release, given once the gate is
+  green and, for a change a visitor can see, after the change has been looked at on pre-prod.
+  (Corrected on 2026-12-29. This line first read "releases are cut when the gate is green and,
+  for a change a visitor can see, after the change has been looked at on pre-prod; the owner can
+  stop any release", which let a release go ahead with no word from the owner. The owner's rule
+  since 2026-12-29: a release to the live site runs only on the owner's explicit word for that
+  release, and a broken live release is rolled back at once and reported after.)
 
 Four facts shape the change:
 
@@ -120,7 +125,8 @@ Enforced, by a step that fails the run:
 
 A documented order, which nothing enforces:
 
-- That someone looked at a visible change on pre-prod before releasing it.
+- That the owner gave the word for this release, and that a visible change was looked at on
+  pre-prod before it.
 - That a data bump's `production` import runs from its branch before the merge. Between that
   import and the bump's release the live database holds documents the older pin does not list,
   so a pre-prod deploy or a release of any commit with the older pin fails at the export's diff,

@@ -331,6 +331,20 @@ jobs:
           python3 backend/build_site.py --out dist --data-from exported --db d1.sqlite \
             --complete-against atlas-source/work/election-atlas/data $PENDING_OK
 
+      # The Worker's own dependencies (the OpenFeature SDK its switch reader
+      # uses): the country list's tests below load the Worker, and wrangler
+      # bundles them into it. This workflow is main's, run over the commit's
+      # files: a commit from before the Worker had dependencies has no lock
+      # file here and nothing to install.
+      - name: Install the Worker's dependencies
+        working-directory: backend
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --ignore-scripts
+          else
+            echo "this commit's Worker has no dependencies to install"
+          fi
+
       - name: The country list's tests, over the assembled site
         working-directory: frontend
         env:

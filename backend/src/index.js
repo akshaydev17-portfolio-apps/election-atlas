@@ -37,7 +37,17 @@
 //     The cards, search index, pictures and font under /elections/ stay plain
 //     static assets.
 //
-//   /elections/india/, state/, mp/, mla/ (the four pages), and /elections/
+//   /elections/release-notes/
+//     The atlas's release notes, for visitors. The page as built says there are
+//     none yet; the notes the switch store holds for visitors are written into
+//     it here (release-notes.js), read through the tool's provider (flags.js).
+//     They are the approved lines of each release and the line of each feature
+//     whose switch is on in this environment: a switch that is off never
+//     appears, and no switch is named. A store that cannot be read gives the
+//     page as built.
+//
+//   /elections/india/, state/, mp/, mla/ (the four pages), /elections/ and
+//   /elections/release-notes/
 //     Served from the assets, then passed through site-shell's compose() (the
 //     SHELL service binding, akshaydev17-portfolio-apps/site-themes shell/), which adds the
 //     shared site theme to the page's <head> as it streams out and fills a
@@ -48,6 +58,8 @@
 //     files the composed page links live at /_site/*, which is routed to
 //     site-shell itself, not to this Worker.
 
+import { switches } from "./flags.js";
+import { NOTES_PATH, withNotes } from "./release-notes.js";
 import { tailFiles, tailFor, tailQuery, withTail } from "./sitepath.js";
 
 const ATLAS_ROOT = "/elections/india/";
@@ -57,23 +69,36 @@ const LIST_PAGES = `${LIST_ROOT}page/`;
 const DOCS_PREFIX = `${ATLAS_ROOT}data/state-legislation/`;
 const PREFIXES = [LIST_ROOT.slice(0, -1), OLD_ROOT];
 
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    if (notOurs(url.pathname)) return fetch(request);
-    const moved = movedTo(url);
-    if (moved) return Response.redirect(moved, 308);
-    if (url.pathname.startsWith(DOCS_PREFIX) && url.pathname.endsWith(".pdf")) {
-      return servePdf(request, env, url);
-    }
-    if (url.pathname === LIST_ROOT) {
-      const [res, refetch] = await listPage(request, env, url);
-      return withShell(res, env, refetch, "atlas", (page) => page);
-    }
-    const page = () => env.ASSETS.fetch(request);
-    return withShell(await page(), env, page, "atlas", (res) => withCrumbs(res, env, url));
-  },
-};
+/**
+ * The Worker, reading the switches `file` declares. The deployed Worker is
+ * given none and reads this build's flags.json (flags.js); a test hands it a
+ * declaration of its own, so a switch that exists only for a test never ships.
+ */
+export function atlasWorker(file) {
+  return {
+    async fetch(request, env) {
+      const url = new URL(request.url);
+      if (notOurs(url.pathname)) return fetch(request);
+      const moved = movedTo(url);
+      if (moved) return Response.redirect(moved, 308);
+      if (url.pathname.startsWith(DOCS_PREFIX) && url.pathname.endsWith(".pdf")) {
+        return servePdf(request, env, url);
+      }
+      if (url.pathname === LIST_ROOT) {
+        const [res, refetch] = await listPage(request, env, url);
+        return withShell(res, env, refetch, "atlas", (page) => page);
+      }
+      if (url.pathname === NOTES_PATH) {
+        const page = () => notesPage(request, env, file);
+        return withShell(await page(), env, page, "atlas", (res) => res);
+      }
+      const page = () => env.ASSETS.fetch(request);
+      return withShell(await page(), env, page, "atlas", (res) => withCrumbs(res, env, url));
+    },
+  };
+}
+
+export default atlasWorker();
 
 /**
  * Whether a path only shares the text of a prefix (/electionsfoo,
@@ -104,6 +129,28 @@ async function listPage(request, env, url) {
   }
   const fetch1 = asset(LIST_ROOT);
   return [await fetch1(), fetch1];
+}
+
+/**
+ * The release-notes page with this environment's notes written into it. The
+ * page is one file and the notes change without a deploy, so the answer carries
+ * no validator: a browser must never revalidate it into a 304 on the file's
+ * own etag. When the notes cannot be read the page is served as built, which
+ * says there are none.
+ */
+async function notesPage(request, env, file) {
+  const res = await env.ASSETS.fetch(request);
+  const type = res.headers.get("content-type") || "";
+  if (res.status !== 200 || !type.startsWith("text/html")) return res;
+  let notes = null;
+  try {
+    notes = await switches(env, file).provider.releaseNotes();
+  } catch (err) {
+    console.error("release notes: could not be read, serving the page as built:", String(err));
+  }
+  const headers = new Headers(res.headers);
+  for (const name of ["content-length", "etag", "last-modified"]) headers.delete(name);
+  return new Response(withNotes(await res.text(), notes), { status: res.status, statusText: res.statusText, headers });
 }
 
 /**

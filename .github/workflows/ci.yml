@@ -1,6 +1,7 @@
 name: CI
 
 # On every pull request and push: the provenance gate and its negative tests, the
+# feature switches' declaration (flags.json) against the code that reads them, the
 # tool and Worker unit tests, the full JSON -> D1 -> JSON round trip in a local
 # SQLite built from the migrations, migration 0003 and every later one over a
 # copy of the import as D1 held it before (India's export must not change by a byte), the Next.js frontend (type-checked build,
@@ -9,7 +10,8 @@ name: CI
 # the /elections country list derived from that D1 and its tests,
 # and the Worker with the real site-shell in local workerd (contract and the
 # browser smoke again, composed; the pre-prod twin with the pre-prod site-shell
-# too), and the Worker config's pre-prod environment (it must share nothing
+# too; the switch store and the release-notes page over a local key-value
+# store), and the Worker config's pre-prod environment (it must share nothing
 # with the live Worker). The tests need no Cloudflare
 # access. A pull request that changes the sweep or a workflow also prints what a
 # runner is answered, with no token: whether the sweep's plain client reaches
@@ -81,6 +83,14 @@ jobs:
             /elections
             /work/election-atlas
 
+      # flags.json declares every feature switch the atlas has. Refused here: a
+      # malformed entry, a dependency that is not declared or that makes a
+      # cycle, a switch the code reads through OpenFeature but does not declare,
+      # and a declared switch no code reads. The check reads the repository's
+      # tracked files only; it needs no token and asks no store anything.
+      - name: Every feature switch is declared, and every declared switch is read (portfolio-app flags check)
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/flags-check@v2.0.0
+
       # The deploy's own helpers: the smoke check against a stand-in deployment
       # (it must fail on each thing broken, and never send the sign-in gate's
       # service token to another host), the names each environment's steps use,
@@ -92,8 +102,19 @@ jobs:
       - name: D1 tests (schema CHECKs, ingest refusals, checker over D1, round trip)
         run: python3 -m unittest discover -s backend/d1 -p 'test_*.py' -v
 
+      # The Worker's two dependencies: the OpenFeature SDK its switch reader
+      # uses. The Worker tests, the country list's tests, local workerd and the
+      # bundle below all load the Worker, so all need them.
+      - name: Worker — install
+        working-directory: backend
+        run: npm ci --ignore-scripts
+
+      # test_index: the Worker's routes. flags.test: a switch read through
+      # OpenFeature from a stand-in store (on, off, held off by a dependency,
+      # the store unreachable), and the release-notes page, which must show
+      # nothing of a switch that is off.
       - name: Worker unit tests
-        run: node --experimental-strip-types --test backend/src/test_index.mjs
+        run: node --experimental-strip-types --test backend/src/test_index.mjs backend/src/flags.test.mjs
 
       - name: Frontend — install
         working-directory: frontend
@@ -180,7 +201,7 @@ jobs:
         working-directory: frontend
         run: npm run test:lib
 
-      # The country list and the national, state, MP and MLA pages in Chrome over
+      # The country list, the release notes and the national, state, MP and MLA pages in Chrome over
       # the assembled site: each
       # must draw with zero console errors and no failed request.
       - name: Frontend — browser smoke
@@ -228,6 +249,18 @@ jobs:
         env:
           SITE_THEMES_DIR: ${{ github.workspace }}/site-themes
         run: npm run test:shell
+
+      # The switch store and the release-notes page, in the same local workerd:
+      # the deployed config's FLAGS binding over a local key-value store the
+      # test fills. The Worker as deployed, whose flags.json declares no switch;
+      # then the same Worker handed switches that exist only for the test, read
+      # through OpenFeature in workerd, with the pre-prod twin reading its own
+      # store and a switch that is off appearing nowhere on the page.
+      - name: Frontend — switch store and release notes, in local workerd
+        working-directory: frontend
+        env:
+          SITE_THEMES_DIR: ${{ github.workspace }}/site-themes
+        run: npm run test:flags
 
       - name: Frontend — browser smoke through the Worker and site-shell
         working-directory: frontend

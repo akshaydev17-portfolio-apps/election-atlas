@@ -47,6 +47,8 @@ export const searchIndex = (countries, aliases = {}) =>
   countries.map((c, i) => ({ n: c.name, a: aliases[c.code] ?? [], s: c.slug, p: Math.floor(i / PAGE_SIZE) + 1 }));
 
 export const countryHref = (c) => `${ROOT}${c.slug}/`;
+/** The atlas's release notes (release-notes.mjs), linked from the foot of every page of the list. */
+export const NOTES_HREF = `${ROOT}release-notes/`;
 
 /** "Page 2 of 3 · countries 11–20 of 25, A to Z" */
 export function whereLine(n, pages, total) {
@@ -438,7 +440,7 @@ ${CSS.trim()}</style>
 ${list}
 </section>
 </main>
-<footer class="foot"><a href="/">← Akshay Prabhakant</a>${credits(countries, pictures)}</footer>
+<footer class="foot"><a href="/">← Akshay Prabhakant</a><a href="${NOTES_HREF}">Release notes</a>${credits(countries, pictures)}</footer>
 ${total ? `<script type="module">${CLIENT.trim()}</script>
 ` : ''}</body>
 </html>

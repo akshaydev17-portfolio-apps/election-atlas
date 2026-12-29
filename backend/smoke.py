@@ -13,12 +13,15 @@ The same requests against either deployment. Each line is one of them:
   4. /elections answers 308 to /elections/, the country list lists India (or, with
      --pending-ok, says "Not available yet" and lists no country), and its search
      index answers;
-  5. the five pages are composed by site-shell (the x-site-shell header), and by the
+  5. the country list links the release notes, and that page answers 200 with one
+     place for its notes: the notes themselves, or the line that says there are none
+     (which ones is the switch store's to say, not this check's);
+  6. the six pages are composed by site-shell (the x-site-shell header), and by the
      right one: with --shell preprod every page carries the PRE-PROD ribbon
      site-shell-preprod adds, with --shell live none does;
-  6. the picker script a page links under /_site/ answers on --site (default: the
+  7. the picker script a page links under /_site/ answers on --site (default: the
      base URL), where that path is site-shell's;
-  7. one bill PDF, the smallest the committed bill manifests list, comes back from the
+  8. one bill PDF, the smallest the committed bill manifests list, comes back from the
      R2 bucket byte for byte (its sha256 is the manifest's).
 
 The pre-prod host is behind one Cloudflare Access app. With CF_ACCESS_CLIENT_ID and
@@ -50,6 +53,11 @@ FILES = ['', 'data/manifest.json', 'data/availability.json', 'data/results/ac/IN
          'state/', 'mp/', 'mla/']
 PAGES = ['', 'state/', 'mp/', 'mla/']
 OPEN_INDIA = '<a class="btn" href="/elections/india/">Open India</a>'
+NOTES = '/elections/release-notes/'
+NOTES_LINK = f'<a href="{NOTES}">Release notes</a>'
+# The one element of the release-notes page that holds its notes: the list the Worker
+# writes, or the line the page is built with (backend/src/release-notes.js).
+NOTES_PLACE = re.compile(r'<(?:ol class="notes"|p class="none") data-release-notes>')
 # What site-shell-preprod adds to every page it composes (site-themes, shell/preprod.ts).
 RIBBON = re.compile(r'<style data-site-shell>[^<]*PRE-PROD')
 PICKER = re.compile(r'"(/_site/[0-9a-f]{12}/site\.js)"')
@@ -194,7 +202,14 @@ class Smoke:
             pending = pending_ok and 'Not available yet' in html and '<article' not in html
             self.check(OPEN_INDIA in html or pending, f'{LIST} lists India' if OPEN_INDIA in html else f'{LIST} lists no country yet',
                        'the country list has no "Open India" card')
+            self.check(NOTES_LINK in html, f'{LIST} links the release notes', f'the country list has no link to {NOTES}')
         self.expect_status(f'{LIST}index.json')
+
+        notes = self.expect_status(NOTES)
+        pages[NOTES] = notes
+        if notes.status == 200:
+            places = len(NOTES_PLACE.findall(notes.text))
+            self.check(places == 1, f'{NOTES} has one place for its notes', f'the page has {places}')
 
         for path, res in pages.items():
             if res.status != 200:

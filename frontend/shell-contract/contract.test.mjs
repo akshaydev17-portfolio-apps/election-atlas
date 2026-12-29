@@ -223,11 +223,11 @@ test('pre-prod: the twin from env.preprod is composed by site-shell-preprod and 
   // refuses the other.
   for (const [s, shell, line] of [[pre, 'preprod', 'carries PRE-PROD ribbon'], [live, 'live', 'has no PRE-PROD ribbon']]) {
     const right = smoke(s.origin, shell);
-    assert.equal(right.ok.filter((l) => l.endsWith(line)).length, 5, `--shell ${shell}: the five pages\n${right.out}`);
+    assert.equal(right.ok.filter((l) => l.endsWith(line)).length, 6, `--shell ${shell}: the six pages\n${right.out}`);
     assert.equal(right.failed.length, NOT_LOCAL.length, right.out);
     NOT_LOCAL.forEach((re, i) => assert.match(right.failed[i], re, right.out));
     const wrong = smoke(s.origin, shell === 'preprod' ? 'live' : 'preprod');
-    assert.equal(wrong.failed.filter((l) => /PRE-PROD ribbon — composed by /.test(l)).length, 5, wrong.out);
+    assert.equal(wrong.failed.filter((l) => /PRE-PROD ribbon — composed by /.test(l)).length, 6, wrong.out);
   }
 });
 

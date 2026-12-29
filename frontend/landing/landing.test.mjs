@@ -16,12 +16,14 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  NONE_YET, PAGE_SIZE, ROOT, card, cardsHtml, countryHref, credits, page, pageCount, pageFromQuery, pageHref, pageSlice,
+  NONE_YET, NOTES_HREF, PAGE_SIZE, ROOT, card, cardsHtml, countryHref, credits, page, pageCount, pageFromQuery, pageHref, pageSlice,
   pagerLinks, regimeDialog, regimePill, searchIndex, whereLine, CSS, TIER_CSS,
 } from './render.mjs';
+import { NOTES_TAIL, releaseNotesPage } from './release-notes.mjs';
 import { RESERVED, aToZ, build, checkCountries, fallbackCss } from './build.mjs';
 import { MAP_ONLY, RESULT_MAPS, flagShapeSvg, pictureOf, rasterise } from './pictures.mjs';
 import { listPageNumber } from '../../backend/src/index.js';
+import { NOTES_PATH, NO_NOTES, withNotes } from '../../backend/src/release-notes.js';
 import { NATION_REGIMES, REGIME_TIERS, VDEM, regimePillText } from '../lib/regime.ts';
 import { ICON } from '../lib/icon.ts';
 
@@ -270,6 +272,49 @@ test('page 2 of the list is its own page, with its own cards, title and canonica
   assert.match(html, /<p class="count">13 countries, 10 per page\.<\/p>/);
 });
 
+// ── the release notes ───────────────────────────────────────────────────
+
+test('every page of the list links the release notes from its foot, and the cards a pager swaps in do not', () => {
+  const list = several(Object.keys(NAMES));
+  assert.equal(NOTES_HREF, NOTES_PATH, 'the link is the address the Worker serves the notes at');
+  for (const n of [1, 2]) {
+    const html = page(list, n, picturesFor(list), { fallbackCss: fallbackCss() });
+    assert.equal(html.split(`<a href="${NOTES_PATH}">Release notes</a>`).length, 2, `page ${n} links them once`);
+    assert.match(html, /<footer class="foot"><a href="\/">← Akshay Prabhakant<\/a><a href="\/elections\/release-notes\/">Release notes<\/a>/);
+    assert.doesNotMatch(cardsHtml(list, n, picturesFor(list)), /release-notes/);
+  }
+  const none = page([], 1, {}, { fallbackCss: fallbackCss() });
+  assert.match(none, /<a href="\/elections\/release-notes\/">Release notes<\/a>/, 'linked while no country is listed, too');
+});
+
+test('the release-notes page as built: the list\'s frame, its own address and crumb, and one line where the notes go', () => {
+  const html = releaseNotesPage({ fallbackCss: fallbackCss() });
+  assert.match(html, /^<!DOCTYPE html><html lang="en"><head><meta charSet="utf-8"\/>/, 'the charset meta compose() puts the theme after');
+  assert.match(html, /<title>Release notes: Election Atlas<\/title>/);
+  assert.match(html, /<link rel="canonical" href="\/elections\/release-notes\/">/);
+  assert.match(html, /<h1 id="h1">Release notes<\/h1>/);
+  assert.deepEqual(NOTES_TAIL, [{ label: 'Release notes' }]);
+  assert.match(html, /<site-slot name="site-path" data-tail="\[\{&quot;label&quot;:&quot;Release notes&quot;\}\]"><a class="back" href="\/elections\/">← Election Atlas<\/a><\/site-slot>/,
+    'the site path slot, with the page\'s crumb and the atlas\'s own back link for when site-shell is down');
+  assert.match(html, /<site-theme-picker hide-label=""><\/site-theme-picker>/);
+  assert.equal(html.split(NO_NOTES).length, 2, 'the line the Worker writes the notes over, once');
+  assert.match(NO_NOTES, />No release notes yet\.</);
+  assert.doesNotMatch(html, /<script/, 'the page runs no script of its own');
+  assert.match(html, /:where\(:root\)\{color-scheme:light;--surface:#EEF1F8/, 'the Classic Light fallback block');
+  const loads = [...html.matchAll(/<(?:link|script|img|a)\b[^>]*\b(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
+  for (const url of loads) assert.ok(url.startsWith('/elections/') || url === ICON, url);
+  assert.doesNotMatch(html, /fonts\.googleapis|fonts\.gstatic|@keyframes|animation:|opacity:0/);
+});
+
+test('the notes the Worker writes into the built page are the ones its stylesheet draws', () => {
+  const built = releaseNotesPage({ fallbackCss: fallbackCss() });
+  const html = withNotes(built, { entries: [{ date: '2027-01-20', note: 'MP pages open for every seat.' }], updated: '2027-01-20T12:00:00Z' });
+  assert.doesNotMatch(html, /No release notes yet/);
+  assert.match(html, /<ol class="notes" data-release-notes>\n<li><time datetime="2027-01-20">20 January 2027<\/time><ul><li>MP pages open for every seat\.<\/li><\/ul><\/li>\n<\/ol>\n<p class="asof">Last updated <time datetime="2027-01-20">20 January 2027<\/time>\.<\/p>/);
+  for (const rule of ['.notes>li{', '.notes ul{', '.none{', '.asof{']) assert.ok(built.includes(rule), `the stylesheet has ${rule}`);
+  assert.equal(html.replace(/<ol class="notes"[\s\S]*?<p class="asof">[\s\S]*?<\/p>/, NO_NOTES), built, 'nothing else of the page changes');
+});
+
 // ── the builder's checks ────────────────────────────────────────────────
 
 test('the builder refuses a list it cannot publish', () => {
@@ -284,7 +329,8 @@ test('the builder refuses a list it cannot publish', () => {
   refuse([{ ...INDIA, election: { ...INDIA.election, source: { ...INDIA.election.source, url: 'http://eci.gov.in/' } } }], /no https source/);
   refuse([{ ...INDIA, election: { ...INDIA.election, top: [{ ...INDIA.election.top[0], seats: 600 }] } }], /seats out of range/);
   refuse([{ ...INDIA, code: 'IND' }], /bad country code/);
-  for (const name of ['page', 'cards', 'img', 'fonts']) assert.ok(RESERVED.has(name), name);
+  refuse([{ ...INDIA, slug: 'release-notes' }], /path of the \/elections page itself/);
+  for (const name of ['page', 'cards', 'img', 'fonts', 'release-notes']) assert.ok(RESERVED.has(name), name);
 });
 
 // ── the pictures ────────────────────────────────────────────────────────
@@ -341,6 +387,8 @@ test('one country: page 1, its cards, the search index, its pictures and the fon
   assert.deepEqual(JSON.parse(readFileSync(join(out, 'index.json'), 'utf8')), [{ n: 'India', a: ['Bharat'], s: 'india', p: 1 }]);
   assert.deepEqual(listed(join(out, 'img')), ['india-map-2024-240.webp', 'india-map-2024-360.webp', 'india-map-2024-720.webp']);
   assert.ok(existsSync(join(out, 'fonts/newsreader.woff2')));
+  assert.equal(readFileSync(join(out, 'release-notes/index.html'), 'utf8'), releaseNotesPage({ fallbackCss: fallbackCss() }),
+    'the release-notes page, with no notes in it');
 });
 
 test('the builder puts the derived list A to Z itself, as the page\'s locale orders accented names', async () => {
@@ -382,12 +430,22 @@ test('no country yet: the page says results are not available yet, with no card,
   assert.match(html, /Type: Newsreader/);
   assert.deepEqual(JSON.parse(readFileSync(join(out, 'index.json'), 'utf8')), []);
   assert.deepEqual(listed(join(out, 'img')), []);
+  assert.ok(existsSync(join(out, 'release-notes/index.html')), 'the release-notes page is built with no country listed, too');
 });
 
 // ── the assembled site ──────────────────────────────────────────────────
 
 const DIST = process.env.LANDING_DIST ?? join(repo, 'dist');
 const built = existsSync(join(DIST, 'elections/index.html'));
+
+test('the built /elections holds the release-notes page with no notes in it, and no declaration of a switch', { skip: !built && `no assembled site at ${DIST}` }, () => {
+  const out = join(DIST, 'elections');
+  assert.equal(readFileSync(join(out, 'release-notes/index.html'), 'utf8').split(NO_NOTES).length, 2);
+  assert.match(readFileSync(join(out, 'index.html'), 'utf8'), /<a href="\/elections\/release-notes\/">Release notes<\/a>/);
+  // flags.json names every switch, the ones that are off too: it stays in the repository.
+  const files = readdirSync(DIST, { recursive: true }).map(String);
+  assert.deepEqual(files.filter((f) => /(^|\/)flags[^/]*\.json$/.test(f)), []);
+});
 
 test('the built /elections: every card links a country page that exists, and search indexes exactly the cards', { skip: !built && `no assembled site at ${DIST}` }, () => {
   const out = join(DIST, 'elections');

@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "flags": {
+    "proof-figures": {
+      "description": "Proof only: attendance figures on each page.",
+      "release_note": "Pages now show attendance figures.",
+      "default": "off",
+      "depends_on": [],
+      "added": "2026-12-29",
+      "pr": "https://github.com/akshaydev17-portfolio-apps/election-atlas/pull/1"
+    },
+    "proof-chart": {
+      "description": "Proof only: those figures drawn as a chart.",
+      "release_note": "Attendance is also drawn as a chart.",
+      "default": "off",
+      "depends_on": ["proof-figures"],
+      "added": "2026-12-29",
+      "pr": "https://github.com/akshaydev17-portfolio-apps/election-atlas/pull/1"
+    },
+    "proof-search": {
+      "description": "Proof only: a search box over the bill list.",
+      "release_note": "The bill list can now be searched.",
+      "default": "off",
+      "depends_on": [],
+      "added": "2026-12-29",
+      "pr": "https://github.com/akshaydev17-portfolio-apps/election-atlas/pull/1"
+    }
+  },
+  "retired": []
+}
