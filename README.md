@@ -540,10 +540,8 @@ SDK and a stand-in store. `frontend/shell-contract/flags.test.mjs` runs it in lo
 the deployed config's bindings over a local key-value store and the real site-shell: once as
 deployed, and once handed switches that exist only for the test
 (`frontend/shell-contract/fixtures/`), since `flags.json` has none. Neither reaches Cloudflare.
-**Only the first pre-prod deploy shows** that the deploy token may deploy a Worker bound to a
-store, that the two ids in the config are the stores of those names, that the deployed Worker
-starts with the SDK, and how long a flip takes. `docs/adr/0004-feature-switches-read-through-openfeature-and-a-public-release-notes-page.md`
-records the decisions and the full list.
+`docs/adr/0004-feature-switches-read-through-openfeature-and-a-public-release-notes-page.md`
+records the decisions, what the first pre-prod deploy showed and what is still not shown.
 
 ## Workflows (GitHub Actions, environments `preprod` and `production`)
 
@@ -673,6 +671,11 @@ smoke check and looks at no database. So afterwards:
 portfolio-app verify-deploy --env production --sha <the same sha>     # exits 0 only if Cloudflare says the live Worker runs it
 python3 backend/smoke.py https://election-atlas.<account subdomain>.workers.dev --site https://akshayprabhakant.com --shell live
 ```
+
+Add `--commit <the same sha>` to the second command when that commit has `backend/src/version.js`:
+for a few seconds after a rollback too, the version just replaced can still answer, and without
+`--commit` the check takes its answers. An older commit's version names no commit, so with
+`--commit` the check would wait for it in vain.
 
 A version carries its pages and its data files, so the site goes back whole, as it was built
 for that release. D1 and R2 are not rolled back: the bill PDFs are served from the bucket as it
