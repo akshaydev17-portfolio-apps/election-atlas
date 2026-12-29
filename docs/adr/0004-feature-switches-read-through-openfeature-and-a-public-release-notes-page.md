@@ -189,6 +189,14 @@ the owner's side, not by this change. An id is not a secret.
   smoke check asks;
 - the `flags-check` action on a runner, which this change's pull request shows first.
 
+**Added 2026-12-29, after that deploy (CI run 52544794878).** The deploy went through with the
+`FLAGS` binding, and the Worker started with the SDK and no flag. Its smoke check then failed:
+`404 /elections/release-notes/`. The page was served: read from pre-prod afterwards with the
+service token it answered 200, composed by site-shell-preprod, with the store never written.
+The 404 was the version before the deploy answering in the deploy's first seconds. ADR 0005
+records it and what the deploy's check does now. Still not shown: that the two ids are the
+stores of those names, and how long a flip takes.
+
 **Not shown until later:**
 
 - the live store's binding and the public page: the first release;

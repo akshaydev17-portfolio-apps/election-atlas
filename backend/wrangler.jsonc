@@ -84,6 +84,12 @@
   // `flags` commands are the only thing that writes it. The id is not a secret.
   "kv_namespaces": [{ "binding": "FLAGS", "id": "d3a0c4ff3fd446e48734f2c4ca9c4e10" }],
 
+  // The running version's own id and tag. deploy.yml tags each version with its
+  // commit (`wrangler deploy --tag`), and src/index.js writes that tag into the
+  // x-atlas-commit header of every answer, which is how the deploy's smoke check
+  // knows the version it deployed is the one answering. It names no resource.
+  "version_metadata": { "binding": "VERSION" },
+
   "observability": { "enabled": true },
 
   "env": {
@@ -133,7 +139,11 @@
 
       // The twin's own switch store, election-atlas-flags-preprod: never the
       // live one. A switch turned on here shows on pre-prod only.
-      "kv_namespaces": [{ "binding": "FLAGS", "id": "d18f40c4d9ea434f888633ecaeb598c5" }]
+      "kv_namespaces": [{ "binding": "FLAGS", "id": "d18f40c4d9ea434f888633ecaeb598c5" }],
+
+      // The twin's own version, for the x-atlas-commit header (see the top
+      // level). Not copied into an environment, like every binding.
+      "version_metadata": { "binding": "VERSION" }
     }
   }
 }

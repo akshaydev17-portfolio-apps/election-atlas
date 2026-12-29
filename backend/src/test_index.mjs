@@ -1,7 +1,9 @@
 // node --experimental-strip-types --test backend/src/test_index.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
-import worker, { byteSpan, listPageNumber, movedTo, notOurs, parseRange, r2Key } from "./index.js";
+import worker, * as main from "./index.js";
+import { byteSpan, listPageNumber, movedTo, notOurs, parseRange, r2Key } from "./index.js";
+import { COMMIT_HEADER } from "./version.js";
 import { tailFiles, tailFor, tailQuery, withTail } from "./sitepath.js";
 
 const PDF = "/elections/india/data/state-legislation/IN-AP/bills/documents/f6d43f9459-bills.pdf";
@@ -542,4 +544,65 @@ test("the bare prefixes with a query are redirected into the app, query kept byt
     assert.equal(res.headers.get("location"), to, from);
   }
   assert.equal(origin.mock.callCount(), 0);
+});
+
+// What deploy.yml tags a version with (`wrangler deploy --tag`), as the VERSION binding hands it to the Worker.
+const COMMIT = "61dfef9bbe2583725a0d4c55c6a14c168108938e";
+const version = (tag) => ({ id: "bcda2bac-8ad5-417e-b67a-e779614ba28e", tag, timestamp: "2026-12-29T15:04:47Z" });
+
+test("every answer names the commit the version was deployed from: a page, a redirect, a PDF, a 404 and a composed page alike", async () => {
+  const html = (path) => new Response(`<html>${path}</html>`, { headers: { "content-type": "text/html; charset=utf-8", etag: '"a"' } });
+  const assets = { fetch: async (req) => (new URL(req.url).pathname.endsWith("/nothing-here") ? new Response(null, { status: 404 }) : html(new URL(req.url).pathname)) };
+  const composing = { compose: async (res, opts) => new Response(`composed ${await res.text()}`, { headers: { "content-type": "text/html", "x-site-shell": `b; app=${opts.app}` } }) };
+  const bound = { ...env({ [KEY]: BYTES }), ASSETS: assets, VERSION: version(COMMIT) };
+  const cases = [
+    ["/elections/india/state/?s=IN-UP", 200], ["/elections/", 200], ["/elections/release-notes/", 200],
+    ["/elections", 308], ["/work/election-atlas/state/", 308], ["/elections/page/2/", 308],
+    [PDF, 200], [PDF.replace("f6d43f9459", "0000000000"), 404], ["/elections/release-notes/nothing-here", 404],
+  ];
+  for (const shell of [undefined, composing]) {
+    for (const [path, status] of cases) {
+      const res = await worker.fetch(new Request(`https://x${path}`), { ...bound, SHELL: shell });
+      assert.equal(res.status, status, path);
+      assert.equal(res.headers.get(COMMIT_HEADER), COMMIT, `${path}${shell ? ", composed" : ""}`);
+    }
+  }
+  // the answer itself is untouched: body, status and the headers it had
+  const page = await worker.fetch(new Request("https://x/elections/india/"), { ...bound, SHELL: composing });
+  assert.equal(await page.text(), "composed <html>/elections/india/</html>");
+  assert.equal(page.headers.get("x-site-shell"), "b; app=atlas");
+  const moved = await worker.fetch(new Request("https://x/elections?page=2"), bound);
+  assert.equal(moved.headers.get("location"), "https://x/elections/?page=2");
+  const part = await worker.fetch(new Request(`https://x${PDF}`, { headers: { range: "bytes=0-7" } }), bound);
+  assert.deepEqual([part.status, part.headers.get("content-range"), await part.text()], [206, `bytes 0-7/${BYTES.length}`, "%PDF-1.7"]);
+});
+
+test("a version with no tag names no commit, and a tag that is no header value never costs the answer", async (t) => {
+  const errors = t.mock.method(console, "error", () => {});
+  for (const VERSION of [undefined, version(""), version(undefined), { id: "x" }]) {
+    const res = await worker.fetch(new Request("https://x/elections/india/"), { ...env({}), VERSION });
+    assert.equal(res.headers.has(COMMIT_HEADER), false);
+    assert.equal(await res.text(), "asset /elections/india/");
+  }
+  assert.equal(errors.mock.callCount(), 0);
+  const res = await worker.fetch(new Request("https://x/elections/india/"), { ...env({}), VERSION: version("two\nlines") });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.has(COMMIT_HEADER), false);
+  assert.equal(await res.text(), "asset /elections/india/");
+  assert.match(String(errors.mock.calls[0].arguments[0]), /could not be written as a header/);
+});
+
+test("a path handed to the origin is the origin's answer: it names no commit of this Worker", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => new Response("the origin's", { status: 404 }));
+  const res = await worker.fetch(new Request("https://x/electionsfoo"), { ...env({}), VERSION: version(COMMIT) });
+  assert.equal(await res.text(), "the origin's");
+  assert.equal(res.headers.has(COMMIT_HEADER), false);
+});
+
+test("the main module exports handlers and functions only: the Workers runtime refuses to start a Worker that exports anything else", () => {
+  // workerd: "Incorrect type for map entry 'COMMIT_HEADER': the provided value is not of type 'function or ExportedHandler'"
+  for (const [name, value] of Object.entries(main)) {
+    const handler = typeof value === "function" || (name === "default" && typeof value?.fetch === "function");
+    assert.ok(handler, `index.js exports ${name}, a ${typeof value}: move it to another module`);
+  }
 });

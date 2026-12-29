@@ -679,7 +679,7 @@ class TheSwitches(unittest.TestCase):
     def loads_the_worker(step):
         """Whether the step runs or bundles the Worker's code, and so needs its dependencies."""
         run = step.get('run', '')
-        return any(word in run for word in ('backend/src/', 'test:landing', 'test:shell', 'test:flags', 'test:smoke', 'test:config', 'deploy'))
+        return any(word in run for word in ('backend/src/', 'test:landing', 'test:shell', 'test:flags', 'test:rollout', 'test:smoke', 'test:config', 'deploy'))
 
     def test_every_pull_request_checks_the_declaration_against_the_code_with_no_token(self):
         test = jobs('ci.yml')['test']
@@ -794,6 +794,12 @@ class TheServiceToken(unittest.TestCase):
             self.assertEqual(step['env']['BASE'], '${{ steps.target.outputs.base }}')
         smoke = [words for step in hosted for words in commands(step['run']) if 'backend/smoke.py' in words][0]
         self.assertEqual(smoke[:6], ['python3', 'backend/smoke.py', '$BASE', '--site', '$SITE', '--shell'])
+        # The check is told which commit was deployed, the one the deploy step tagged the version with:
+        # without it the check takes the answers of whichever version a machine still has.
+        self.assertEqual(smoke[smoke.index('--commit') + 1], '$SHA')
+        tagged = [words for _, _, step in steps('deploy.yml') for words in commands(step.get('run', ''))
+                  if words[:2] == ['$WRANGLER', 'deploy']][0]
+        self.assertEqual(tagged[tagged.index('--tag') + 1], '$SHA', 'the tag the Worker names in x-atlas-commit')
         served = [words for step in hosted for words in commands(step['run']) if '--remote' in words]
         self.assertEqual(served, [['python3', 'tools/check_provenance.py', 'dist/elections/india/data', '--remote', '$BASE/elections/india/']],
                          'one command for both environments, which itself waits for a file not served yet')

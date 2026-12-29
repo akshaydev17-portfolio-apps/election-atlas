@@ -31,6 +31,7 @@ test('the live Worker: the top level, as before the twin existed', () => {
   assert.deepEqual(live.r2_buckets, [{ binding: 'DOCS', bucket_name: 'election-atlas-docs' }]);
   assert.deepEqual(live.d1_databases.map((d) => [d.binding, d.database_name, d.migrations_dir]), [['DB', 'election-atlas', 'migrations']]);
   assert.deepEqual(live.kv_namespaces, [{ binding: 'FLAGS', id: LIVE_FLAGS }], 'the live switch store, and no other key-value store');
+  assert.deepEqual(live.version_metadata, { binding: 'VERSION' }, 'the running version, for the x-atlas-commit header');
   // definedEnvironments only lists the environments the file has.
   assert.deepEqual(live.definedEnvironments, ['preprod']);
   const resolved = JSON.stringify({ ...live, definedEnvironments: undefined, configPath: undefined, userConfigPath: undefined });
@@ -56,6 +57,8 @@ test('the pre-prod twin: every binding the live Worker has, each with the twin\'
   assert.notEqual(twin.d1_databases[0].database_id, live.d1_databases[0].database_id, 'not the live database');
   assert.deepEqual(twin.kv_namespaces, [{ binding: 'FLAGS', id: PREPROD_FLAGS }], 'the twin\'s own switch store');
   assert.notEqual(PREPROD_FLAGS, LIVE_FLAGS);
+  // not copied into an environment: without it the twin's answers would name no commit, and its deploy's smoke check would wait for one in vain
+  assert.deepEqual(twin.version_metadata, live.version_metadata, 'the twin names its own version too');
   assert.equal(JSON.stringify(twin).includes(LIVE_FLAGS), false, 'the live switch store is nowhere in what the twin is given');
   for (const kind of ['services', 'r2_buckets', 'd1_databases', 'kv_namespaces']) {
     assert.deepEqual(twin[kind].map((b) => b.binding), live[kind].map((b) => b.binding), `${kind}: the same binding names`);

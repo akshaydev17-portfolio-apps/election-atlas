@@ -57,10 +57,22 @@
 //     unreachable or throwing, the page is served exactly as built. The shared
 //     files the composed page links live at /_site/*, which is routed to
 //     site-shell itself, not to this Worker.
+//
+// Every answer this script gives carries the commit it was deployed from, in the
+// x-atlas-commit header (version.js): the tag `wrangler deploy --tag` gave
+// the version, read from the VERSION binding. A deploy takes a few seconds to
+// reach every machine of Cloudflare's, and until it has, a request can still be
+// answered by the version before it, which may hold neither a new page nor a
+// new rule. So the deploy's smoke check (backend/smoke.py --commit) checks no
+// page before this header names the commit it deployed, and takes no answer
+// that names another. A path handed to the origin is not this script's answer
+// and carries no such header; nor does a file the assets serve without running
+// the script.
 
 import { switches } from "./flags.js";
 import { NOTES_PATH, withNotes } from "./release-notes.js";
 import { tailFiles, tailFor, tailQuery, withTail } from "./sitepath.js";
+import { named } from "./version.js";
 
 const ATLAS_ROOT = "/elections/india/";
 const OLD_ROOT = "/work/election-atlas";
@@ -79,26 +91,31 @@ export function atlasWorker(file) {
     async fetch(request, env) {
       const url = new URL(request.url);
       if (notOurs(url.pathname)) return fetch(request);
-      const moved = movedTo(url);
-      if (moved) return Response.redirect(moved, 308);
-      if (url.pathname.startsWith(DOCS_PREFIX) && url.pathname.endsWith(".pdf")) {
-        return servePdf(request, env, url);
-      }
-      if (url.pathname === LIST_ROOT) {
-        const [res, refetch] = await listPage(request, env, url);
-        return withShell(res, env, refetch, "atlas", (page) => page);
-      }
-      if (url.pathname === NOTES_PATH) {
-        const page = () => notesPage(request, env, file);
-        return withShell(await page(), env, page, "atlas", (res) => res);
-      }
-      const page = () => env.ASSETS.fetch(request);
-      return withShell(await page(), env, page, "atlas", (res) => withCrumbs(res, env, url));
+      return named(await answer(request, env, url, file), env);
     },
   };
 }
 
 export default atlasWorker();
+
+/** This Worker's answer to a request for one of its own paths. */
+async function answer(request, env, url, file) {
+  const moved = movedTo(url);
+  if (moved) return Response.redirect(moved, 308);
+  if (url.pathname.startsWith(DOCS_PREFIX) && url.pathname.endsWith(".pdf")) {
+    return servePdf(request, env, url);
+  }
+  if (url.pathname === LIST_ROOT) {
+    const [res, refetch] = await listPage(request, env, url);
+    return withShell(res, env, refetch, "atlas", (page) => page);
+  }
+  if (url.pathname === NOTES_PATH) {
+    const page = () => notesPage(request, env, file);
+    return withShell(await page(), env, page, "atlas", (res) => res);
+  }
+  const page = () => env.ASSETS.fetch(request);
+  return withShell(await page(), env, page, "atlas", (res) => withCrumbs(res, env, url));
+}
 
 /**
  * Whether a path only shares the text of a prefix (/electionsfoo,

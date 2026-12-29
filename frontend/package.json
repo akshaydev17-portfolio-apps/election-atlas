@@ -16,6 +16,7 @@
     "probe:gate": "node --experimental-strip-types sweep/gate-probe.mjs",
     "test:shell": "node --test shell-contract/contract.test.mjs",
     "test:flags": "node --test shell-contract/flags.test.mjs",
+    "test:rollout": "node --test shell-contract/rollout.test.mjs",
     "test:config": "node --test shell-contract/config.test.mjs"
   },
   "dependencies": {

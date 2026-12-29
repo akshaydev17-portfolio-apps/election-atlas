@@ -137,6 +137,37 @@ To check a deployment by hand, from a checkout: `python3 backend/smoke.py <base 
 pre-prod host needs the Access service token in `CF_ACCESS_CLIENT_ID` and
 `CF_ACCESS_CLIENT_SECRET`; the script sends it to that host only.
 
+**Which version answered.** A deploy takes a few seconds to reach every machine of Cloudflare's.
+Until it has, a request can be answered by the version before it, where a page the deploy adds is
+a 404 and a page it changes is the old page; Cloudflare's API says the new version is deployed
+before that is over. The first deploy of the release-notes page failed on this: its smoke check
+began 0.8 seconds after the deploy, and the one request for the new page was answered 404 by the
+version before (CI run 52544794878). So the Worker says which version it is. Every answer its
+script gives names the commit it was deployed from, in the `x-atlas-commit` response header
+(`backend/src/version.js`): the tag `wrangler deploy --tag` gave the version, read from the
+`VERSION` binding (version metadata, in both environments of `backend/wrangler.jsonc`). A deploy
+runs the smoke check with `--commit <the commit>`, and then:
+
+- no page is checked before the atlas root has been answered by that commit three times in a row,
+  each on a new connection. The wait is bounded (`--wait`, 120 s) and fails saying which commit
+  answered instead;
+- after that, an answer of the Worker's that names another commit, or none, is asked for again,
+  every 5 seconds for up to `--wait` seconds more over the whole run, and then fails as "answered
+  by …" whatever its status. An answer the deploy's own commit gave is judged at once and never
+  asked twice, a 404 included, so no check passes by being repeated;
+- a 5xx that names no commit is judged at once too, and fails as a server error: when the Worker's
+  script throws, Cloudflare answers for it and names nothing, so it may be the deploy's own fault.
+  Only the wait for the commit goes on through one, within its bound;
+- a path that was answered late is named in a `late` line with who answered first.
+
+What this does not cover: the data files and the search index are served by the assets without
+running the Worker, so they name no commit, and neither the provenance gate nor the page sweep
+reads the header. Both run after the smoke check has seen the new version answer. The header is
+public, on the live site too; the commit it names is in this public repository. A version deployed
+without a tag, and local workerd, name nothing.
+`docs/adr/0005-the-worker-names-its-commit-and-a-deploy-checks-no-page-before-it-does.md` records
+the evidence, the decision and what was rejected.
+
 ### The MP page sweep
 
 Every Lok Sabha seat on a state page is a link to its MP page, made from the state's Lok Sabha map
@@ -509,19 +540,17 @@ SDK and a stand-in store. `frontend/shell-contract/flags.test.mjs` runs it in lo
 the deployed config's bindings over a local key-value store and the real site-shell: once as
 deployed, and once handed switches that exist only for the test
 (`frontend/shell-contract/fixtures/`), since `flags.json` has none. Neither reaches Cloudflare.
-**Only the first pre-prod deploy shows** that the deploy token may deploy a Worker bound to a
-store, that the two ids in the config are the stores of those names, that the deployed Worker
-starts with the SDK, and how long a flip takes. `docs/adr/0004-feature-switches-read-through-openfeature-and-a-public-release-notes-page.md`
-records the decisions and the full list.
+`docs/adr/0004-feature-switches-read-through-openfeature-and-a-public-release-notes-page.md`
+records the decisions, what the first pre-prod deploy showed and what is still not shown.
 
 ## Workflows (GitHub Actions, environments `preprod` and `production`)
 
 | workflow | trigger | does |
 |---|---|---|
-| `ci.yml` | pull request, push | gate tests, Worker tests, the tool's `flags check` over `flags.json` and the code, `check-env` over the Worker config and the config as wrangler resolves it for each environment, the deploy helpers' tests (the smoke check against a stand-in deployment, which files the site publishes, and what the workflows may do to each database), the full JSON → D1 → JSON round trip in a local SQLite, migration 0003 and every later one over a copy of the import as D1 held it before (India's export, byte for byte, before and after), India's card from that import against its pinned figures, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site, the MP page sweep over it: every state page and all 543 seat links, with the plain client asking, and five states again with the browser asking, and, on a pull request that changes the sweep or a workflow, what the runner is answered with no token, which fails nothing: the gate probe of pre-prod, and four states of the live site swept both ways), the Worker with `akshaydev17-portfolio-apps/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, the pre-prod twin with the pre-prod site-shell, the switch store and the release-notes page over a local key-value store, then the browser smoke again through it), and a dry-run bundle of both environments; the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below for `preprod`, with the merge commit, and for nothing else |
+| `ci.yml` | pull request, push | gate tests, Worker tests, the tool's `flags check` over `flags.json` and the code, `check-env` over the Worker config and the config as wrangler resolves it for each environment, the deploy helpers' tests (the smoke check against a stand-in deployment, which files the site publishes, and what the workflows may do to each database), the full JSON → D1 → JSON round trip in a local SQLite, migration 0003 and every later one over a copy of the import as D1 held it before (India's export, byte for byte, before and after), India's card from that import against its pinned figures, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site, the MP page sweep over it: every state page and all 543 seat links, with the plain client asking, and five states again with the browser asking, and, on a pull request that changes the sweep or a workflow, what the runner is answered with no token, which fails nothing: the gate probe of pre-prod, and four states of the live site swept both ways), the Worker with `akshaydev17-portfolio-apps/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, the pre-prod twin with the pre-prod site-shell, the switch store and the release-notes page over a local key-value store, the deploy's smoke check against two versions of the Worker behind one address, then the browser smoke again through it), and a dry-run bundle of both environments; the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below for `preprod`, with the merge commit, and for nothing else |
 | `r2-upload.yml` | manual, `environment` = `preprod` or `production` | uploads every manifest-listed PDF of the pinned commit to that environment's bucket, verifying sha256 before and after |
 | `d1-import.yml` | manual, `environment` = `preprod` or `production`, `day` = 1 or 2 | writes that environment's database, and is the only workflow that writes the live one: prints the Time Travel bookmark to restore to, applies outstanding migrations (the tool's `migrate` step; for `preprod`, on a fresh copy of the live database when one is pending), then imports one day (1: assembly, cabinets, by-elections; 2: Lok Sabha), printing D1's rows written, and has D1 check its own foreign keys. With every document already in D1 it applies the migrations and imports nothing. `preprod` runs from main only, and what it imports is lost at the next pre-prod deploy. With `production`, a run that would apply a migration must first pass the release gate (below), so it is refused from a branch and from main until pre-prod is running the commit |
-| `deploy.yml` | for `preprod`: automatically after a passing push to main, and by hand on main (the only environment a manual run offers). For `production`: only when `release.yml` calls it | checks out the one commit it was given. For `production` only, first asks the release gate, before any file of that commit is run. For `preprod` only, replaces `election-atlas-preprod` with a copy of the live database (the tool's `seed` step), then applies the migrations that copy does not have (`migrate`). Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py`: the pages, the old address's redirect, the country list, the release notes, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read from the environment's database in D1's own numbers (`backend/d1/rows_read.py`; the copy's read of the live database is not in them). For `preprod` only, it then sweeps every state page and every MP page of the deployment in a browser, whose requests to the host the sweep's plain client asks (`frontend/sweep/mp-pages.mjs`, above), and writes what the pages show to the job summary; a failed sweep fails the job, and the release gate then refuses the commit. It reads the live database and never writes it. Both run from main only; `preprod` takes only the commit the run was started on, and refuses to start without the Access service token its smoke check and sweep need |
+| `deploy.yml` | for `preprod`: automatically after a passing push to main, and by hand on main (the only environment a manual run offers). For `production`: only when `release.yml` calls it | checks out the one commit it was given. For `production` only, first asks the release gate, before any file of that commit is run. For `preprod` only, replaces `election-atlas-preprod` with a copy of the live database (the tool's `seed` step), then applies the migrations that copy does not have (`migrate`). Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py --commit`: first that the Worker itself names that commit in its answers, waited for within a bound, as the version before can answer for a few seconds after a deploy; then the pages, the old address's redirect, the country list, the release notes, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read from the environment's database in D1's own numbers (`backend/d1/rows_read.py`; the copy's read of the live database is not in them). For `preprod` only, it then sweeps every state page and every MP page of the deployment in a browser, whose requests to the host the sweep's plain client asks (`frontend/sweep/mp-pages.mjs`, above), and writes what the pages show to the job summary; a failed sweep fails the job, and the release gate then refuses the commit. It reads the live database and never writes it. Both run from main only; `preprod` takes only the commit the run was started on, and refuses to start without the Access service token its smoke check and sweep need |
 | `release.yml` | manual, `sha` = the full commit pre-prod is running | calls `deploy.yml` with `production` and that commit: the release gate, then the live deploy of exactly that commit. See [Releases](#releases) |
 | `harvest-probe.yml` | manual, no inputs | runs `harvest/probe.py` on a GitHub runner: twelve requests to sansad.in and the MPLADS portal through `harvest/politefetch.py`, and one to Cloudflare's trace page for the country the runner's requests leave from. Prints each answer's status, size, time and whether its fields are there, then one table of the twelve; an empty list is "nothing published for this yet" and fails nothing. Fails when a request fails, lacks its fields or is not attempted because of a failure, naming the host and status. Ends itself, table printed, before the job's time limit. No secret, no GitHub environment; it writes nothing |
 
@@ -608,8 +637,9 @@ What the run checks, in this order, stopping at the first that fails:
    is read and never written: the export must match the pinned data, every results and cabinet
    file must be present, and the provenance gate must pass over the export and over D1.
 4. **The deploy**, tagged with the commit, and Cloudflare must read the tag back.
-5. **The live Worker's answers:** the smoke check (`backend/smoke.py`) and the provenance gate
-   over every file it serves.
+5. **The live Worker's answers:** the smoke check (`backend/smoke.py --commit <the commit>`, which
+   checks no page before the Worker itself names that commit) and the provenance gate over every
+   file it serves.
 
 Until step 4 a failed or cancelled run (`gh run cancel <run id>`) leaves the live site as it
 was. From step 4 on the new version is live even if step 5 then fails: the run goes red, and
@@ -641,6 +671,11 @@ smoke check and looks at no database. So afterwards:
 portfolio-app verify-deploy --env production --sha <the same sha>     # exits 0 only if Cloudflare says the live Worker runs it
 python3 backend/smoke.py https://election-atlas.<account subdomain>.workers.dev --site https://akshayprabhakant.com --shell live
 ```
+
+Add `--commit <the same sha>` to the second command when that commit has `backend/src/version.js`:
+for a few seconds after a rollback too, the version just replaced can still answer, and without
+`--commit` the check takes its answers. An older commit's version names no commit, so with
+`--commit` the check would wait for it in vain.
 
 A version carries its pages and its data files, so the site goes back whole, as it was built
 for that release. D1 and R2 are not rolled back: the bill PDFs are served from the bucket as it
@@ -685,6 +720,7 @@ npm --prefix frontend run probe:gate -- https://preprod.akshayprabhakant.com   #
 # the Worker with the real site-shell, in local workerd (no account), over dist/
 SITE_THEMES_DIR=<site-themes checkout> npm --prefix frontend run test:shell
 SITE_THEMES_DIR=<site-themes checkout> npm --prefix frontend run test:flags   # the switch store and the release-notes page, over a local key-value store
+SITE_THEMES_DIR=<site-themes checkout> npm --prefix frontend run test:rollout # backend/smoke.py against two versions of the Worker behind one address: a deploy still arriving (needs python3)
 SITE_THEMES_DIR=<site-themes checkout> CHROME_PATH=<chrome binary> npm --prefix frontend run test:smoke
 ```
 
