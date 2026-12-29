@@ -668,6 +668,68 @@ class TheServiceToken(unittest.TestCase):
                          'one command for both environments, which itself waits for a file not served yet')
 
 
+class APullRequestAsksTheGateWithNoToken(unittest.TestCase):
+    """A pull request that changes the sweep or a workflow prints which clients reach
+    pre-prod's sign-in gate from a GitHub runner (frontend/sweep/gate-probe.mjs). It is
+    information: it fails no pull request and no step waits on it. It is handed no
+    secret and its job runs in no GitHub environment, so a pull request never holds the
+    service token and never makes a preprod deployment record."""
+
+    def probe(self):
+        found = [(name, job_name, job, step) for name in WITH_STEPS for job_name, job, step in steps(name)
+                 if any('probe:gate' in words for words in commands(step.get('run', '')))]
+        self.assertEqual([(name, job_name) for name, job_name, _, _ in found], [('ci.yml', 'test')], "one step, among the pull request's tests")
+        return found[0][2], found[0][3]
+
+    def test_it_is_asked_on_pull_requests_only_with_no_secret_and_in_no_environment(self):
+        job, step = self.probe()
+        self.assertEqual(step['if'], "github.event_name == 'pull_request'")
+        self.assertNotIn('environment', job)
+        self.assertEqual(sorted(step['env']), ['CHROME_PATH'], 'no token: the question is what the gate answers a client that has none')
+
+    def test_it_fails_no_pull_request_and_no_step_waits_on_it(self):
+        job, step = self.probe()
+        self.assertIs(step['continue-on-error'], True)
+        self.assertIn('timeout-minutes', step)
+        self.assertIs(job['steps'][-1], step)
+
+    def asked(self, changed):
+        """The commands npm is given when the step runs on the merge of a pull request that changes the file `changed`."""
+        job, step = self.probe()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, stubs = Path(tmp) / 'repo', Path(tmp) / 'bin'
+            (repo / 'frontend').mkdir(parents=True)
+            stubs.mkdir()
+            (stubs / 'npm').write_text('#!/bin/sh\necho "npm $*"\n')
+            (stubs / 'npm').chmod(0o755)
+
+            def git(*args):
+                subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', *args],
+                               cwd=repo, check=True, capture_output=True)
+            git('init', '-b', 'main')
+            (repo / 'frontend' / 'page.txt').write_text('page')
+            git('add', '.')
+            git('commit', '-m', 'base')
+            git('checkout', '-b', 'pull')
+            (repo / changed).parent.mkdir(parents=True, exist_ok=True)
+            (repo / changed).write_text('changed')
+            git('add', '.')
+            git('commit', '-m', 'change')
+            git('checkout', 'main')
+            git('merge', '--no-ff', '-m', 'merge', 'pull')
+            done = run_step(job, step, {'PATH': f"{stubs}:{os.environ['PATH']}", 'GITHUB_STEP_SUMMARY': '/summary.md'},
+                            repo / step['working-directory'])
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return [line for line in done.stdout.splitlines() if line.startswith('npm ')]
+
+    def test_it_asks_pre_prod_when_the_pull_request_changes_the_sweep_or_a_workflow_and_not_otherwise(self):
+        preprod = 'https://preprod.' + jobs('deploy.yml')['deploy']['env']['DOMAIN']
+        for changed in ('frontend/sweep/mp-pages.mjs', '.github/workflows/ci.yml'):
+            with self.subTest(changed):
+                self.assertEqual(self.asked(changed), [f'npm run probe:gate -- {preprod} --summary /summary.md'])
+        self.assertEqual(self.asked('frontend/lib/mp.ts'), [])
+
+
 class TheSweepDecidesWhetherAPreProdDeploySucceeded(unittest.TestCase):
     """The MP page sweep runs in the job that deploys pre-prod, after the pages are
     up, and nothing softens its failure. That job is the one in the GitHub

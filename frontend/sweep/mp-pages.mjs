@@ -53,7 +53,7 @@
 // with no fund record, Parliament record or news is counted and is no failure:
 // those sections are empty until their data is collected. It exits 0 when nothing
 // failed, 1 when anything did, and 2 when it could not run (bad arguments, no
-// browser, or the sign-in gate refused it).
+// browser, or the host refused it).
 //
 // It needs a browser. The pages are a static export: every MP address is answered
 // with the same HTML, and the page's script then reads the address, fetches the
@@ -74,6 +74,17 @@
 // redirect's next hop included, so they cannot leave the host. Without them a gated
 // host redirects to its sign-in page, which the sweep reports as such and stops on.
 // It only reads pages: no form, no click that changes anything, no POST.
+//
+// The browser names itself: every request carries the user agent
+// "election-atlas-sweep/1" (USER_AGENT below), as the deploy's two plain-request
+// checks name themselves. Chrome's own, in the headless mode the sweep runs it in,
+// says "HeadlessChrome", and with that the first pre-prod deploy's sweep was
+// answered 403 at its first page from a GitHub runner (README, "The MP page sweep").
+//
+// When the host answers a page 401 or 403 the sweep stops and prints the request and
+// what it carried, the answer's status and the headers that tell who gave it, and
+// the first 300 characters of what its body says. No value of the service token is
+// ever printed. The README's "The MP page sweep" says how to read them.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -90,9 +101,23 @@ export const NO_SUCH_SEAT = 'zz-no-such-seat';
 // The owner's own example of a name the map spells another way (Krishnanagar).
 const NAMED_PROBES = [{ S: 'IN-WB', c: 'krishnagar' }];
 const CLIP = 90;
+// How the browser names itself to the host, in place of Chrome's own user agent.
+// Cloudflare's advice for an automated client its Browser Integrity Check refuses is
+// "a descriptive User-Agent header that identifies your application. You do not need
+// to impersonate a browser" (developers.cloudflare.com/waf/tools/browser-integrity-check/).
+export const USER_AGENT = 'election-atlas-sweep/1';
+// The answers that mean "you may not have this".
+export const REFUSED = [401, 403];
+// How much of a refusal's body is printed.
+const BODY_CLIP = 300;
 
-/** Thrown when the sweep cannot be run at all: bad arguments, no browser, the gate. */
-export class CannotRun extends Error {}
+/** Thrown when the sweep cannot be run at all: bad arguments, no browser, the gate. `details` are lines to print under the message. */
+export class CannotRun extends Error {
+  constructor(message, details = []) {
+    super(message);
+    this.details = details;
+  }
+}
 
 /** The service token's two headers, or {} unless both values are set. */
 export function accessHeaders(env) {
@@ -182,7 +207,100 @@ const readSeatPage = (clip) => {
   };
 };
 
+/* ── an answer that refuses ───────────────────────────────────────────── */
+
+const strike = (text, secrets) => secrets.filter(Boolean).reduce((t, s) => t.split(s).join('***'), String(text));
+
+/** What an HTML or text body says: its text without markup, scripts or styles, on one line. */
+function said(body) {
+  return String(body ?? '')
+    .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;|&#160;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Where a redirect leads, without its query: the Access login's carries a signed state nobody needs to read. */
+export function leadsTo(location) {
+  try {
+    const u = new URL(location);
+    return u.origin + u.pathname;
+  } catch {
+    return String(location ?? '').split('?')[0];
+  }
+}
+
+/*
+ * A refusal page tells its reader their own address ("Your IP address: …"). The
+ * sweep's output is a public run's log, or is pasted from a laptop, so the address
+ * is left out.
+ */
+const IPV4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])/g;
+const IPV6 = /(?<![\w:])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])/gi;
+const withoutAddresses = (text) => text.replace(IPV4, '(an IP address)')
+  .replace(IPV6, (m) => (/^\d{1,2}:\d{2}(:\d{2})?$/.test(m) || !/[0-9a-f]/i.test(m) ? m : '(an IP address)'));
+
+const SHOWN = ['server', 'cf-ray', 'cf-mitigated', 'content-type', 'x-site-shell'];
+const row = (label, text) => `${label.padEnd(14)} ${text}`;
+
+/**
+ * An answer, { status, headers, body } with the headers by lower-case name, as lines
+ * to print: its status and the headers that tell who gave it, and the first 300
+ * characters of what its body says. Status 0 is no answer at all, its body the
+ * reason. Every value in `secrets` is struck out, and an IP address out of the body.
+ */
+export function answerLines({ status, headers, body }, secrets = []) {
+  const text = withoutAddresses(strike(said(body), secrets));
+  if (!status) return [row('answered', `no answer: ${text || 'the request did not complete'}`)];
+  const access = Object.keys(headers).filter((k) => k.startsWith('cf-access-')).sort();
+  const answered = [
+    String(status),
+    ...(headers.location ? [`location: ${leadsTo(headers.location)}`] : []),
+    ...SHOWN.map((name) => `${name}: ${headers[name] ?? '(none)'}`),
+    `cf-access-*: ${access.length ? `${access.join(', ')} (set)` : '(none)'}`,
+  ].join('; ');
+  const clipped = text.length > BODY_CLIP ? ` (the first ${BODY_CLIP} of ${text.length} characters)` : '';
+  return [
+    row('answered', strike(answered, secrets)),
+    row('body', body == null ? '(not read)' : text ? `"${text.slice(0, BODY_CLIP)}"${clipped}` : '(empty)'),
+  ];
+}
+
+/** A browser's response as an answer. `page` is the page it is the document of, whose text stands in for a body that cannot be read. */
+export async function answerOf(res, page) {
+  const body = await res.text().catch(() => page.content().catch(() => null));
+  return { status: res.status(), headers: res.headers(), body };
+}
+
+/* A refused page as lines to print: the request, what it carried, and the answer. */
+async function refusal(run, res, page) {
+  const req = res.request();
+  const secrets = Object.values(run.gate);
+  return [
+    row('the request', strike(`${req.method()} ${res.url().slice(run.origin.length)}: the page's own address`, secrets)),
+    row('sent with', strike(`user-agent "${req.headers()['user-agent'] ?? '(none)'}"; ${secrets.length ? 'the service token\'s two headers' : 'no service token (its two values are not both set)'}`, secrets)),
+    ...answerLines(await answerOf(res, page), secrets),
+  ];
+}
+
 /* ── the browser ──────────────────────────────────────────────────────── */
+
+/**
+ * Make `page` a page as the sweep opens every one: its viewport, the user agent it
+ * names itself by, and the gate's headers on requests to `origin` and to no other.
+ */
+export async function prepare(page, { origin, gate = {} }) {
+  await page.setViewport({ width: 1440, height: 900 });
+  await page.setUserAgent(USER_AGENT);
+  if (Object.keys(gate).length) {
+    await page.setRequestInterception(true);
+    page.on('request', (req) => {
+      req.continue({ headers: headersFor(req.url(), req.headers(), origin, gate) }).catch(() => {});
+    });
+  }
+}
 
 /**
  * Open `url`, wait for `ready` (a selector), and return `read()` run in the page
@@ -198,13 +316,7 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
     const page = await run.context.newPage();
     const failed = [];
     try {
-      await page.setViewport({ width: 1440, height: 900 });
-      if (Object.keys(run.gate).length) {
-        await page.setRequestInterception(true);
-        page.on('request', (req) => {
-          req.continue({ headers: headersFor(req.url(), req.headers(), run.origin, run.gate) }).catch(() => {});
-        });
-      }
+      await prepare(page, run);
       page.on('response', (r) => {
         if (r.url().startsWith(`${run.origin}/`)) run.requests[r.fromCache() ? 'cached' : 'sent']++;
         if (r.status() >= 400 && r.url().startsWith(run.origin + ATLAS)) failed.push(`${r.status()} ${r.url().slice(run.origin.length)}`);
@@ -218,8 +330,9 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
         throw new CannotRun(`${url} was redirected to ${landed.origin}: the sign-in gate did not let the request through `
           + '(the service token is not set, is wrong, or is not admitted by the app\'s Service Auth policy)');
       }
-      if (res && [401, 403].includes(res.status())) {
-        throw new CannotRun(`${url} answered ${res.status()}: the host refused this client or its service token`);
+      if (res && REFUSED.includes(res.status())) {
+        throw new CannotRun(`${url} answered ${res.status()}: the host refused this client or its service token`,
+          await refusal(run, res, page));
       }
       const isReady = await page.waitForSelector(ready, { timeout: run.timeout }).then(() => true, () => false);
       if (isReady && idle) await page.waitForNetworkIdle({ timeout: run.timeout }).catch(() => {});
@@ -254,7 +367,7 @@ async function pool(items, n, task) {
 
 /**
  * Sweep the atlas at `base`. Returns { base, at, states, seats, unknown, renamed,
- * totals, run, failures }; throws CannotRun when the gate refuses the browser.
+ * totals, run, failures }; throws CannotRun when the host refuses the browser a page.
  * `run` is what the sweep cost: { ms, pages, concurrency, requests: { sent, cached } },
  * the requests being the answers the host's own origin gave, over the network or
  * from the browser's cache.
@@ -430,6 +543,9 @@ export function report(result, failures = result.failures) {
   ].join('\n');
 }
 
+/* Lines as a Markdown code block, which keeps their columns and renders nothing in them. */
+export const fenced = (lines) => ['```text', ...lines.map((l) => l.replace(/```/g, '`\u200b``')), '```'];
+
 /** The same, as Markdown for a workflow's job summary. */
 export function summary(result, failures = result.failures) {
   const cell = (v) => String(v).replace(/\|/g, '\\|');
@@ -449,6 +565,17 @@ export function summary(result, failures = result.failures) {
     `|${COLUMNS.map((_, i) => (i ? ' ---: ' : ' --- ')).join('|')}|`,
     ...rows.map((r) => row(COLUMNS.map(([, key]) => (r.state === 'All' ? `**${r[key]}**` : r[key])))),
     ...(failures.length ? ['', 'Failures:', '', ...failures.map((f) => `- ${cell(f)}`)] : []),
+    '',
+  ].join('\n');
+}
+
+/** A sweep that could not run, as Markdown for a workflow's job summary: why, and the refusal's lines. */
+export function cannotRunSummary(base, error) {
+  return [
+    '### MP page sweep',
+    '',
+    `\`${new URL(base).origin}${ATLAS}\` was **not swept**: ${error.message}`,
+    ...(error.details?.length ? ['', ...fenced(error.details)] : []),
     '',
   ].join('\n');
 }
@@ -486,22 +613,34 @@ export function parseArgs(argv) {
   return opts;
 }
 
-async function main(argv, env) {
-  const opts = parseArgs(argv);
+/** The headless Chrome both the sweep and the gate probe drive. */
+export async function launch(env) {
   const chrome = env.CHROME_PATH ?? CHROME_PATHS.find(existsSync);
   if (!chrome) throw new CannotRun('set CHROME_PATH to a Chrome or Chromium binary');
+  return puppeteer.launch({ executablePath: chrome, headless: true, args: ['--no-sandbox'] });
+}
+
+/** What a command prints when it could not run: the reason, then its details, indented. */
+export const cannotRunText = (name, error) => [`${name}: ${error.message}`, ...(error.details ?? []).map((l) => `  ${l}`)].join('\n');
+
+async function main(argv, env) {
+  const opts = parseArgs(argv);
+  // under `npm --prefix frontend run`, the directory the command was typed in is INIT_CWD
+  const at = (file) => resolve(env.INIT_CWD ?? process.cwd(), file);
   const gate = accessHeaders(env);
-  console.log(`sweep: ${new URL(opts.base).origin} (${Object.keys(gate).length ? 'with' : 'without'} the Access service token)`);
-  const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--no-sandbox'] });
+  const browser = await launch(env);
+  console.log(`sweep: ${new URL(opts.base).origin} (${Object.keys(gate).length ? 'with' : 'without'} the Access service token), as "${USER_AGENT}"`);
   try {
     const result = await sweep({ base: opts.base, browser, gate, states: opts.states, concurrency: opts.concurrency, log: (m) => console.log(m) });
     const failures = [...result.failures, ...unmet(result.totals, opts.expect)];
-    // under `npm --prefix frontend run`, the directory the command was typed in is INIT_CWD
-    const at = (file) => resolve(env.INIT_CWD ?? process.cwd(), file);
     if (opts.out) writeFileSync(at(opts.out), JSON.stringify({ ...result, expect: opts.expect, failures }, null, 1) + '\n');
     if (opts.summary) appendFileSync(at(opts.summary), summary(result, failures));
     console.log(`\n${report(result, failures)}`);
     return failures.length ? 1 : 0;
+  } catch (e) {
+    // a refused sweep says why on the run's summary page too, not only in the step's log
+    if (e instanceof CannotRun && opts.summary) appendFileSync(at(opts.summary), cannotRunSummary(opts.base, e));
+    throw e;
   } finally {
     await browser.close();
   }
@@ -511,7 +650,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   main(process.argv.slice(2), process.env).then(
     (code) => process.exit(code),
     (e) => {
-      console.error(e instanceof CannotRun ? `sweep: ${e.message}` : e);
+      console.error(e instanceof CannotRun ? cannotRunText('sweep', e) : e);
       process.exit(2);
     },
   );
