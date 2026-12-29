@@ -65,6 +65,11 @@ checks the registry's shape and that both gates read it.
   or `data/photos/cabinet`, no `photos` key in `data/availability.json`, no `photo`
   field on any cabinet member, and an integer `mpsno` (and no image field) for every
   2024 Lok Sabha seat.
+- `test_politefetch.py`: `harvest/politefetch.py` keeps its rules (the gap, one
+  request at a time per host, the retries, the stop after five failed requests,
+  the one client string). `test_harvest_probe.py`: `harvest/probe.py` sends its
+  twelve requests, judges each answer and fails by host and status. Both talk to
+  `standin.py`, a server on this machine, and send nothing to a real host.
 - the pages' own tests live with the frontend (`frontend/lib/*.test.ts`, run with
   `npm --prefix frontend run test:lib`); India's harvester tests live in
   `countries/IN/tests/` and run with

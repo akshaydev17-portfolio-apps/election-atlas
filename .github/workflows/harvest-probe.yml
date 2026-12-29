@@ -1,0 +1,52 @@
+name: Harvest probe
+
+# Can a GitHub-hosted runner reach the two official hosts the MP-record
+# Harvesters will read: sansad.in and mplads.mospi.gov.in?
+#
+#   gh workflow run harvest-probe.yml --ref main
+#
+# Started by hand, and by nothing else: no schedule, no push, no pull request.
+# It runs harvest/probe.py, which makes twelve requests, six to each host, one at
+# a time per host and 1.5 s apart, under the client string of harvest/config.json
+# (harvest/politefetch.py), and one more to Cloudflare's trace page for the
+# country the runner's requests leave from. For each of the twelve the log has
+# the status, the size, the time taken and whether the fields a Harvester reads
+# are there; it ends with one table of all twelve, the same rows in the same
+# order on every run. The job fails unless all twelve answered 200 with their
+# fields, and its last lines name the host and the status of each that did not.
+#
+# It holds no secret and runs in no GitHub environment (the deploy environments
+# are restricted to main and hold secrets this has no use for). It writes
+# nothing: no commit, no artifact, no issue, no deployment record. Its token can
+# read this repository and do nothing else.
+#
+# One run at a time. A host that fails is retried by the rule (3 times, 30, 60
+# and 120 s apart) and left alone after five failed requests in a row, so a run
+# against a host that answers nothing ends by itself in about half an hour.
+# The tests of the probe and of the fetcher (tools/test_harvest_probe.py,
+# tools/test_politefetch.py) run in CI against a stand-in server on the runner
+# and send nothing to either host.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harvest-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Twelve requests to sansad.in and the fund portal, and one table of the answers
+        run: python3 harvest/probe.py
