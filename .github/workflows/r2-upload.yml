@@ -43,7 +43,7 @@ jobs:
     env:
       ENVIRONMENT: ${{ inputs.environment }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: The names this environment's steps use, from the Worker config
         run: |
           python3 backend/worker_config.py "$ENVIRONMENT" | tee -a "$GITHUB_ENV"
@@ -53,7 +53,7 @@ jobs:
         run: |
           echo "repo=$(jq -r .repository backend/atlas-source.json)" >> "$GITHUB_OUTPUT"
           echo "commit=$(jq -r .commit backend/atlas-source.json)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ${{ steps.src.outputs.repo }}
           ref: ${{ steps.src.outputs.commit }}
@@ -61,10 +61,10 @@ jobs:
           # partial clone: only the blobs the sparse paths need are fetched
           filter: blob:none
           sparse-checkout: work/election-atlas/data/state-legislation
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Refuse a config whose pre-prod environment could touch a live resource
