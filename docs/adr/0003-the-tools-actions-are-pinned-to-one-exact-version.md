@@ -33,7 +33,7 @@ names commit `39c475ecc4457c8918d89682534ec841cdb868ed`, the commit the moving `
    is the commit the workflows ran before, so no step behaves differently.
 
 2. **`.github/dependabot.yml` turns on the `github-actions` updater**, daily, on the repository
-   root, as the tool's `RELEASING.md` gives it, with one addition (decision 3). The file is the
+   root, as the tool's `RELEASING.md` gives it, with two additions (decisions 3 and 4). The file is the
    whole change: no repository setting was changed by hand.
 
 3. **Dependabot stays on for every action, and the others share one pull request.** The block
