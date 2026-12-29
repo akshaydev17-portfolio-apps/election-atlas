@@ -41,7 +41,10 @@ asked anything. It does not show that the key can write.
      a bucket that could not be read is never taken for an empty one.
   3. For each document: the same content hash as the manifest's entry means
      nothing new, and it is left alone, as is every entry for a document this
-     run did not build.
+     run did not build. When the index names a document the Harvester could not
+     build (`unbuilt`: the sessions), the rest is published as ever, the
+     manifest keeps the entry it has for that one, or has none, and the run
+     exits 1 at the end.
   4. A document under one of its floors (a roster with fewer sitting members
      than its floor) is held: the manifest keeps the version it has. The same
      document, fact for fact (the same content hash), built on three different
@@ -164,7 +167,8 @@ def load(documents):
         index = json.loads((documents / mpdocs.INDEX).read_text(encoding='utf-8'))
     except (OSError, ValueError) as error:
         raise Stopped(f'no readable {mpdocs.INDEX} in {documents}') from error
-    if not isinstance(index, dict) or index.get('schema') != mpdocs.SCHEMA or not isinstance(index.get('documents'), dict) or not index['documents']:
+    if not isinstance(index, dict) or index.get('schema') != mpdocs.SCHEMA or not isinstance(index.get('documents'), dict) or not index['documents'] \
+            or not isinstance(index.get('unbuilt'), dict):
         raise Stopped(f'{mpdocs.INDEX} is not a {mpdocs.SCHEMA} index of documents')
     stored, problems = {}, []
     for kind, found in index['documents'].items():
@@ -296,7 +300,7 @@ def publish(documents, bucket, now, say=print):
     before = (current or {}).get('documents', {})
     held_before = (current or {}).get('held', {})
     today = now.strftime('%Y-%m-%d')
-    report = {'ok': True, 'changed': False, 'manifest': None, 'published': [], 'same': [], 'held': {}, 'notes': [],
+    report = {'ok': True, 'changed': False, 'manifest': None, 'published': [], 'same': [], 'held': {}, 'unbuilt': index['unbuilt'], 'notes': [],
               'documents': {}, 'seats_changed': {}, 'rolled_back_to': None}
     held = {kind: entry for kind, entry in held_before.items() if kind not in index['documents']}
     for kind in sorted(index['documents']):
@@ -313,7 +317,7 @@ def publish(documents, bucket, now, say=print):
             report['same' if what == 'same' else 'published'].append(kind)
     if not report['published'] and held == held_before:
         say('nothing new: no object and no manifest written' if not held else 'nothing new and the same documents held: nothing written')
-        report['ok'] = not held
+        report['ok'] = not held and not report['unbuilt']
         return report
     documents_now = dict(before)
     for kind in report['published']:
@@ -330,7 +334,7 @@ def publish(documents, bucket, now, say=print):
     except Unconfirmed as error:
         return unconfirmed(report, error)
     report['changed'] = True
-    report['ok'] = not held
+    report['ok'] = not held and not report['unbuilt']
     return report
 
 
@@ -402,6 +406,8 @@ def main(argv=None, bucket=None, now=None, say=None, env=None):
         say(f'UNCONFIRMED: {report["failure"]}')
     if report['ok'] is False and report.get('held'):
         say(f'HELD: {", ".join(sorted(report["held"]))}. The manifest keeps the version it had.')
+    for kind, why in sorted(report.get('unbuilt', {}).items()):
+        say(f'NOT BUILT: {kind}: {why}. The manifest keeps the {kind} document it names, or names none, and this run fails.')
     if args.report:
         Path(args.report).parent.mkdir(parents=True, exist_ok=True)
         Path(args.report).write_text(json.dumps(report, indent=1) + '\n', encoding='utf-8')

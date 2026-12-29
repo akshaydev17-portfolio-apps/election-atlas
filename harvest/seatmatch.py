@@ -5,16 +5,16 @@ The atlas's map is the reference: every Lok Sabha seat has an id there
 "NCT of Delhi", "Guwahati" for the map's "Gauhati"). pair() matches a
 publisher's list to the map, state by state, and keeps no list of spellings:
 
-  states   by name; else the map state with the same set of seat names; else,
-           when one state is left on each side, that one.
+  states   by name; else the map state with the same set of seat names.
   seats    inside a state, by name once case, punctuation and bracketed notes
            ("(SC)", "(ex ...)") are dropped; else the closest spelling, taken
            only when it is close and clearly ahead of the next closest, for
-           both names; else, when one seat is left on each side, that one.
+           both names.
 
 Every seat of the map must be paired exactly once, and every seat of the
 publisher's list too. Anything else raises Unmatched and pairs nothing: a seat
-that cannot be placed is never guessed at.
+or a state that cannot be placed is never guessed at, not even when it is the
+only one left on each side.
 
 Standard library only.
 """
@@ -75,10 +75,6 @@ def _states(theirs, ours):
             found[name] = (same[0], 'seats')
             del left[same[0]]
     rest = [n for n in theirs if n not in found]
-    if len(rest) == 1 and len(left) == 1:
-        found[rest[0]] = (next(iter(left)), 'last')
-        left.clear()
-        rest = []
     if rest or left:
         raise Unmatched(f'states not paired: the publisher\'s {sorted(rest)}, the map\'s {sorted(left)}')
     return found
@@ -117,10 +113,6 @@ def _seats(theirs, ours, where):
         found[uid] = (name, 'spelling')
         del mine[uid]
         yours.remove(name)
-    if len(yours) == 1 and len(mine) == 1:
-        found[next(iter(mine))] = (yours[0], 'last')
-        mine.clear()
-        yours = []
     if yours or mine:
         raise Unmatched(f'{where}: seats not paired: the publisher\'s {sorted(yours)}, the map\'s {sorted(mine.values())}')
     return found

@@ -57,10 +57,16 @@ class TheSeatDirectory(unittest.TestCase):
         self.assertEqual({code: state['how'] for code, state in found['states'].items()}, {'IN-AA': 'name', 'IN-BB': 'name', 'IN-CC': 'seats'})
         self.assertEqual(found['states']['IN-CC']['name'], 'NCT of the Capital')
 
-    def test_the_last_state_left_on_each_side_is_paired(self):
-        found = seatmatch.pair({'Alpha': ['North Town', 'Gauhati', 'Kaziranga'], 'Beta & Gamma': ['Riverside', 'Hill Top'],
-                                'Somewhere Renamed': ['Eastern', 'Western']}, self.OURS)
-        self.assertEqual(found['states']['IN-CC'], {'name': 'Somewhere Renamed', 'how': 'last'})
+    def test_a_state_is_not_paired_for_being_the_last_one_left(self):
+        with self.assertRaises(seatmatch.Unmatched) as stopped:
+            seatmatch.pair({'Alpha': ['North Town', 'Gauhati', 'Kaziranga'], 'Beta & Gamma': ['Riverside', 'Hill Top'],
+                            'Somewhere Renamed': ['Eastern', 'Western']}, self.OURS)
+        self.assertIn("the publisher's ['Somewhere Renamed'], the map's ['IN-CC']", str(stopped.exception))
+
+    def test_a_seat_is_not_paired_for_being_the_last_one_left(self):
+        with self.assertRaises(seatmatch.Unmatched) as stopped:
+            seatmatch.pair({'Goa': ['North Goa', 'Zzyx']}, {'IN-GA': {'names': ['Goa'], 'seats': {'S05_1': 'North Goa', 'S05_2': 'South Goa'}}})
+        self.assertIn("the publisher's ['Zzyx'], the map's ['South Goa']", str(stopped.exception))
 
     def test_two_states_that_cannot_be_told_apart_stop_it(self):
         with self.assertRaises(seatmatch.Unmatched) as stopped:
@@ -267,6 +273,44 @@ class TheDailyCheck(unittest.TestCase):
             self.assertNotEqual(first[kind]['key'], later[kind]['key'])     # other bytes (the fetch time), so another name
         self.assertEqual(later['roster']['fetched_at'], '2027-01-05T21:17:00Z')
 
+    def test_a_sitting_member_whose_party_the_list_leaves_blank_is_in_the_roster_with_a_blank_party(self):
+        for blank in (None, '', ' '):
+            lists = MemberList()
+            lists.of('S03_9')[0].update(partySname=blank, partyFname=blank)
+            ok, docs, *_ = run(lists)
+            self.assertTrue(ok)
+            self.assertEqual(docs['roster']['data']['seats']['S03_9']['sitting']['party'], {'short': '', 'name': ''})
+
+    def test_sessions_that_cannot_be_built_leave_the_roster_and_the_seats_built_and_say_why(self):
+        def no_date(latest):
+            latest['sessions'][0]['dates'].append('2026-12-03')
+
+        def no_period(latest):
+            del latest['sessions'][0]['sessionPeriod']
+
+        def twice(latest):
+            latest['sessions'][1]['sessionNo'] = latest['sessions'][0]['sessionNo']
+
+        def no_number(latest):
+            latest['sessions'][0]['sessionNo'] = '\u00b2'
+
+        def no_sessions(latest):
+            del latest['sessions']
+        want = run(MemberList())[2]['documents']
+        for spoil, why in ((no_date, 'not dd/mm/yyyy'), (no_period, 'lacks sessionNo, sessionPeriod or dates'), (twice, 'two sessions with one number'),
+                           (no_number, 'a session whose number'), (no_sessions, 'no list of sessions')):
+            with self.subTest(spoil=spoil.__name__):
+                lists = MemberList()
+                spoil(lists.sessions[1])
+                ok, docs, index, report, said, requests, files = run(lists)
+                self.assertTrue(ok, said)
+                self.assertEqual((sorted(docs), len(files), len(requests)), (['roster', 'seats'], 3, 2))
+                self.assertEqual({kind: found['content'] for kind, found in index['documents'].items()}, {kind: want[kind]['content'] for kind in ('roster', 'seats')})
+                self.assertEqual(list(index['unbuilt']), ['sessions'])
+                self.assertIn(why, index['unbuilt']['sessions'])
+                self.assertEqual((report['unbuilt'], report['failure']), (index['unbuilt'], None))
+                self.assertIn('the sessions document cannot be built', said)
+
     def test_a_roster_under_its_floor_is_built_and_marked_for_the_publisher_to_hold(self):
         lists = MemberList()
         for uid in sorted(uid for state in lists.map.values() for uid in state['seats'])[:50]:
@@ -348,11 +392,19 @@ class WhatStopsTheDailyCheck(unittest.TestCase):
         lists.rows[3]['mpsno'] = lists.rows[4]['mpsno']
         self.stopped(lists, 'members', 'two rows with one member number')
 
-    def test_a_session_list_that_changed_shape_stops_it_before_the_member_list_is_asked_for(self):
+    def test_a_session_list_that_does_not_give_the_lok_sabhas_number_stops_it_before_the_member_list_is_asked_for(self):
+        for sessions, why in (([], 'not a list of Lok Sabhas'), ({'loksabha': 18}, 'not a list of Lok Sabhas'), ([{'sessions': []}], 'lacks loksabha'),
+                              ([{'loksabha': 17, 'sessions': []}, {'loksabha': 'eighteen', 'sessions': []}], 'a loksabha that is not a number')):
+            with self.subTest(sessions=sessions):
+                lists = MemberList()
+                lists.sessions = sessions
+                report, requests = self.stopped(lists, 'sessions', why)
+                self.assertEqual(len(requests), 1)
+
+    def test_a_seat_name_the_map_does_not_know_stops_it_though_it_is_the_last_one_left(self):
         lists = MemberList()
-        del lists.sessions[1]['sessions'][0]['dates']
-        report, requests = self.stopped(lists, 'sessions', 'a session lacks sessionNo, sessionPeriod or dates')
-        self.assertEqual(len(requests), 1)
+        lists.of('S05_2')[0]['constName'] = 'Zzyx'
+        self.stopped(lists, 'seats', "the publisher's ['Zzyx'], the map's ['South Goa']")
 
     def test_a_document_whose_source_is_not_the_answer_fetched_is_refused_by_the_gate(self):
         doc = mpdocs.document('roster', {'publisher': 'sansad', 'url': 'https://sansad.in/api_ls/member', 'sha256': 'a' * 64,
@@ -361,11 +413,11 @@ class WhatStopsTheDailyCheck(unittest.TestCase):
             cache = Path(tmp) / 'cache'
             cache.mkdir()
             with self.assertRaises(parliament.Stopped) as none_cached:
-                parliament.write([(doc, [])], Path(tmp) / 'out', cache, {}, 'now')
+                parliament.write([(doc, [])], {}, Path(tmp) / 'out', cache, {}, 'now')
             self.assertIn('no cached copy', str(none_cached.exception))
             parliament.cache_path(cache, doc['source']['url']).write_bytes(b'other bytes')
             with self.assertRaises(parliament.Stopped) as other_bytes:
-                parliament.write([(doc, [])], Path(tmp) / 'out', cache, {}, 'now')
+                parliament.write([(doc, [])], {}, Path(tmp) / 'out', cache, {}, 'now')
             self.assertIn('does not match the cached copy', str(other_bytes.exception))
             self.assertEqual(list((Path(tmp) / 'out').glob('*.json')), [])
 

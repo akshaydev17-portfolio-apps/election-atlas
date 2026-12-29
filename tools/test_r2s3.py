@@ -15,6 +15,7 @@ bucket for these requests. The job's first step on a runner shows that
 (`harvest/publish.py --check`), before sansad.in is asked anything.
 """
 import datetime as dt
+import http.client
 import sys
 import unittest
 from pathlib import Path
@@ -148,6 +149,33 @@ class WhatIsNotAYes(Served):
             bucket.put('k.json', b'once', only_if_absent=True)
         self.assertEqual(raised.exception.status, 412, 'the second try finds the first one\'s object: the caller reads it back to tell')
         self.assertEqual(r2.objects[OWN]['k.json'], b'once')
+
+    def test_an_answer_cut_short_is_no_answer_and_is_asked_again(self):
+        for how in ('cut', 'cut refusal'):
+            with self.subTest(how=how, then='a whole answer'):
+                r2, bucket = self.serve(fail=lambda method, name, key, count: how if count == 1 else None)
+                r2.objects[OWN]['k.json'] = b'there'
+                self.assertEqual(bucket.get('k.json'), b'there')
+                self.assertEqual((len(r2.requests), self.sleeps), (2, [2]))
+            for ask in (lambda bucket: bucket.get('k.json'), lambda bucket: bucket.put('k.json', b'{}')):
+                with self.subTest(how=how, then='never a whole one'):
+                    r2, bucket = self.serve(fail=lambda method, name, key, count: how)
+                    r2.objects[OWN]['k.json'] = b'there'
+                    with self.assertRaises(r2s3.S3Error) as raised:
+                        ask(bucket)
+                    self.assertEqual((raised.exception.status, raised.exception.refused, len(r2.requests), self.sleeps), (None, False, 3, [2, 5]))
+
+    def test_an_answer_that_is_not_http_is_no_answer_and_quotes_nothing_the_host_sent(self):
+        def garbled(request, timeout):
+            raise http.client.BadStatusLine('what the host sent')
+        sleeps = []
+        bucket = r2s3.R2Bucket('https://r2.example', OWN, KEY_ID, SECRET, opener=garbled, sleep=sleeps.append)
+        for ask in (lambda: bucket.get('k.json'), lambda: bucket.put('k.json', b'{}')):
+            sleeps.clear()
+            with self.assertRaises(r2s3.S3Error) as raised:
+                ask()
+            self.assertEqual((raised.exception.status, raised.exception.refused, sleeps), (None, False, [2, 5]))
+            self.assertNotIn('what the host sent', str(raised.exception))
 
     def test_a_redirect_is_not_followed_so_a_signed_request_reaches_no_other_host(self):
         with StandIn(lambda request: (200, {}, b'{"from": "somewhere else"}')) as elsewhere:

@@ -359,6 +359,44 @@ class TheLastWrite(Published):
         self.assertIn('no readable index.json', report['failure'])
 
 
+class SessionsThatCannotBeBuilt(Published):
+    """The session list gives the Lok Sabha's number and a sitting date that is no date: the rest is published, and the run fails."""
+
+    def spoil(self):
+        self.lists.sessions[1]['sessions'][0]['dates'].append('2026-12-03')
+
+    def test_the_roster_is_published_and_the_manifest_keeps_its_sessions_entry_and_the_run_fails(self):
+        self.publish(0)
+        first = self.bucket.manifest()
+        self.lists.vacate('S15_1', 'Died')
+        self.spoil()
+        status, report, said = self.publish(1)
+        self.assertEqual((status, report['ok'], report['changed'], report['published'], report['same']), (1, False, True, ['roster'], ['seats']))
+        self.assertEqual(report['unbuilt'], {'sessions': 'a sitting date that is not dd/mm/yyyy'})
+        now = self.bucket.manifest()
+        self.assertEqual(now['documents']['sessions'], first['documents']['sessions'])
+        self.assertNotEqual(now['documents']['roster'], first['documents']['roster'])
+        self.assertIn('NOT BUILT: sessions', said)
+
+    def test_a_first_publish_names_no_sessions_document_until_one_can_be_built(self):
+        self.spoil()
+        status, report, said = self.publish(0)
+        self.assertEqual((status, report['published'], report['manifest']['confirmed']), (1, ['roster', 'seats'], True))
+        self.assertEqual(sorted(self.bucket.manifest()['documents']), ['roster', 'seats'])
+        self.lists = MemberList()
+        status, report, said = self.publish(1)
+        self.assertEqual((status, report['published'], report['unbuilt']), (0, ['sessions'], {}))
+        self.assertEqual(sorted(self.bucket.manifest()['documents']), ['roster', 'seats', 'sessions'])
+
+    def test_with_nothing_else_new_nothing_is_written_and_the_run_still_fails(self):
+        self.publish(0)
+        before = dict(self.bucket.objects)
+        self.spoil()
+        status, report, said = self.publish(1)
+        self.assertEqual((status, report['ok'], report['changed'], report['same']), (1, False, False, ['roster', 'seats']))
+        self.assertEqual(self.bucket.objects, before)
+
+
 class ARosterUnderItsFloor(Published):
     """493 sitting members where the floor is 500: a fault in the list, or the world?"""
 
@@ -638,6 +676,22 @@ class ThroughTheRealClient(Published):
         status, report, said = self.publish(0)
         self.assertEqual((status, report['published']), (0, ['roster', 'seats', 'sessions']), said)
         self.assertEqual(sorted(json.loads(r2.objects[PREPROD][mpdocs.MANIFEST_KEY])['documents']), ['roster', 'seats', 'sessions'])
+
+    def test_a_manifest_whose_write_or_read_back_is_cut_short_is_reported_as_unconfirmed(self):
+        for method, first_cut in (('PUT', 1), ('GET', 2)):          # the first GET is the read before publishing
+            with self.subTest(method=method):
+                r2 = self.serve([PREPROD], fail=lambda asked, name, key, count: 'cut' if (asked, key) == (method, mpdocs.MANIFEST_KEY) and count >= first_cut else None)
+                status, report, said = self.publish(0)
+                self.assertEqual((status, report['ok'], report['changed'], report['manifest']['confirmed']), (1, False, True, False))
+                self.assertIn('no answer (IncompleteRead)', report['failure'])
+                self.assertIn(mpdocs.MANIFEST_KEY, r2.objects[PREPROD])
+
+    def test_a_document_whose_write_is_never_answered_whole_stops_it_with_a_report_and_no_manifest(self):
+        r2 = self.serve([PREPROD], fail=lambda method, name, key, count: 'cut refusal' if method == 'PUT' else None)
+        status, report, said = self.publish(0)
+        self.assertEqual((status, report['changed']), (1, False))
+        self.assertIn('no answer (IncompleteRead)', report['failure'])
+        self.assertEqual(r2.objects[PREPROD], {})
 
 
 if __name__ == '__main__':

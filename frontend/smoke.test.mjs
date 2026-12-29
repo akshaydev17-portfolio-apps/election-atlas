@@ -26,10 +26,10 @@
 // four parts far apart, is drawn as four named insets.
 // On a phone (360, 390 and 412 px) every page must also lay out at exactly the
 // screen's width, so the browser never zooms the whole page out.
-// A roster is published for five seats (ROSTER below: made-up members, in the
+// A roster is published for six seats (ROSTER below: made-up members, in the
 // shape the Parliament-record Harvester writes), as files of the static
 // stand-in or, with SITE_THEMES_DIR, as objects of the Worker's local bucket,
-// which the Worker then serves (backend/src/mpdocs.js). Those five pages must
+// which the Worker then serves (backend/src/mpdocs.js). Those six pages must
 // name the roster's sitting member and party, or say the seat has none; every
 // other seat's page, which the roster has no entry for, must be as it was.
 import assert from 'node:assert/strict';
@@ -48,11 +48,12 @@ const DIST = process.env.SMOKE_DIST ?? fileURLToPath(new URL('../dist/', import.
 const CHROME = process.env.CHROME_PATH
   ?? ['/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync);
 /* ── the roster these tests publish ───────────────────────────────────────
-   Five seats of the map, by the map's ids, with made-up members: a seat whose
+   Six seats of the map, by the map's ids, with made-up members: a seat whose
    member died (Shillong), one with two former members and nobody sitting
    (Srinagar), one filled at a by-election (Wayanad, under a party the atlas has
    an entry for), one the 2024 data holds no result for (Surat, under a party it
-   has no entry for) and one more (Nagaon). No real member's row is here. */
+   has no entry for), one whose party the list leaves blank (Nanded) and one more
+   (Nagaon). No real member's row is here. */
 const ATLAS = '/elections/india/';
 const MP_MANIFEST = `${ATLAS}data/mp/v1/manifest.json`;
 const ROSTER_KEY = 'data/mp/v1/roster.0123456789ab.json';
@@ -66,6 +67,7 @@ const ROSTER = {
     S11_4: { sitting: { mpsno: 9010, name: 'Member Ten', party: { short: 'INC', name: 'Indian National Congress' } },
       others: [{ mpsno: 9009, name: 'Member Nine', status: 'Resigned' }] },
     S06_24: { sitting: { mpsno: 9020, name: 'D K Member-Twenty', party: { short: 'Made Up (X)', name: 'Made Up Party (X)' } }, others: [] },
+    S13_16: { sitting: { mpsno: 9040, name: 'Member Forty', party: { short: '', name: '' } }, others: [] },
     S03_9: { sitting: { mpsno: 9030, name: 'Member Thirty', party: { short: 'BJP', name: 'Bharatiya Janata Party' } }, others: [] },
   } },
 };
@@ -402,7 +404,7 @@ test('MP page: Bathinda shows its fund and Lok Sabha record; Janjgir-Champa and 
 });
 
 /* ── who holds the seat: the published roster, else the 2024 result ───────
-   PUBLISHED holds a roster for five seats. Their pages name who the roster says
+   PUBLISHED holds a roster for six seats. Their pages name who the roster says
    sits, with the party as the Lok Sabha's member list gives it, or say the seat
    has no sitting member; the 2024 result is then a line of its own. */
 
@@ -457,6 +459,16 @@ test('MP page, a roster published: Surat, which the 2024 data holds no result fo
   assert.equal(seen.monogram, 'DK');
   assert.equal(seen.link, 'https://sansad.in/ls/members/biography/9020?locale=en');
   assert.equal(seen.result2024, null, 'no 2024 line: the data holds no poll for Surat');
+});
+
+test('MP page, a roster published: Nanded, whose sitting member the list gives no party for, names the member and hides the party row', async () => {
+  const seen = await hero('/elections/india/mp/?s=IN-MH&c=nanded');
+  assert.deepEqual([seen.seat, seen.roster], ['S13_16', ROSTER_KEY]);
+  assert.equal(seen.name, 'Member Forty');
+  assert.equal(seen.role, 'SITTING MEMBER · LOK SABHA');
+  assert.equal(seen.monogram, 'MF');
+  assert.deepEqual([seen.party, seen.partyHidden, seen.symbol, seen.swatch], ['', true, null, false], 'no party row, and not the 2024 winner\'s party');
+  assert.match(seen.result2024, /^2024 general election: won by \S/);
 });
 
 test('MP page, a roster published: a seat with no sitting member says so, and names the member the list still has', async () => {

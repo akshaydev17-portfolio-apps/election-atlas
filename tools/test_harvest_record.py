@@ -26,7 +26,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / 'tools'))
 from harvest import record  # noqa: E402
-from standin import StandIn  # noqa: E402
+from standin import CUT_SHORT, StandIn  # noqa: E402
 
 ENV = {'GITHUB_REPOSITORY': 'o/r', 'GITHUB_SERVER_URL': 'https://github.com', 'GITHUB_RUN_ID': '77', 'GITHUB_SHA': 'c' * 40, 'GITHUB_TOKEN': 'the-token'}
 TITLE = 'Harvester: Parliament record is failing (pre-prod)'
@@ -45,6 +45,10 @@ BLOCKED = {'ok': False, 'failure': {'what': 'sessions', 'reason': 'status 403 @s
 HELD = {'ok': False, 'changed': True, 'manifest': {'stamp': '20261231T212000Z', 'sha256': 'e' * 64}, 'published': [], 'same': ['seats', 'sessions'],
         'held': {'roster': {'floor': 'sitting-members', 'value': 493, 'days': ['2026-12-31']}},
         'notes': ['roster: sitting-members is 493, under its floor of 500: held, day 1 of 3'], 'documents': {}, 'seats_changed': {}, 'rolled_back_to': None}
+
+WHY = 'a sitting date that is not dd/mm/yyyy'
+NO_SESSIONS = dict(HARVESTED, unbuilt={'sessions': WHY})
+ROSTER_ONLY = dict(PUBLISHED, ok=False, manifest={'stamp': '20261230T212000Z', 'sha256': 'd' * 64, 'confirmed': True}, same=['seats'], unbuilt={'sessions': WHY})
 
 
 class FakeGitHub:
@@ -148,7 +152,7 @@ class TheCheckRecord(Recorded):
         self.assertEqual(written, {
             'harvester': 'parliament', 'instance': 'preprod', 'manifest': {'stamp': '20261230T212000Z', 'sha256': 'd' * 64},
             'documents': {'roster': {'before': 'a' * 64, 'after': 'b' * 64}}, 'published': ['roster'], 'seats_changed': {'roster': ['S15_1']},
-            'held': {}, 'rolled_back_to': None, 'notes': [], 'commit': 'c' * 40, 'run': 'https://github.com/o/r/actions/runs/77'})
+            'held': {}, 'unbuilt': {}, 'rolled_back_to': None, 'notes': [], 'commit': 'c' * 40, 'run': 'https://github.com/o/r/actions/runs/77'})
 
     def test_a_later_record_is_added_to_the_branch_that_is_there(self):
         self.hub.refs['harvest-log'] = 'commit-from-before'
@@ -340,6 +344,61 @@ class TheKeyAndTheLastWrite(Recorded):
         self.run_it(publish='failure', published={'ok': False, 'changed': False, 'failure': 'roster could not be written to the bucket: status 503'})
         self.assertIn('The manifest is the one it was', self.hub.issues[0]['body'])
         self.assertEqual(self.hub.files, {})
+
+
+class AnAnswerCutShort(Recorded):
+    def cut(self, method, start):
+        whole = self.hub.answer
+        self.hub.answer = lambda request: ((200, {'Content-Type': 'application/json'}, CUT_SHORT)
+                                           if request.method == method and request.path.startswith('/repos/o/r' + start) else whole(request))
+
+    def test_while_writing_the_record_it_fails_the_job_and_the_alert_is_still_handled(self):
+        self.hub.issue(TITLE)
+        self.cut('GET', '/git/ref/')
+        status, said = self.run_it()
+        self.assertEqual(status, 1)
+        self.assertIn('check record: NOT written (GET /git/ref/heads/harvest-log: IncompleteRead)', said)
+        self.assertEqual(self.hub.issues[0]['state'], 'closed')
+
+    def test_while_reading_the_issues_it_fails_the_job_in_words(self):
+        self.cut('GET', '/issues')
+        status, said = self.run_it()
+        self.assertEqual(status, 1)
+        self.assertIn('the issue could not be read or written', said)
+
+
+class SessionsThatCouldNotBeBuilt(Recorded):
+    def test_the_alert_says_so_and_that_the_roster_was_published_and_the_record_lists_it(self):
+        status, said = self.run_it(publish='failure', harvested=NO_SESSIONS, published=ROSTER_ONLY)
+        self.assertEqual(status, 0, said)
+        body = self.hub.issues[0]['body']
+        self.assertIn('The **sessions** document could not be built', body)
+        self.assertIn(WHY, body)
+        self.assertIn('The **roster** was built and was published.', body)
+        self.assertNotIn('The publish job failed', body)
+        ((_, text),) = self.hub.files.items()
+        written = json.loads(text)
+        self.assertEqual((written['published'], written['unbuilt']), (['roster'], {'sessions': WHY}))
+
+    def test_the_alert_claims_no_publish_of_the_roster_that_did_not_happen(self):
+        same = dict(NOTHING_NEW, ok=False, same=['roster', 'seats'], unbuilt={'sessions': WHY})
+        stopped = {'ok': False, 'changed': False, 'failure': 'roster could not be written to the bucket: status 503'}
+        unsure = dict(UNCONFIRMED, unbuilt={'sessions': WHY})
+        held = dict(HELD, same=['seats'], unbuilt={'sessions': WHY})
+        for published, says in ((same, 'is the same as the published one'), (stopped, 'The manifest is the one it was'), (unsure, 'could not confirm it'),
+                                (held, 'Held back, the published version kept: **roster**'), (None, 'It did not say why')):
+            with self.subTest(says=says):
+                self.hub = FakeGitHub()
+                self.run_it(publish='failure', harvested=NO_SESSIONS, published=published)
+                body = self.hub.issues[0]['body']
+                self.assertIn('The **sessions** document could not be built', body)
+                self.assertIn(says, body)
+                self.assertNotIn('was built and was published', body)
+
+    def test_the_first_run_that_builds_them_closes_the_issue(self):
+        self.run_it(publish='failure', harvested=NO_SESSIONS, published=ROSTER_ONLY)
+        self.run_it()
+        self.assertEqual(self.hub.issues[0]['state'], 'closed')
 
 
 if __name__ == '__main__':

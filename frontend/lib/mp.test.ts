@@ -280,11 +280,12 @@ test('a document is a roster only in the shape the Harvester writes, and a seat\
     S24_4: { sitting: { mpsno: 9006, name: '  ', party: { short: 'X', name: 'Party X' } }, others: [] },      // no name
     S24_5: { sitting: null },                                                                                // no list of others
     S24_6: 'Member Six',
+    S24_7: { sitting: { mpsno: 9007, name: 'Member Seven', party: { short: 'X', name: null } }, others: [] },   // a party name that is not text
   }));
   assert.ok(roster);
   assert.deepEqual(seatHolder(roster, GORAKHPUR), sits('Member One', 'BJP', 'Bharatiya Janata Party'));
   assert.deepEqual(seatHolder(roster, 'S15_1'), { sitting: null, others: [{ mpsno: 9002, name: 'Member Two', status: 'Died' }] });
-  for (const uid of ['S24_1', 'S24_2', 'S24_3', 'S24_4', 'S24_5', 'S24_6', 'S99_9', 'constructor', '__proto__']) assert.equal(seatHolder(roster, uid), null, uid);
+  for (const uid of ['S24_1', 'S24_2', 'S24_3', 'S24_4', 'S24_5', 'S24_6', 'S24_7', 'S99_9', 'constructor', '__proto__']) assert.equal(seatHolder(roster, uid), null, uid);
   assert.equal(seatHolder(null, GORAKHPUR), null);
   const good = rosterOf({});
   for (const doc of [null, 'x', [], {}, { ...good, kind: 'seats' }, { ...good, schema: 'mp/v2' }, { ...good, provenance: 'draft' }, { ...good, data: null },
@@ -305,6 +306,16 @@ test('with a roster the page names the sitting member and party as the Lok Sabha
   assert.equal(m.profileURL, 'https://sansad.in/ls/members/biography/9001?locale=en');
   assert.equal(m.listLine, 'Member and party, per the Lok Sabha’s member list, read 31 Dec 2026');
   assert.equal(m.constituency, 'Aligarh');
+});
+
+test('a sitting member whose party the list leaves blank is still named, with no party and not as the 2024 winner', () => {
+  const party = { short: '', name: '' };
+  const roster = asRoster(rosterOf({ S24_15: { sitting: { mpsno: 9001, name: 'Member One', party }, others: [] } }));
+  const holder = seatHolder(roster, 'S24_15');
+  assert.deepEqual(holder, { sitting: { mpsno: 9001, name: 'Member One', party }, others: [] });
+  const m = rostered('IN-UP', 'aligarh', holder);
+  assert.deepEqual([m.evidence, m.nameLine, m.mpsno], ['roster', 'Member One', '9001']);
+  assert.deepEqual([m.party, m.partyLabel], ['', ''], 'no party, and not the 2024 winner\'s');
 });
 
 test('the list\'s name is shown as it is: no case changed, no word dropped', () => {

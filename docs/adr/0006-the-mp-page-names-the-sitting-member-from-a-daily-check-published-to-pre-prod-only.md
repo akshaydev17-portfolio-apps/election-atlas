@@ -42,7 +42,14 @@ What was known when this was built:
    `Election Atlas (+https://akshayprabhakant.com/elections/)` (a config value, no email), a
    request retried after 30, 60 and 120 s when it got no complete answer or 408, 429 or 5xx, and
    not retried when the host refused it. It builds three documents, `seats`, `sessions` and
-   `roster`, or stops and builds none. Nothing is built from part of an answer.
+   `roster`, or stops and builds none, with one exception. The roster takes only the Lok Sabha's
+   number from the session list. When that number is there and the sessions document cannot be
+   built (a sitting date that is not dd/mm/yyyy, a missing period, two sessions with one number),
+   `seats` and `roster` are still built and published. `sessions` is not published in that run: the
+   manifest keeps the sessions document it already names, or names none if it never had one. The
+   publish job then fails, and the alert says that the sessions document could not be built and
+   that the roster was published. An answer that does not give the number stops the run with
+   nothing built.
 
 2. **Only the public role is kept.** Of a member's row the check reads eight fields: member
    number, first and last name, party short and full name, state, seat and status. Nothing else
@@ -52,8 +59,10 @@ What was known when this was built:
 
 3. **Seats are paired with the map on every run, one to one, or the run stops.**
    `harvest/seatmatch.py` pairs states by name, or by the set of their seats when the name
-   differs; and seats by name, or by a spelling that is clearly the closest on both sides. The
-   pairing is not remembered between runs. A list that does not pair with exactly the map's 543
+   differs; and seats by name, or by a spelling that is clearly the closest on both sides. Nothing
+   is paired by being the last one left: a state or seat name it does not recognise stops the run
+   with nothing built and raises the alert. The pairing is not remembered between runs. A list
+   that does not pair with exactly the map's 543
    seats stops the run. Who sits is decided by the list's status and member number, never by
    comparing a name with the 2024 winner's.
 
@@ -84,8 +93,9 @@ What was known when this was built:
 
 8. **A record and an alert.** A run that published leaves one small file on the branch
    `harvest-log`: the manifest's time and hash, each document's hash before and after, the ids of
-   the seats whose entry changed, and the run's address. A run that fails, or holds a document,
-   opens the issue "Harvester: Parliament record is failing (pre-prod)", or comments on the open
+   the seats whose entry changed, what was held or could not be built, and the run's address. A
+   run that fails, holds a document or could not build the sessions document opens the issue
+   "Harvester: Parliament record is failing (pre-prod)", or comments on the open
    one; the first run that passes closes it.
 
 9. **The Worker serves the manifest and the documents, and says 204 when there is no manifest.**
@@ -96,7 +106,8 @@ What was known when this was built:
 10. **The page reads the roster, and falls back to what it showed before.** With a roster: the
     sitting member's name as the list spells it, the party's full name as the list gives it, "per
     the Lok Sabha's member list, read <date>", and the 2024 result one line below, labelled as
-    that. A seat nobody sits for: "No sitting member", who last held it and why, no monogram, no
+    that. A sitting member whose party the list leaves blank is still named, with no party row. A
+    seat nobody sits for: "No sitting member", who last held it and why, no monogram, no
     party. With no manifest, an unreadable one, or a roster with no entry for the seat: exactly
     the page of before. The party's colour and symbol are the atlas's only when the list's short
     name is an atlas party code letter for letter and the two full names agree; that holds for 11
@@ -200,6 +211,17 @@ by where the workflow file lives. It is chosen inside the run:
   in mind.
 - Its schedule is staggered from pre-prod's, so the two never ask sansad.in at the same minute.
   The two instances never hold each other's key.
+
+### Where rollback, the check record and the release of a held roster come from
+
+The plan is an accepted document kept outside this repository, so a reader here cannot see that
+it asks for these three. Each is required by it:
+
+- **Rollback by one manual run, with kept manifests**: the plan's section 7.3.
+- **The check record on the branch `harvest-log`**: the plan's section 5.6, and its step 2's
+  done-when, "the first record is on harvest-log".
+- **A real shrink of the roster clearing by itself after three runs on three different days**: the
+  plan's section 6.3.
 
 ### Requests to government hosts
 
@@ -313,13 +335,15 @@ bucket puts pre-prod's pages back to the 2024 winner.
 - The daily check against a stand-in sansad.in (`tools/mp_standin.py`: made-up members for the
   map's real seats, with the list's real spellings and personal-kind fields to catch a leak):
   the two requests, their gap and client string, the three documents, a by-election, a vacancy;
-  and each way a run must stop with nothing built: a refused request, a failing one after its
+  a sessions document that cannot be built beside a roster that is; and each way a run must stop
+  with nothing built: a refused request, a failing one after its
   retries, HTML where JSON is expected, a list cut short, a missing field, a seat that cannot be
   paired, two sitting members, a document the gate refuses.
 - The publish job against a bucket in memory: a first publish, nothing changed, one document
   changed, the manifest last, a read-back that differs, an object already there with other
   bytes, a held roster and its release on the third day, the same count with other seats empty
-  starting the count again, a manifest sent and not confirmed, a rollback and its refusals.
+  starting the count again, a roster published with the sessions unbuildable and the manifest's
+  sessions entry left as it was, a manifest sent and not confirmed, a rollback and its refusals.
 - The guard and the key: every other bucket name refused for all three commands before any
   request; a Worker config that binds another bucket for pre-prod, or the same one for live,
   refused; each missing secret named, with the deploy token present and unused.
@@ -327,7 +351,8 @@ bucket puts pre-prod's pages back to the 2024 winner.
   Signature Version 4 documentation, which it reproduces to the digit; and against a stand-in
   for R2's S3 API whose key is limited to one bucket (`tools/r2_standin.py`), which works each
   signature out again: a whole publish through the real client, another bucket refused, a wrong
-  secret refused, a missing object told from every other 404, a failure retried, a write the
+  secret refused, a missing object told from every other 404, a failure or an answer that is
+  malformed or cut short retried, a write the
   bucket did and reported as failed.
 - The record job against a stand-in GitHub: the branch made, the record, the issue opened,
   commented on and closed, and that an issue somebody else opened is left alone.
@@ -345,7 +370,8 @@ bucket puts pre-prod's pages back to the 2024 winner.
   state page; phone widths. And the sweep with a roster that agrees, one that names another
   member, one that lacks a seat, and one the host then refuses.
 - Once, by hand, with two polite requests on 2026-12-29: the real session list and member list
-  through the same code. 543 of 543 seats paired, 540 by name and 3 by spelling; 539 sitting
+  through the same code. 543 of 543 seats paired, 540 by name, 3 by spelling and none by being
+  the last one left; 539 sitting
   members and 4 seats with none; three documents that pass the gate, of 71,889, 50,732 and 3,116
   bytes; no field of a row beyond the eight in any of them. The answers were not kept in the
   repository.

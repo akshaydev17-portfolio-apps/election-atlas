@@ -421,6 +421,10 @@ test('a page against the roster\'s entry for its seat: the name letter for lette
   assert.deepEqual(againstRoster(entry, { ...shown, name: 'MEMBER S05_1' }), ['the header names "MEMBER S05_1"; the roster\'s sitting member is "Member S05_1"']);
   assert.deepEqual(againstRoster(entry, { ...shown, party: 'MUP' }), ['the header\'s party is "MUP"; the roster\'s is "Made Up Party"']);
   assert.deepEqual(againstRoster(entry, { ...shown, monogram: false }), ['the roster has a sitting member and the page draws no monogram']);
+  // the list gives the member no party: no party shown is right, and any shown is wrong
+  const noParty = { ...entry, sitting: { ...entry.sitting, party: { short: '', name: '' } } };
+  assert.deepEqual(againstRoster(noParty, { ...shown, party: '' }), []);
+  assert.deepEqual(againstRoster(noParty, shown), ['the header\'s party is "MADE UP PARTY"; the roster\'s is ""']);
   // nobody sits: the page's own sentence (lib/mp.ts) passes, and a page that still draws a member does not
   assert.equal(NO_SITTING_MEMBER, PAGE_SAYS);
   const empty = { name: PAGE_SAYS, role: vacantLine(VACANT.others), party: '', monogram: false };
@@ -435,9 +439,9 @@ test('a page against the roster\'s entry for its seat: the name letter for lette
 });
 
 for (const { how: mode, direct } of MODES) {
-  test(`a roster published: every seat page shows its own entry, a seat with no sitting member says so, and the roster is read a few times, not once a page (${mode})`, async () => {
+  test(`a roster published: every seat page shows its own entry, a seat with no sitting member says so, a member with no party is named without one, and the roster is read a few times, not once a page (${mode})`, async () => {
     const states = ['IN-GA', 'IN-ML', 'IN-KL'];
-    const body = rosterBody(rosterFor(states, { S15_1: VACANT }));
+    const body = rosterBody(rosterFor(states, { S15_1: VACANT, S05_2: { sitting: { mpsno: 9000, name: 'Member S05_2', party: { short: '', name: '' } }, others: [] } }));
     const site = await serving(standIn(DIST, { replace: publishing(() => ({ status: 200, body })) }));
     const result = await sweep({ base: site.origin, browser, direct, states });
     assert.deepEqual(result.failures, []);
@@ -448,7 +452,9 @@ for (const { how: mode, direct } of MODES) {
     assert.match(seat('S05_1').hero, /^MS \| View official photo on sansad\.in ↗ \| MADE UP PARTY \| Member S05_1 \| SITTING MEMBER · LOK SABHA \| 2024 general election: won by /);
     assert.match(seat('S15_1').hero, /^No sitting member \| Last member: Member Two \(died\), per the Lok Sabha’s member list\. \| 2024 general election: won by /);
     assert.deepEqual([seat('S15_1').named, seat('S15_1').hasParty], [false, false]);
-    assert.deepEqual([result.totals.named, result.totals.party], [23, 23], 'every seat but the one nobody sits for');
+    assert.match(seat('S05_2').hero, /^MS \| View official photo on sansad\.in ↗ \| Member S05_2 \| SITTING MEMBER · LOK SABHA/);
+    assert.deepEqual([seat('S05_2').named, seat('S05_2').hasParty], [true, false]);
+    assert.deepEqual([result.totals.named, result.totals.party], [23, 22], 'every seat but the one nobody sits for, and of those all but the one with no party');
     assert.match(report(result), /\nroster data\/mp\/v1\/roster\.0123456789ab\.json: every seat page shows its entry, the sitting member and party or that the seat has none\n/);
     assert.match(summary(result), /\n- roster data\/mp\/v1\/roster\.0123456789ab\.json: every seat page shows its entry/);
     // the sweep's own reads of the roster: at most one for each page open when the first was read, never one a page

@@ -23,8 +23,16 @@ index.json, which says what the run built:
 It writes nothing else and publishes nothing: harvest/publish.py does that, in
 another job. It holds no secret.
 
-Nothing is built from part of an answer. The run stops, exits 1 and builds
-nothing when a request fails, when an answer is not the JSON expected, lacks a
+One document can be missing. The roster needs only the Lok Sabha's number from
+the first answer, so when the sessions in it are not what they were (a sitting
+date that is not dd/mm/yyyy, a session without its periods, two with one number)
+the other two documents are built and handed on, and index.json and the report
+say under `unbuilt` why `sessions` is not there. The run then exits 0, for the
+publish job to go on; harvest/publish.py publishes the rest and then fails.
+
+Nothing else is built from part of an answer. The run stops, exits 1 and builds
+nothing when a request fails, when the first answer does not give the Lok
+Sabha's number, when an answer is not the JSON expected, lacks a
 field the documents are built from or holds more pages than were read, when a
 seat of the list cannot be paired with exactly one seat of the map, when a seat
 has two sitting members, or when a document does not pass the provenance gate
@@ -83,7 +91,7 @@ def text(value):
 def whole(value):
     """A number the host writes as 18, "18" or "18 ": the number, or None."""
     digits = str(value).strip()
-    return int(digits) if digits.isdigit() else None
+    return int(digits) if digits.isdecimal() else None
 
 
 def need(condition, what, reason):
@@ -93,15 +101,21 @@ def need(condition, what, reason):
 
 # ---- what each answer must hold ----
 
-def read_sessions(doc):
-    """(the Lok Sabha's number, the sessions document's data) from the list of Lok Sabhas."""
+def read_loksabha(doc):
+    """The number of the highest Lok Sabha in the list of Lok Sabhas: all the roster needs of that answer."""
     what = 'sessions'
     need(isinstance(doc, list) and doc, what, 'not a list of Lok Sabhas')
     for row in doc:
-        need(isinstance(row, dict) and 'loksabha' in row and 'sessions' in row, what, 'a Lok Sabha lacks loksabha or sessions')
+        need(isinstance(row, dict) and 'loksabha' in row, what, 'a Lok Sabha lacks loksabha')
         need(whole(row['loksabha']) is not None, what, 'a loksabha that is not a number')
-    latest = max(doc, key=lambda row: whole(row['loksabha']))
-    need(isinstance(latest['sessions'], list), what, 'sessions is not a list')
+    return max(whole(row['loksabha']) for row in doc)
+
+
+def read_sessions(doc, loksabha):
+    """The sessions document's data for one Lok Sabha of the list. Raises Stopped when it cannot be built."""
+    what = 'sessions'
+    latest = next(row for row in doc if whole(row['loksabha']) == loksabha)
+    need(isinstance(latest.get('sessions'), list), what, 'the Lok Sabha has no list of sessions')
     sessions = []
     for row in latest['sessions']:
         need(isinstance(row, dict) and all(name in row for name in ('sessionNo', 'sessionPeriod', 'dates')), what,
@@ -115,7 +129,7 @@ def read_sessions(doc):
         sessions.append({'number': whole(row['sessionNo']), 'periods': [text(period) for period in row['sessionPeriod']], 'dates': dates})
     numbers = [session['number'] for session in sessions]
     need(len(set(numbers)) == len(numbers), what, 'two sessions with one number')
-    return whole(latest['loksabha']), {'loksabha': whole(latest['loksabha']), 'sessions': sorted(sessions, key=lambda s: s['number'])}
+    return {'loksabha': loksabha, 'sessions': sorted(sessions, key=lambda s: s['number'])}
 
 
 def read_members(doc):
@@ -229,10 +243,16 @@ class Check:
         return doc, {'publisher': self.publisher, 'url': url, 'sha256': sha256_bytes(answer.body), 'fetched_at': fetched_at}
 
     def run(self):
-        """Make the two requests and build the documents: [(document, floors)]. Raises Stopped."""
+        """Make the two requests and build the documents: ([(document, floors)], {kind: why it could not be built}). Raises Stopped."""
         doc, sessions_source = self.ask('sessions', '/api_ls/business/getAllLoksabhaAndSession?locale=en')
-        loksabha, sessions = read_sessions(doc)
-        self.say(f'   Lok Sabha {loksabha}, {len(sessions["sessions"])} sessions listed')
+        loksabha = read_loksabha(doc)
+        self.say(f'   Lok Sabha {loksabha}')
+        built, unbuilt = [], {}
+        try:
+            built.append((mpdocs.document('sessions', sessions_source, read_sessions(doc, loksabha)), []))
+        except Stopped as stopped:
+            unbuilt['sessions'] = stopped.reason
+            self.say(f'   the sessions document cannot be built: {stopped.reason}. The roster does not need it, so the check goes on')
         doc, members_source = self.ask('members', f'/api_ls/member?lang=en&loksabha={loksabha}&page=1&size={PAGE}')
         rows = read_members(doc)
         del doc     # the whole rows, with what is not for a document, are not kept past here
@@ -241,24 +261,22 @@ class Check:
         except (OSError, ValueError, KeyError, seatmatch.Unmatched) as error:
             raise Stopped('seats', f'the atlas map could not be read ({type(error).__name__})') from error
         seats, where = directory(rows, ours)
-        hows = [seat['sansad']['how'] for seat in seats['seats'].values()]
-        self.say(f'   {len(rows)} rows; every one of the map\'s {len(seats["seats"])} seats paired once: '
-                 f'{hows.count("exact")} by name, {hows.count("spelling")} by spelling, {hows.count("last")} as the last one left')
+        self.say('   every seat of the map paired once, by name or by a clearly closest spelling')
         members, sitting = roster(rows, where, loksabha)
         self.say(f'   {sitting} seats with a sitting member, {len(members["seats"]) - sitting} without; the floor is {FLOOR}')
-        return [
+        built += [
             (mpdocs.document('seats', members_source, seats), []),
-            (mpdocs.document('sessions', sessions_source, sessions), []),
             (mpdocs.document('roster', members_source, members),
              [{'id': 'sitting-members', 'value': sitting, 'floor': FLOOR, 'passed': sitting >= FLOOR}]),
         ]
+        return built, unbuilt
 
 
-def write(built, out, cache, harvester, built_at):
+def write(built, unbuilt, out, cache, harvester, built_at):
     """Gate each document and write it and index.json into `out`. Raises Stopped when the gate refuses one."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    index = {'schema': mpdocs.SCHEMA, 'built_at': built_at, 'harvester': harvester, 'documents': {}}
+    index = {'schema': mpdocs.SCHEMA, 'built_at': built_at, 'harvester': harvester, 'documents': {}, 'unbuilt': unbuilt}
     for doc, floors in built:
         problems = validate(doc, cache)
         if problems:
@@ -277,19 +295,20 @@ def run_url(env):
 
 
 def harvest(out, report=None, fetcher=None, base=SANSAD, data=DATA, say=print, env=None, wall=None, publisher=PUBLISHER):
-    """The whole check. True when the documents were built and written."""
+    """The whole check. True when the documents were built and written, also when the sessions document could not be."""
     env = os.environ if env is None else env
     wall = wall or (lambda: dt.datetime.now(dt.timezone.utc))
     built_at = wall().replace(microsecond=0).isoformat().replace('+00:00', 'Z')
     fetcher = fetcher or PoliteFetcher(timeout=TIMEOUT, run_limit=RUN_LIMIT, log=lambda line: say(f'   {line}'))
-    said = {'harvester': 'parliament', 'at': built_at, 'ok': False, 'requests': [], 'failure': None, 'documents': {}}
+    said = {'harvester': 'parliament', 'at': built_at, 'ok': False, 'requests': [], 'failure': None, 'documents': {}, 'unbuilt': {}}
     say(f'Daily check started {built_at}; client string: {fetcher.client}')
     with tempfile.TemporaryDirectory() as cache:
         check = Check(fetcher, base=base, data=data, cache=cache, out=say, wall=wall, publisher=publisher)
         try:
-            index = write(check.run(), out, cache, {'commit': env.get('GITHUB_SHA'), 'run': run_url(env)}, built_at)
+            index = write(*check.run(), out, cache, {'commit': env.get('GITHUB_SHA'), 'run': run_url(env)}, built_at)
             said['ok'] = True
             said['documents'] = {kind: {'content': found['content'], 'floors': found['floors']} for kind, found in index['documents'].items()}
+            said['unbuilt'] = index['unbuilt']
             say(f'Built {", ".join(sorted(index["documents"]))}: every document passed the provenance gate. Nothing is published by this job.')
         except Stopped as stopped:
             said['failure'] = {'what': stopped.what, 'reason': stopped.reason, 'status': stopped.status}

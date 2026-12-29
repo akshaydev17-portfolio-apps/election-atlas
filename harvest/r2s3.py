@@ -26,14 +26,16 @@ Cloudflare's own AWS CLI example does.
 Three requests only: GET an object, PUT an object, and nothing is ever deleted
 or listed. An answer that is not a plain yes is never taken for one: a missing
 object is 404 with the code NoSuchKey and only that; a refusal (403 and the
-like) and a failure (no answer, 5xx) raise S3Error, the second after two more
-tries. A redirect is not followed: a signed request goes to the endpoint it
-was signed for and nowhere else. The secret is used to sign and is never sent,
-printed or put in an error. Standard library only.
+like) and a failure (no answer, one that is malformed or cut short, 5xx) raise
+S3Error, the second after two more tries. A redirect is not followed: a signed
+request goes to the endpoint it was signed for and nowhere else. The secret is
+used to sign and is never sent, printed or put in an error. Standard library
+only.
 """
 import datetime as dt
 import hashlib
 import hmac
+import http.client
 import re
 import time
 import urllib.error
@@ -76,6 +78,15 @@ class S3Error(Exception):
 
 def sha256_hex(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def _read(response, limit):
+    """Up to `limit` bytes of an answer's body. Raises IncompleteRead when it ends before the length it promised."""
+    data = response.read(limit)
+    promised = response.headers.get('Content-Length', '')
+    if promised.isdigit() and len(data) < min(int(promised), limit):
+        raise http.client.IncompleteRead(data, int(promised) - len(data))
+    return data
 
 
 def _hmac(key, text):
@@ -130,16 +141,17 @@ class R2Bucket:
         request.add_header('Authorization', signature(method, parts.path, headers, payload, self._key_id, self._secret))
         request.add_header('User-Agent', CLIENT)
         try:
-            with self._open(request, timeout=TIMEOUT) as response:
-                return response.read(ANSWER_LIMIT + 1)
-        except urllib.error.HTTPError as error:
-            said = error.read(4096).decode('utf-8', 'replace')
-            error.close()
-            code = re.search(r'<Code>([^<]{1,80})</Code>', said)
-            message = re.search(r'<Message>([^<]{1,300})</Message>', said)
-            raise S3Error(f'{method} {key}: status {error.code}' + (f' {code.group(1)}' if code else '') + (f' ({message.group(1)})' if message else ''),
-                          error.code, code.group(1) if code else None) from None
-        except (OSError, ValueError) as error:
+            try:
+                with self._open(request, timeout=TIMEOUT) as response:
+                    return _read(response, ANSWER_LIMIT + 1)
+            except urllib.error.HTTPError as error:
+                with error:
+                    said = _read(error, 4096).decode('utf-8', 'replace')
+                code = re.search(r'<Code>([^<]{1,80})</Code>', said)
+                message = re.search(r'<Message>([^<]{1,300})</Message>', said)
+                raise S3Error(f'{method} {key}: status {error.code}' + (f' {code.group(1)}' if code else '') + (f' ({message.group(1)})' if message else ''),
+                              error.code, code.group(1) if code else None) from None
+        except (OSError, ValueError, http.client.HTTPException) as error:
             raise S3Error(f'{method} {key}: no answer ({type(error).__name__})') from None
 
     def _ask(self, method, key, body=b'', extra=None):

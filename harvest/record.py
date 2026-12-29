@@ -13,9 +13,9 @@ wrote with --report, when they got that far.
 The check record. A run that wrote a manifest leaves one small JSON file on the
 branch `harvest-log`, at <harvester>/<instance>/<year>/<manifest time>.json:
 the manifest's time and hash, each document's content hash before and after,
-the seat ids whose entry changed, what is held, the commit of the Harvester and
-the run's address. It is the public, permanent log of what was published and
-when; the bucket keeps the manifests themselves. The branch is made on the
+the seat ids whose entry changed, what is held, what could not be built, the
+commit of the Harvester and the run's address. It is the public, permanent log
+of what was published and when; the bucket keeps the manifests themselves. The branch is made on the
 first record, with no parent: it shares no history with main, and main's rules
 do not cover it. A run that published nothing leaves no record. A run whose
 manifest was sent and could not be confirmed leaves its record too, marked
@@ -26,7 +26,9 @@ The alert issue. One per Harvester and instance, by its title:
 
   * a job failed, or a document is held: the open issue gets a comment, or is
     opened, saying which request or document, with what status, and the run;
-    a run with no usable publish key says which secret is missing;
+    a run with no usable publish key says which secret is missing, and a run
+    that could not build the sessions document says so, and whether the roster
+    was published all the same;
   * the three jobs all succeeded: the open issue, if there is one, gets a
     comment and is closed;
   * anything else (a run cancelled, a rollback) leaves the issue as it is.
@@ -43,6 +45,7 @@ only.
 """
 import argparse
 import base64
+import http.client
 import json
 import os
 import sys
@@ -97,7 +100,7 @@ class GitHub:
             if error.code == 404 and missing_ok:
                 return None
             raise GitHubError(f'{method} {path}: status {error.code}') from error
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, http.client.HTTPException) as error:
             raise GitHubError(f'{method} {path}: {type(error).__name__}') from error
 
 
@@ -132,6 +135,7 @@ def check_record(harvester, instance, published, env):
         'harvester': harvester, 'instance': instance, 'manifest': published['manifest'],
         'documents': published.get('documents', {}), 'published': published.get('published', []),
         'seats_changed': published.get('seats_changed', {}), 'held': published.get('held', {}),
+        'unbuilt': published.get('unbuilt', {}),
         'rolled_back_to': published.get('rolled_back_to'), 'notes': published.get('notes', []),
         'commit': env.get('GITHUB_SHA'), 'run': run_url(env),
     }
@@ -172,19 +176,29 @@ def what_failed(ready_result, harvest_result, publish_result, ready, harvested, 
         for request in (harvested or {}).get('requests', []):
             lines.append(f'- request `{request.get("what")}` to `{request.get("host")}`: status {request.get("status")}, '
                          f'{request.get("bytes")} bytes, {request.get("attempts")} attempt(s)')
+    done = published or {}
+    unbuilt = (harvested or {}).get('unbuilt') or {}
+    for kind in sorted(unbuilt):
+        lines.append(f'The **{kind}** document could not be built from what sansad.in answered, and was not published. '
+                     f'The manifest keeps the {kind} document it already names, or names none if it never had one.')
+        lines.append(quoted(unbuilt[kind]))
+    if unbuilt and 'roster' in done.get('published', []) and (done.get('manifest') or {}).get('confirmed'):
+        lines.append('The **roster** was built and was published.')
+    elif unbuilt and 'roster' in done.get('same', []):
+        lines.append('The **roster** was built and is the same as the published one, which stays.')
     if publish_result == 'failure':
-        held = (published or {}).get('held') or {}
+        held = done.get('held') or {}
         if held:
             lines.append('Held back, the published version kept: ' + ', '.join(f'**{kind}**' for kind in sorted(held)) + '.')
-            lines.append(quoted('\n'.join((published or {}).get('notes', []))))
-        if ((published or {}).get('manifest') or {}).get('confirmed') is False:
+            lines.append(quoted('\n'.join(done.get('notes', []))))
+        if (done.get('manifest') or {}).get('confirmed') is False:
             lines.append('The publish job sent the manifest and **could not confirm it**: the new set may be the one the pages now read. '
                          'Its check record is written and marked unconfirmed. The next run says which set is published: '
                          'it publishes again if this one did not go through, and finds nothing new if it did.')
-            lines.append(quoted(published.get('failure')))
-        elif (published or {}).get('failure') or not held:
+            lines.append(quoted(done.get('failure')))
+        elif done.get('failure') or not (held or done.get('unbuilt')):
             lines.append('The publish job failed. The manifest is the one it was: whatever the job wrote before it stopped is named by no manifest.')
-            lines.append(quoted((published or {}).get('failure') or 'It did not say why: see the run\'s log.'))
+            lines.append(quoted(done.get('failure') or 'It did not say why: see the run\'s log.'))
     return lines
 
 

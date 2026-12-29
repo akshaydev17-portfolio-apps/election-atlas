@@ -187,7 +187,9 @@ export function asRoster(doc: unknown): RosterDoc | null {
 }
 
 /* The roster's entry for a seat, by the map's id. null when the roster has none
-   for the seat, or one that is not in the shape the Harvester writes. */
+   for the seat, or one that is not in the shape the Harvester writes. A sitting
+   member's party may be blank, as the list leaves it at times: the member is
+   still named, and the page shows no party. */
 export function seatHolder(roster: RosterDoc | null, uid: string): SeatHolder | null {
   const entry = roster && Object.hasOwn(roster.data.seats, uid) ? roster.data.seats[uid] : null;
   if (!isObject(entry) || !Array.isArray(entry.others)) return null;
@@ -196,7 +198,7 @@ export function seatHolder(roster: RosterDoc | null, uid: string): SeatHolder | 
   const s = entry.sitting;
   if (s === null) return { sitting: null, others };
   if (!isObject(s) || !Number.isInteger(s.mpsno) || !isText(s.name) || !isObject(s.party)) return null;
-  if (typeof s.party.short !== 'string' || !isText(s.party.name)) return null;
+  if (typeof s.party.short !== 'string' || typeof s.party.name !== 'string') return null;
   return { sitting: s as Sitting, others };
 }
 

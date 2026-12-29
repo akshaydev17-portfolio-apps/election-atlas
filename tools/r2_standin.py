@@ -20,6 +20,8 @@ make and for the ways they can be turned away:
 `fail` makes it misbehave: a function given (method, bucket, key, how many times
 this request has been asked) that returns a status to answer with, or 'lost' to
 do what was asked and then answer 500 (a write whose answer never arrived), or
+'cut' to do what was asked and send half an answer, or 'cut refusal' to do
+nothing and send half of a 403, or
 an address to redirect to (302), or None to answer properly.
 
 What it is not: R2. That a real bucket-scoped token is accepted, and what R2
@@ -30,7 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from harvest import r2s3  # noqa: E402
-from standin import StandIn  # noqa: E402
+from standin import CUT_SHORT, StandIn  # noqa: E402
 
 KEY_ID = 'standin-access-key-id'
 SECRET = 'standin-secret-access-key-never-sent'
@@ -81,11 +83,13 @@ class R2StandIn(StandIn):
             return 302, {'Location': how}, b''
         if isinstance(how, int):
             return xml(how, 'InternalError' if how >= 500 else 'AccessDenied', 'the stand-in was told to answer this')
+        if how == 'cut refusal':
+            return 403, {'content-type': 'application/xml'}, CUT_SHORT
         held = self.objects[bucket]
         if request.method == 'GET':
             if key not in held:
                 return xml(404, 'NoSuchKey', 'The specified key does not exist.')
-            return 200, {'content-type': self.content_types.get((bucket, key), 'application/octet-stream')}, held[key]
+            return 200, {'content-type': self.content_types.get((bucket, key), 'application/octet-stream')}, CUT_SHORT if how == 'cut' else held[key]
         if request.method == 'PUT':
             if request.headers.get('if-none-match') == '*' and key in held:
                 return xml(412, 'PreconditionFailed', 'At least one of the pre-conditions you specified did not hold.')
@@ -93,5 +97,5 @@ class R2StandIn(StandIn):
             self.content_types[(bucket, key)] = request.headers.get('content-type')
             if how == 'lost':
                 return xml(500, 'InternalError', 'the stand-in wrote this and was told to say it failed')
-            return 200, {}, b''
+            return 200, {}, CUT_SHORT if how == 'cut' else b''
         return xml(405, 'MethodNotAllowed', 'The specified method is not allowed against this resource.')
