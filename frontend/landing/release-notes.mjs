@@ -4,7 +4,11 @@
 // build time and are no part of this file: they live in the environment's
 // switch store and change without a deploy, so the Worker writes them in place
 // of that line as it serves the page (backend/src/release-notes.js, which owns
-// the line and the markup of the notes; this file owns how they look).
+// the line and the markup of the notes; this file owns how they look). The
+// notes come as blocks, each a heading and its lines: a version and its day
+// ("v1.0.0 · 30 December 2026"), and last "Before v1.0.0". On a wide screen
+// the heading's column holds "v10.20.30 · 30 September 2027" on one line
+// (217 px of its 240, measured in Chrome); a longer one wraps.
 //
 // The frame is the country list's: the same bar, type and footer, with the
 // shared tokens site-shell's compose() supplies and the Classic Light fallback
@@ -23,7 +27,7 @@ export const NOTES_CSS = `
 :root{--pad:clamp(16px,3.4vw,56px)}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--surface);color:var(--text);font-family:var(--font-serif);font-optical-sizing:auto;font-size:18px;line-height:1.55;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
-h1,h2,p,ol,ul{margin:0}ol,ul{padding:0;list-style:none}a{color:inherit}
+h1,h2,h3,p,ol,ul{margin:0}ol,ul{padding:0;list-style:none}a{color:inherit}
 :focus-visible{outline:2px solid var(--focus);outline-offset:3px}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .bar{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;padding:20px var(--pad);font-size:16px}
@@ -34,8 +38,8 @@ site-theme-picker{font-size:15px;min-height:24px}
 .top h1{font-size:clamp(44px,5.6vw,88px);line-height:.98;letter-spacing:-.035em;font-weight:500}
 .top p{margin-top:20px;font-size:18px;color:var(--text-body);max-width:44ch}
 .log{padding:36px var(--pad) 0;max-width:calc(60rem + 2 * var(--pad))}
-.notes>li{display:grid;grid-template-columns:11rem minmax(0,1fr);gap:6px 32px;padding:20px 0;border-top:1px solid var(--line-strong)}
-.notes>li>:first-child{font-size:16px;color:var(--text-muted)}
+.notes>li{display:grid;grid-template-columns:15rem minmax(0,1fr);gap:6px 32px;padding:20px 0;border-top:1px solid var(--line-strong)}
+.notes h3{font-size:16px;font-weight:400;line-height:inherit;color:var(--text-muted);overflow-wrap:anywhere}
 .notes ul{display:grid;gap:10px}
 .notes ul li{color:var(--text-body);overflow-wrap:anywhere}
 .none{padding:20px 0;border-top:1px solid var(--line-strong);color:var(--text-body)}

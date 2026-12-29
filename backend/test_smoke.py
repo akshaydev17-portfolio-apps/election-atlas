@@ -33,7 +33,8 @@ LOGIN = 'https://team.cloudflareaccess.com/cdn-cgi/access/login/preprod.example.
 TOKEN = {'CF_ACCESS_CLIENT_ID': 'id.access', 'CF_ACCESS_CLIENT_SECRET': 'the-secret'}
 RIBBON_STYLE = '<style data-site-shell>html::before{content:"PRE-PROD"}</style>'
 NO_NOTES = '<p class="none" data-release-notes>No release notes yet.</p>'
-SOME_NOTES = ('<ol class="notes" data-release-notes>\n<li><time datetime="2027-01-20">20 January 2027</time>'
+SOME_NOTES = ('<ol class="notes" data-release-notes>\n<li><h3>v1.0.0 \u00b7 30 December 2026</h3>'
+              '<ul><li>Added a release notes page.</li></ul></li>\n<li><h3>Before v1.0.0</h3>'
               '<ul><li>MP pages open for every seat.</li></ul></li>\n</ol>')
 
 

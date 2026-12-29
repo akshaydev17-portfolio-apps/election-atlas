@@ -11,7 +11,7 @@ name: CI
 # and the Worker with the real site-shell in local workerd (contract and the
 # browser smoke again, composed; the pre-prod twin with the pre-prod site-shell
 # too; the switch store and the release-notes page over a local key-value
-# store; the deploy's smoke check while a deploy is still arriving), and the Worker config's pre-prod environment (it must share nothing
+# store, and that page in Chrome with a version's notes; the deploy's smoke check while a deploy is still arriving), and the Worker config's pre-prod environment (it must share nothing
 # with the live Worker). The tests need no Cloudflare
 # access. A pull request that changes the sweep or a workflow also prints what a
 # runner is answered, with no token: whether the sweep's plain client reaches
@@ -19,8 +19,8 @@ name: CI
 # plain client and then by the browser itself; that is information and fails nothing.
 # On a push to main that passes the tests, deploy.yml, which does need access, is called
 # for pre-prod, and for pre-prod only. The live site is deployed, and the live database
-# written, by release.yml, which is started by hand with the commit to release; nothing
-# here reaches either.
+# written, by release.yml, which is started by hand with the commit to release and its
+# version; nothing here reaches either.
 
 on:
   pull_request:
@@ -77,7 +77,7 @@ jobs:
       # with them given, a config that states routes at its top level is
       # refused too.
       - name: The pre-prod environment shares nothing with the live Worker (portfolio-app check-env)
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v8.0.0
         with:
           domain: akshayprabhakant.com
           path: |
@@ -90,7 +90,7 @@ jobs:
       # and a declared switch no code reads. The check reads the repository's
       # tracked files only; it needs no token and asks no store anything.
       - name: Every feature switch is declared, and every declared switch is read (portfolio-app flags check)
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/flags-check@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/flags-check@v8.0.0
 
       # The deploy's own helpers: the smoke check against a stand-in deployment
       # (it must fail on each thing broken, and never send the sign-in gate's
@@ -262,6 +262,20 @@ jobs:
         env:
           SITE_THEMES_DIR: ${{ github.workspace }}/site-themes
         run: npm run test:flags
+
+      # The release-notes page as a reader sees it, in Chrome, through the same
+      # local workerd and site-shell: pre-prod's local store filled with the
+      # document the tool writes for a first versioned release (v1.0.0
+      # and the lines from before versions), and the page read from the screen:
+      # the two blocks, their headings and each line, on a wide screen and at a
+      # phone's width; a store with nothing recorded; and the live Worker, which
+      # shows what its own store holds and nothing of pre-prod's.
+      - name: Frontend — the release-notes page with a version's notes, in a browser
+        working-directory: frontend
+        env:
+          SITE_THEMES_DIR: ${{ github.workspace }}/site-themes
+          CHROME_PATH: /usr/bin/google-chrome
+        run: npm run test:notes
 
       # A deploy that has not reached every machine yet, in the same local
       # workerd: two versions of the Worker behind one address, the version

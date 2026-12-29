@@ -19,15 +19,23 @@ name: Deploy
 # Steps, in this order:
 #  1. Guard: the environment is one of the two; the run is on main; the commit is
 #     a full sha; pre-prod takes only the commit the run was started on, so it
-#     always equals one commit of main; both deploy secrets are set and, for
+#     always equals one commit of main; a production deploy, which is a release,
+#     names its version; both deploy secrets are set and, for
 #     preprod, both values of the service token that steps 11 and 13 need. The
 #     commit is then checked out.
 #  2. production only, the release gate: the commit is on main, GitHub's newest
-#     preprod deployment of it succeeded, and Cloudflare says
-#     election-atlas-preprod is running it now. It runs here, in the job that
-#     deploys, before any file of the commit is run and before any step that
-#     writes, so nothing that calls this workflow can reach the live Worker or
-#     the live database around it.
+#     preprod deployment of it succeeded, Cloudflare says
+#     election-atlas-preprod is running it now, and pre-prod's release record
+#     holds the commit under exactly the version the release was started with
+#     (and live's record holds it so or can take it). The last rule is what
+#     makes the release the one the owner read on pre-prod: a version that was
+#     not recorded there, or another number, is refused here with the command
+#     that records it, and a version that is not vX.Y.Z is refused before any
+#     request. The gate reads the two stores' release records and writes
+#     nothing. It runs here, in the job that deploys, before any file of the
+#     commit is run and before any step that writes a database or deploys, so
+#     nothing that calls this workflow can reach the live Worker or the live
+#     database around it.
 #  3. Every database and bucket name the later steps use is read from the
 #     commit's Worker config for this environment (backend/worker_config.py),
 #     never written in a step. Then check-env: refuses a config whose pre-prod
@@ -42,12 +50,19 @@ name: Deploy
 #     an earlier run migrated or imported into the twin alone is lost here.
 #  6. migrate, the tool's step, for this environment's database: the migrations
 #     it does not have yet, with the restore point, D1's foreign-key check and
-#     each table's rows before and after. For preprod that is the copy (when
-#     one is pending the tool copies the live database a second time first), so
-#     a merge rehearses the migration on the live data. For production it is the
-#     live database, after the gate of step 2: a migration reaches it only
-#     inside a release, from a commit whose green pre-prod deploy was that
-#     rehearsal.
+#     the names of the tables whose row count changed. For preprod that is the
+#     copy (when one is pending the tool copies the live database a second time
+#     first), so a merge rehearses the migration on the live data. For
+#     production it is the live database, after the gate of step 2: a migration
+#     reaches it only inside a release, from a commit whose green pre-prod
+#     deploy was that rehearsal.
+#     Neither step 5 nor step 6 prints a figure about the data: no row count, no
+#     count of tables or of migrations, no value. A copy is compared with the
+#     export, table for table, and the log gets `counts match: yes` or `no`.
+#     Each copy is also scanned for a value shaped like an email address, in
+#     every column: the atlas declares that it stores none
+#     (preprod/contact-columns.json), and a copy that holds one fails the step
+#     and is emptied again.
 #  7. import: every document the commit lists (the data of the pinned github.io
 #     commit, with countries/IN/inputs laid over it) that this environment's
 #     database does not hold yet, validated and written in one
@@ -115,7 +130,9 @@ name: Deploy
 #     deploy of it whose sweep passed.
 #
 # Steps 2, 3, 4, 5, 6 and 10 are the portfolio-app tool's actions
-# (akshaydev17-portfolio-apps/my-skills-package), the same for every app.
+# (akshaydev17-portfolio-apps/my-skills-package), the same for every app. After
+# a release, release.yml's own last job tags the released commit with its
+# version; that job is not part of this workflow, and no step here can push.
 #
 # The workflow file that runs is main's; the code it builds and deploys is the
 # commit's. For pre-prod the two are the same commit. A release of an older
@@ -169,6 +186,12 @@ on:
         description: 'List the data files D1 does not hold as pending (the pages show "not available yet") instead of failing'
         type: boolean
         default: false
+      # production only: release.yml passes the version the release was started
+      # with. A pre-prod deploy has none.
+      version:
+        description: "For production: the release's version, as vX.Y.Z, the one pre-prod's release record holds this commit under"
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -209,6 +232,7 @@ jobs:
         env:
           CF_ACCESS_CLIENT_ID: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_ID || '' }}
           CF_ACCESS_CLIENT_SECRET: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_SECRET || '' }}
+          VERSION: ${{ inputs.version }}
         run: |
           case "$ENVIRONMENT" in
             preprod | production) ;;
@@ -226,6 +250,13 @@ jobs:
             echo "::error title=Not deployed::Pre-prod takes only the commit this run was started on ($GITHUB_SHA), not $SHA."
             exit 1
           fi
+          # A release names its version. Whether it is a version, and the right
+          # one, is the release gate's to say, two steps down: asked with none it
+          # would pass for as long as live's record holds no version.
+          if [ "$ENVIRONMENT" = production ] && [ -z "$VERSION" ]; then
+            echo "::error title=Not deployed::A release names its version, as vX.Y.Z: the one pre-prod's release record holds this commit under. None was given."
+            exit 1
+          fi
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::error title=Not deployed::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must both be set in the $ENVIRONMENT environment. For preprod, 'portfolio-app bootstrap --env preprod --repo $GITHUB_REPOSITORY' creates the environment and sets both."
             exit 1
@@ -241,15 +272,21 @@ jobs:
 
       # production only, before any file of the commit is run and before any
       # step that writes: the commit must be on main, GitHub's newest preprod
-      # deployment of it must have succeeded, and Cloudflare must say the
-      # pre-prod Worker is running it now. So a commit pre-prod is not running is
-      # refused, whoever calls this workflow, and neither its code nor its
-      # migrations nor its documents reach anything live.
+      # deployment of it must have succeeded, Cloudflare must say the pre-prod
+      # Worker is running it now, and pre-prod's release record must hold the
+      # commit under exactly this version. So a
+      # commit pre-prod is not running is refused, whoever calls this workflow,
+      # and neither its code nor its migrations nor its documents reach anything
+      # live; so is a version the owner did not read on pre-prod for this commit:
+      # the step then prints the command that records it there first. `version`
+      # is the input, which no step can change; it reaches the tool as a
+      # variable, never as text of a script.
       - name: Release gate (production)
         if: inputs.environment == 'production'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v8.0.0
         with:
           sha: ${{ env.SHA }}
+          version: ${{ inputs.version }}
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
@@ -286,7 +323,7 @@ jobs:
       # prefixes are given here; with them given, a config that states routes at
       # its top level is refused too.
       - name: Refuse a config whose pre-prod environment could touch a live resource
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v8.0.0
         with:
           domain: ${{ env.DOMAIN }}
           path: |
@@ -300,7 +337,7 @@ jobs:
 
       - name: Refuse to deploy unless the pre-prod hostname is behind its sign-in app (preprod)
         if: env.ENVIRONMENT == 'preprod'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-access@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-access@v8.0.0
         with:
           env: preprod
           domain: ${{ env.DOMAIN }}
@@ -308,10 +345,15 @@ jobs:
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       # Pre-prod only, on every run. The action takes no environment: it reads the
-      # live database, writes only its twin, and prints table and row counts.
+      # live database and writes only its twin. It prints no figure about the
+      # data: whether the copy has the export's tables and rows is one line,
+      # `counts match: yes` or `no`. It then scans every column of the copy for
+      # a value shaped like an email address and fails, emptying the twin, if
+      # one holds such a value (preprod/contact-columns.json declares that the
+      # atlas stores none).
       - name: Replace the pre-prod database with a copy of the live one (preprod)
         if: env.ENVIRONMENT == 'preprod'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/seed@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/seed@v8.0.0
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -323,7 +365,7 @@ jobs:
       # release reaches here, after the release gate above. With none pending
       # the tool writes nothing.
       - name: Apply pending migrations to this environment's database
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/migrate@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/migrate@v8.0.0
         with:
           env: ${{ inputs.environment }}
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -517,7 +559,7 @@ jobs:
           $WRANGLER deploy $WRANGLER_ENV --tag "$SHA" --message "$SHA" | tee ../deploy.log
 
       - name: Cloudflare must say the Worker is running this commit
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/verify-deploy@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/verify-deploy@v8.0.0
         with:
           env: ${{ env.ENVIRONMENT }}
           sha: ${{ env.SHA }}

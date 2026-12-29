@@ -12,9 +12,9 @@ checkout of another repository lying in the work tree), and "published" follows
 the rule GitHub Pages applied: any path with a segment starting with "." or "_"
 is left out (Jekyll skipped those), and so is what belongs to this repository
 rather than the site (backend/, frontend/, countries/ and harvest/ sources,
-docs/, the README, and flags.json, which names every feature switch, the ones
-that are off too). A committed file at the same path as an exported page or
-chunk is refused.
+docs/, the README, preprod/, which declares the columns that hold contact
+details, and flags.json, which names every feature switch, the ones that are off
+too). A committed file at the same path as an exported page or chunk is refused.
 
 --data-from overlays the data files exported from D1 (backend/d1/export.py) and
 the Lok Sabha files kept static (committed under data/ until their sources are
@@ -47,7 +47,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / 'backend' / 'd1'))
 import countries as country_list  # noqa: E402
 MOUNT = Path('elections/india')
-NOT_PUBLISHED = {'backend', 'frontend', 'countries', 'harvest', 'docs', 'README.md', 'LICENSE', 'node_modules', 'dist', 'flags.json'}
+NOT_PUBLISHED = {'backend', 'frontend', 'countries', 'harvest', 'docs', 'preprod', 'README.md', 'LICENSE', 'node_modules', 'dist', 'flags.json'}
 
 
 def tracked_files(root):

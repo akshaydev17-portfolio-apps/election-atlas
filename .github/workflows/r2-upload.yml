@@ -71,7 +71,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Refuse a config whose pre-prod environment could touch a live resource
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v8.0.0
         with:
           domain: akshayprabhakant.com
           path: |

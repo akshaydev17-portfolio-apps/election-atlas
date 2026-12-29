@@ -20,49 +20,22 @@
 // On a phone (360, 390 and 412 px) every page must also lay out at exactly the
 // screen's width, so the browser never zooms the whole page out.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { createServer, request } from 'node:http';
-import { extname, join, normalize } from 'node:path';
+import { existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join, normalize } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
-import { APP, SHELL, shellAssetBase, siteThemes, startSession } from './shell-contract/session.mjs';
+import { APP, SHELL, serveFile, shellAssetBase, siteThemes, startSession, zoneFront } from './shell-contract/session.mjs';
 import { REGIME_TIERS } from './lib/regime.ts';
 
 const DIST = process.env.SMOKE_DIST ?? fileURLToPath(new URL('../dist/', import.meta.url));
 const CHROME = process.env.CHROME_PATH
   ?? ['/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync);
-const TYPES = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.txt': 'text/plain', '.woff2': 'font/woff2',
-};
 
-function serveFile(root, req, res) {
-  const url = new URL(req.url, 'http://x');
-  const path = normalize(decodeURIComponent(url.pathname));
-  let file = join(root, path);
-  if (!file.startsWith(root)) { res.writeHead(400).end(); return; }
-  if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
-  if (!existsSync(file) || !statSync(file).isFile()) { res.writeHead(404).end('Not Found'); return; }
-  res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
-  res.end(readFileSync(file));
-}
-
+/* The assembled site served as the Worker's asset layer serves it. Through the
+   Worker, the zone's routing is session.mjs's zoneFront. */
 const serve = (root) => createServer((req, res) => serveFile(root, req, res));
-
-/* The zone's routing in front of the local atlas Worker: site-shell's asset base
-   (akshayprabhakant.com/_site/*) is its own static files, everything else the Worker. */
-function route(workerOrigin, assetBase, shared) {
-  return createServer((req, res) => {
-    if (req.url.startsWith(assetBase)) { serveFile(shared, req, res); return; }
-    const upstream = request(new URL(req.url, workerOrigin), { method: req.method, headers: req.headers }, (up) => {
-      res.writeHead(up.statusCode, up.headers);
-      up.pipe(res);
-    });
-    upstream.on('error', (err) => res.destroy(err));
-    req.pipe(upstream);
-  });
-}
 
 /* A console error, or any console message about hydration (React reports a
    mismatch with site-shell's head block as an error or a warning). */
@@ -76,7 +49,7 @@ before(async () => {
   if (siteThemes) {
     worker = await startSession([APP, SHELL]);
     assetBase = shellAssetBase();
-    server = route(worker.origin, assetBase, join(siteThemes, 'shell/public'));
+    server = zoneFront(worker.origin);
   } else {
     server = serve(normalize(DIST));
   }

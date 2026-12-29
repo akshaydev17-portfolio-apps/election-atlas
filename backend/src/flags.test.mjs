@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import shipped from "../../flags.json" with { type: "json" };
+import V1 from "../../frontend/shell-contract/fixtures/release-notes-v1.0.0.json" with { type: "json" };
 import { releaseNotesPage } from "../../frontend/landing/release-notes.mjs";
 import { switches } from "./flags.js";
 import worker, { atlasWorker } from "./index.js";
@@ -63,12 +64,14 @@ test("flags.json declares none of these tests' switches", () => {
   for (const name of NAMES) assert.equal(name in shipped.flags, false, name);
 });
 
-test("the provider is the portfolio-app tool's file at v2.0.0, byte for byte", () => {
-  // reader/flags-provider.mjs of akshaydev17-portfolio-apps/my-skills-package at the tag
-  // v2.0.0, the version every `uses:` of the tool names. A new version of the tool brings
-  // a new file and a new hash here, in one change; an edit made in this repository fails.
+test("the provider is the portfolio-app tool's file at v8.0.0, byte for byte", () => {
+  // skills/portfolio-app/reader/flags-provider.mjs of packages/portfolio-app in
+  // akshaydev17-portfolio-apps/my-skills-package at the tag v8.0.0, the version every
+  // `uses:` of the tool names (the file is the one v7.0.0 brought: v8.0.0 did not change
+  // it). A version of the tool that changes the file brings a new hash here, in one
+  // change; an edit made in this repository fails.
   const bytes = readFileSync(new URL("./flags-provider.mjs", import.meta.url));
-  assert.equal(createHash("sha256").update(bytes).digest("hex"), "53d2c11d4172d91a9c40a1017f32823501d9526dd595a0948f3828d95f22ee04");
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), "d58e350f3d79e58859c1abcdcc8a45b81d98eacf06aa92e32be0b062c25f9d0a");
 });
 
 // ── the reader, through OpenFeature ─────────────────────────────────────
@@ -197,14 +200,15 @@ function assets(headers) {
 
 const page = (env, file = PROOF, query = "") => atlasWorker(file).fetch(new Request(`https://x${NOTES_PATH}${query}`), env);
 
-// What the tool writes under "release-notes": a release's approved lines, and a line for
-// each feature whose switch it saw on. `notesFor` writes a feature line for every name
+// What the tool writes under "release-notes" while the environment has recorded no
+// version: a release's approved lines, and a line for each feature whose switch it saw on,
+// each with the day it was recorded. `notesFor` writes a feature line for every name
 // given, whatever its switch is: a store someone changed by hand, or one that is behind.
 const CHANGE = { date: "2027-01-12", kind: "change", note: "MP pages open for every seat." };
 const feature = (name, date = "2027-01-20") => ({ date, kind: "feature", flag: name, note: PROOF.flags[name].release_note });
 const notesFor = (...names) => ({ entries: [...names.map((n) => feature(n)), CHANGE], updated: "2027-01-20T12:00:00Z" });
 
-test("the page shows a release's approved lines and the line of each feature whose switch is on, newest first", async () => {
+test("before any version is recorded, the page shows a release's approved lines and the line of each feature whose switch is on, under their days, newest first", async () => {
   const env = { ASSETS: assets(), FLAGS: fakeStore({ state: on("proof-figures", "proof-search"), "release-notes": notesFor("proof-figures", "proof-search") }) };
   const res = await page(env);
   assert.equal(res.status, 200);
@@ -212,12 +216,105 @@ test("the page shows a release's approved lines and the line of each feature who
   const html = await res.text();
   assert.equal(html, BUILT.replace(NO_NOTES,
     '<ol class="notes" data-release-notes>\n' +
-    '<li><time datetime="2027-01-20">20 January 2027</time><ul><li>Pages now show attendance figures.</li><li>The bill list can now be searched.</li></ul></li>\n' +
-    '<li><time datetime="2027-01-12">12 January 2027</time><ul><li>MP pages open for every seat.</li></ul></li>\n' +
+    '<li><h3>20 January 2027</h3><ul><li>Pages now show attendance figures.</li><li>The bill list can now be searched.</li></ul></li>\n' +
+    '<li><h3>12 January 2027</h3><ul><li>MP pages open for every seat.</li></ul></li>\n' +
     '</ol>\n<p class="asof">Last updated <time datetime="2027-01-20">20 January 2027</time>.</p>'),
   "the built page with the notes in place of its one line, and nothing else changed");
   assert.doesNotMatch(html, /No release notes yet/);
   assert.deepEqual(env.FLAGS.calls.map(([key]) => key).sort(), ["release-notes", "state"], "the two keys, each read once");
+});
+
+// ── versions: the blocks are the tool's ─────────────────────────────────
+
+// V1 is the document the tool wrote under "release-notes" (at v7.0.0, and the same at v8.0.0) when these two
+// were run, in this order, against the stores of its own test suite (nothing on Cloudflare):
+//   flags before-notes --env preprod --note "<each of the six lines>"
+//   flags release --env preprod --sha <commit> --version v1.0.0 --note "Added a release notes page."
+// The same file is what the browser test puts in a local store (frontend/shell-contract/notes-page.test.mjs).
+const ADDED = "Added a release notes page.";
+const BEFORE_V1 = [
+  "The atlas covers India.",
+  "The country list shows each country's latest national result and its V-Dem rating, and has a search.",
+  "India has a national page, a page for each state, MP pages and MLA pages.",
+  "India: every Lok Sabha seat on a state page opens its MP page, and an MP address that names no seat says so and lists the state's seats.",
+  "Every page follows the theme chosen for the site and has the row of the site's apps at the top.",
+  "Pages are laid out to a phone's width.",
+];
+/** The page's blocks as `[heading, lines]` pairs, top to bottom, read from its markup; none when it says there are none. */
+const blocksOf = (html) => [...(html.match(/<ol class="notes" data-release-notes>[\s\S]*?<\/ol>/)?.[0] ?? "").matchAll(/<li><h3>([^<]*)<\/h3><ul>([\s\S]*?)<\/ul><\/li>/g)]
+  .map((m) => [m[1], [...m[2].matchAll(/<li>([^<]*)<\/li>/g)].map((li) => li[1])]);
+const text = (s) => s.replaceAll("&#39;", "'").replaceAll("&amp;", "&");
+
+test("a store holding v1.0.0 and the lines from before versions: the version's block under its heading, then \"Before v1.0.0\", each line as approved", async () => {
+  // the deployed Worker, which reads flags.json
+  const res = await worker.fetch(new Request(`https://x${NOTES_PATH}`), { ASSETS: assets(), FLAGS: fakeStore({ "release-notes": V1 }) });
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  const blocks = blocksOf(html).map(([heading, lines]) => [text(heading), lines.map(text)]);
+  assert.deepEqual(blocks, [["v1.0.0 \u00b7 30 December 2026", [ADDED]], ["Before v1.0.0", BEFORE_V1]]);
+  assert.doesNotMatch(html, /No release notes yet/);
+  assert.match(html, /<p class="asof">Last updated <time datetime="2026-12-30">30 December 2026<\/time>\.<\/p>/);
+  // the built page with the notes in place of its one line, and nothing else changed
+  assert.equal(html.replace(/<ol class="notes"[\s\S]*?<p class="asof">[\s\S]*?<\/p>/, NO_NOTES), BUILT);
+});
+
+test("the lines from before versions, recorded while no version is: nothing of them is shown, and the page says there are no notes", async () => {
+  // what the tool leaves in the store after `flags before-notes` alone: the lines wait in its
+  // release record, and the document the page reads has none of them
+  const waiting = { version: 1, updated: "2026-12-30T09:00:00Z", entries: [] };
+  assert.equal(await (await page({ ASSETS: assets(), FLAGS: fakeStore({ "release-notes": waiting }) })).text(), BUILT);
+  // and lines someone put under "before" by hand, with no version of the tool's form to head them
+  for (const version of [undefined, "", "1.0.0", "v1.0", "v1.0.0-rc.1", "<b>v1.0.0</b>"]) {
+    const doc = { ...waiting, before: { version, notes: BEFORE_V1 } };
+    const html = await (await page({ ASSETS: assets(), FLAGS: fakeStore({ "release-notes": doc }) })).text();
+    assert.equal(html, BUILT, JSON.stringify(version));
+  }
+});
+
+test("versions are shown highest first, each under the day it was recorded, and \"Before\" is last, whatever order the store holds them in", async () => {
+  const line = (version, released, note, date = released) => ({ date, kind: "change", note, version, released });
+  const doc = { version: 1, updated: "2027-03-02T09:00:00Z", before: V1.before, entries: [
+    line("v1.2.0", "2027-01-14", "A line of v1.2.0."),
+    V1.entries[0],
+    line("v1.10.0", "2027-03-02", "A line of v1.10.0."),
+    // added to v1.2.0 a day after it was recorded: under the version, not under a day of its own
+    line("v1.2.0", "2027-01-14", "A second line of v1.2.0.", "2027-01-15"),
+    // a release from before versions: no version, so it is with the lines from before, after the recorded ones
+    { date: "2026-12-20", kind: "change", note: "MP pages open for every seat." },
+  ] };
+  const html = await (await page({ ASSETS: assets(), FLAGS: fakeStore({ "release-notes": doc }) })).text();
+  assert.deepEqual(blocksOf(html).map(([heading, lines]) => [text(heading), lines.map(text)]), [
+    ["v1.10.0 \u00b7 2 March 2027", ["A line of v1.10.0."]],
+    ["v1.2.0 \u00b7 14 January 2027", ["A line of v1.2.0.", "A second line of v1.2.0."]],
+    ["v1.0.0 \u00b7 30 December 2026", [ADDED]],
+    ["Before v1.0.0", [...BEFORE_V1, "MP pages open for every seat."]],
+  ]);
+});
+
+test("a feature's line under a version follows its switch like any other: shown while it is on, and gone with it", async () => {
+  const doc = { ...V1, entries: [{ date: "2027-01-20", kind: "feature", flag: "proof-figures", note: PROOF.flags["proof-figures"].release_note, version: "v1.0.0", released: "2026-12-30" }, ...V1.entries] };
+  const shown = async (state) => blocksOf(await (await page({ ASSETS: assets(), FLAGS: fakeStore({ state, "release-notes": doc }) })).text()).map(([heading, lines]) => [text(heading), lines.length]);
+  assert.deepEqual(await shown(on("proof-figures")), [["v1.0.0 \u00b7 30 December 2026", 2], ["Before v1.0.0", 6]]);
+  assert.deepEqual(await shown(on()), [["v1.0.0 \u00b7 30 December 2026", 1], ["Before v1.0.0", 6]]);
+  // the deployed Worker declares no switch, so the feature's line cannot show there
+  const live = await (await worker.fetch(new Request(`https://x${NOTES_PATH}`), { ASSETS: assets(), FLAGS: fakeStore({ state: on("proof-figures"), "release-notes": doc }) })).text();
+  assert.equal(live.includes(PROOF.flags["proof-figures"].release_note), false);
+});
+
+test("each environment's page shows its own store's notes and nothing of the other's", async () => {
+  // pre-prod has recorded the preview of v1.0.0; live has recorded nothing yet
+  const preprod = { ASSETS: assets(), FLAGS: fakeStore({ "release-notes": V1 }) };
+  const live = { ASSETS: assets(), FLAGS: fakeStore() };
+  const at = async (env) => (await worker.fetch(new Request(`https://x${NOTES_PATH}`), env)).text();
+  assert.equal(await at(live), BUILT, "live's store holds no notes: the page as built");
+  assert.equal(blocksOf(await at(preprod)).length, 2);
+  assert.deepEqual(live.FLAGS.calls.map(([key]) => key), ["release-notes"], "one read, of its own store");
+  // and once live has its own record, with its own day and its own line (as the tool writes a
+  // first version that has no line from before it: "before" names the version and holds none)
+  live.FLAGS.values["release-notes"] = { version: 1, updated: "2027-01-02T10:00:00Z", before: { version: "v1.0.0", notes: [] },
+    entries: [{ ...V1.entries[0], date: "2027-01-02", released: "2027-01-02", note: "Only live has this line." }] };
+  assert.deepEqual(blocksOf(await at(live)), [["v1.0.0 \u00b7 2 January 2027", ["Only live has this line."]]]);
+  assert.deepEqual(blocksOf(await at(preprod)).map(([heading]) => heading), ["v1.0.0 \u00b7 30 December 2026", "Before v1.0.0"]);
 });
 
 test("a switch that is off appears nowhere in the page: not its name, its description or its note", async (t) => {
@@ -361,9 +458,14 @@ test("a note is written as text, whatever the store holds", () => {
   ], updated: "<b>now</b>" });
   assert.doesNotMatch(html, /<script|<b>/);
   assert.match(html, /<li>&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt; &amp; &#39;more&#39;<\/li>/);
-  assert.match(html, /<li><span>&lt;\/time&gt;&lt;script&gt;x&lt;\/script&gt;<\/span><ul><li>A day that is not a day\.<\/li><\/ul><\/li>/);
-  assert.match(html, /<li><span>2027-13-40<\/span>/);
+  assert.match(html, /<li><h3>&lt;\/time&gt;&lt;script&gt;x&lt;\/script&gt;<\/h3><ul><li>A day that is not a day\.<\/li><\/ul><\/li>/);
+  assert.match(html, /<li><h3>2027-13-40<\/h3>/);
   assert.doesNotMatch(html, /Last updated/, "a time that is not a time is left out");
+  // under a version too: a line from before versions, and one of a version, are text
+  const versioned = notesHtml({ entries: [{ version: "v1.0.0", date: "<i>today</i>", note: "<b>bold</b>" }], before: { version: "v1.0.0", notes: ["<img src=x onerror=alert(1)>"] }, updated: "2027-01-20T12:00:00Z" });
+  assert.doesNotMatch(versioned, /<i>|<b>|<img/);
+  assert.match(versioned, /<li><h3>v1\.0\.0 \u00b7 &lt;i&gt;today&lt;\/i&gt;<\/h3><ul><li>&lt;b&gt;bold&lt;\/b&gt;<\/li><\/ul><\/li>\n<li><h3>Before v1\.0\.0<\/h3><ul><li>&lt;img src=x onerror=alert\(1\)&gt;<\/li><\/ul><\/li>/);
+  assert.match(versioned, /Last updated <time datetime="2027-01-20">20 January 2027<\/time>\./);
 });
 
 test("notes that are not a date and a sentence are left out; with none left the page keeps its line", () => {

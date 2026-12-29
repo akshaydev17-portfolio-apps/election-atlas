@@ -60,6 +60,11 @@ Four facts shape the change:
    required input with no default, and has one job, which calls `deploy.yml` with `production`
    and that commit. It has no step of its own.
 
+   **Added 2026-12-30.** ADR 0007 adds a second required input, `version`, which this job hands
+   to the deploy, and a job after it that tags the released commit. The gate has a fourth rule
+   since the tool's `v8.0.0`: pre-prod's release record must hold the commit under exactly that
+   version, or nothing is deployed. The live deploy itself is still only the call described here.
+
 3. **`deploy.yml` takes the commit and holds the gate.**
    - A `sha` input, required of a caller. The job checks out that commit, tags the Worker
      version with it and asks Cloudflare to read it back. A manual run has no `sha` and deploys

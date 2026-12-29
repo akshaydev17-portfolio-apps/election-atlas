@@ -1,0 +1,10 @@
+// What `portfolio-app` (check-env, seed, migrate --env preprod) reads from version 4.0.0 on:
+// the columns of each live database that store a person's email address, which a seed
+// replaces with placeholders in the pre-prod copy.
+//
+// The atlas stores none. Every table of backend/migrations/ holds published election
+// data: results, seats, parties, councils of ministers, and the sources they came from.
+// The people in it are candidates, members and ministers, by the name the official
+// source prints; no column holds an address, a phone number or an account of anyone.
+// A migration that adds such a column declares it here in the same change.
+{ "election-atlas": [] }
