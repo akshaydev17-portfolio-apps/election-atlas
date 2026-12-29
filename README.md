@@ -211,8 +211,8 @@ to expect from the checkout's maps (36 states and territories, 543 seats), and t
 
 A seat page that names a roster (below, "The MP documents") is held to it: the sweep reads that
 roster from the host and the page's header must be the roster's entry for its own seat, the
-sitting member's name letter for letter with the party's full name, or "No sitting member" and
-every former member the roster still lists for the seat. Once any page names a roster, a page
+sitting member's name letter for letter with the party's full name (its short name when the list
+gives no full one), or "No sitting member" and every former member the roster still lists for the seat. Once any page names a roster, a page
 that names none is a failure. A host with no roster published fails nothing: the run prints that
 each page names the 2024 winner. The run prints which of the two it found, as a sentence, and adds
 no count for it. This compares the pages with what the Harvester published, not with sansad.in:
@@ -561,7 +561,7 @@ Cloudflare.
 | object | what |
 |---|---|
 | `seats.<12 hex>.json` | the seat directory: each of the map's 543 seats paired with the state and seat names sansad.in uses, and how each was paired (the same name, or a spelling that differs) |
-| `sessions.<12 hex>.json` | the Lok Sabhas and their sessions, with dates, as sansad.in lists them |
+| `sessions.<12 hex>.json` | the current Lok Sabha's sessions, their periods and sitting dates, as sansad.in lists them |
 | `roster.<12 hex>.json` | for each seat: the sitting member (member number, name, party short and full name), or none; and the members the list still shows for the seat who no longer sit, with the list's word for why (died, resigned) |
 | `manifest.json` | which of those is current: each document's object name, hashes, size and when its source was read; the commit and run that published it; and anything held back |
 | `manifests/<UTC time>.json` | a copy of every manifest ever published, which a rollback reads. The Worker does not serve these |
@@ -584,9 +584,9 @@ other path under `data/mp/` is a 404 without the bucket being asked.
 manifest, and with one, for the roster it names. The header then shows the sitting member's name
 as the list spells it, the party's full name as the list gives it, and "Member and party, per the
 Lok Sabha's member list, read <date>"; the 2024 result is one line below, labelled as the 2024
-result. A sitting member whose party the list leaves blank is named with no party row. A seat
-nobody sits for says "No sitting member", who last held it and why, and draws no monogram and no
-party. The party's colour and symbol are the atlas's only when the list's short
+result. A sitting member whose party has only a short name in the list is shown with that; one
+whose party the list leaves blank altogether is named with no party row. A seat nobody sits for
+says "No sitting member", who last held it and why, and draws no monogram and no party. The party's colour and symbol are the atlas's only when the list's short
 name is an atlas party code letter for letter and the two full names agree. With no manifest (204),
 a manifest or roster that cannot be read, or a roster with no entry for the seat, the page shows
 exactly what it showed before this change. The date is when the published roster was read from

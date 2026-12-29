@@ -188,8 +188,8 @@ export function asRoster(doc: unknown): RosterDoc | null {
 
 /* The roster's entry for a seat, by the map's id. null when the roster has none
    for the seat, or one that is not in the shape the Harvester writes. A sitting
-   member's party may be blank, as the list leaves it at times: the member is
-   still named, and the page shows no party. */
+   member's party may be blank, in full or in part: the member is still named,
+   and partyLabelOf says what the page shows of the party. */
 export function seatHolder(roster: RosterDoc | null, uid: string): SeatHolder | null {
   const entry = roster && Object.hasOwn(roster.data.seats, uid) ? roster.data.seats[uid] : null;
   if (!isObject(entry) || !Array.isArray(entry.others)) return null;
@@ -221,6 +221,11 @@ export function vacantLine(others: readonly Former[]): string {
   if (!others.length) return `Per ${MEMBER_LIST}.`;
   return `${others.length === 1 ? 'Last member' : 'Former members'}: ${said}, per ${MEMBER_LIST}.`;
 }
+
+/* A sitting member's party as the page names it: the list's full name, or its
+   short name when it gives no full one; '' when it gives neither. The sweep
+   holds the pages to this same rule. */
+export const partyLabelOf = (party: { short: string; name: string }): string => party.name || party.short;
 
 /* The atlas's own party entry for a party as the member list names it: only
    when the list's short name is the entry's code letter for letter and the two
@@ -308,7 +313,7 @@ export function resolveMember(input: {
     const age = par && String(par.mpsno ?? '') === mpsno ? ageFrom(profile.dateOfBirth, now) : '';
     return {
       ...place, evidence: 'roster', name: sitting.name, displayName: sitting.name,
-      party: partyCodeFor(sitting.party, parties), partyLabel: sitting.party.name, mpsno,
+      party: partyCodeFor(sitting.party, parties), partyLabel: partyLabelOf(sitting.party), mpsno,
       nameLine: sitting.name,
       roleLine: age === '' ? 'Sitting member · Lok Sabha' : `MP · Lok Sabha · Age ${age}`,
       profileURL: biography(mpsno),

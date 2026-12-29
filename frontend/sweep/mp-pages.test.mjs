@@ -425,6 +425,10 @@ test('a page against the roster\'s entry for its seat: the name letter for lette
   const noParty = { ...entry, sitting: { ...entry.sitting, party: { short: '', name: '' } } };
   assert.deepEqual(againstRoster(noParty, { ...shown, party: '' }), []);
   assert.deepEqual(againstRoster(noParty, shown), ['the header\'s party is "MADE UP PARTY"; the roster\'s is ""']);
+  // the list gives only a short name: the page must show it, and one that hides it is wrong
+  const shortOnly = { ...entry, sitting: { ...entry.sitting, party: { short: 'MUP', name: '' } } };
+  assert.deepEqual(againstRoster(shortOnly, { ...shown, party: 'MUP' }), []);
+  assert.deepEqual(againstRoster(shortOnly, { ...shown, party: '' }), ['the header\'s party is ""; the roster\'s is "MUP"']);
   // nobody sits: the page's own sentence (lib/mp.ts) passes, and a page that still draws a member does not
   assert.equal(NO_SITTING_MEMBER, PAGE_SAYS);
   const empty = { name: PAGE_SAYS, role: vacantLine(VACANT.others), party: '', monogram: false };
@@ -474,6 +478,18 @@ for (const { how: mode, direct } of MODES) {
       `${where}: the header's party is "OLD PARTY"; the roster's is "Made Up Party"`,
     ]);
     assert.match(report(result), /\nroster data\/mp\/v1\/roster\.0123456789ab\.json: not every seat page shows its entry \(the failures below say which\)\n/);
+  });
+
+  test(`a page that shows a party's short name when the roster has no full one passes, and one that hides it is a failure (${mode})`, async () => {
+    const goa = (short) => rosterBody(rosterFor(GOA, { S05_1: { sitting: { mpsno: 9000, name: 'Member S05_1', party: { short, name: '' } }, others: [] } }));
+    const shows = await serving(standIn(DIST, { replace: publishing(() => ({ status: 200, body: goa('MUP') })) }));
+    const good = await sweep({ base: shows.origin, browser, direct, states: GOA, timeout: 8000 });
+    assert.deepEqual(good.failures, []);
+    assert.match(good.seats.find((r) => r.uid === 'S05_1').hero, / \| MUP \| Member S05_1 \| /);
+    // the first page reads a roster with no party at all, and so hides the row; what the sweep then reads has the short name
+    const hides = await serving(standIn(DIST, { replace: publishing((n) => ({ status: 200, body: goa(n === 1 ? '' : 'MUP') })) }));
+    const bad = await sweep({ base: hides.origin, browser, direct, states: GOA, concurrency: 1, timeout: 8000 });
+    assert.deepEqual(bad.failures, ['seat IN-GA North Goa (/elections/india/mp/?s=IN-GA&c=northgoa): the header\'s party is ""; the roster\'s is "MUP"']);
   });
 
   test(`a seat page that falls back to the 2024 winner beside pages that read the roster is a failure (${mode})`, async () => {

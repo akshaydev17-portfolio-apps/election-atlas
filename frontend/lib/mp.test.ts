@@ -318,6 +318,19 @@ test('a sitting member whose party the list leaves blank is still named, with no
   assert.deepEqual([m.party, m.partyLabel], ['', ''], 'no party, and not the 2024 winner\'s');
 });
 
+test('a sitting member whose party has only a short name in the list is shown with that, and a full name is always shown before it', () => {
+  const read = (short: string, name: string) => {
+    const party = { short, name };
+    const roster = asRoster(rosterOf({ S24_15: { sitting: { mpsno: 9001, name: 'Member One', party }, others: [] } }));
+    const m = rostered('IN-UP', 'aligarh', seatHolder(roster, 'S24_15'));
+    return [m.nameLine, m.partyLabel, m.party];
+  };
+  assert.deepEqual(read('MUP', ''), ['Member One', 'MUP', '']);
+  assert.deepEqual(read('BJP', ''), ['Member One', 'BJP', ''], 'no symbol on the short name alone');
+  assert.deepEqual(read('MUP', 'Made Up Party'), ['Member One', 'Made Up Party', '']);
+  assert.deepEqual(read('', 'Made Up Party'), ['Member One', 'Made Up Party', '']);
+});
+
 test('the list\'s name is shown as it is: no case changed, no word dropped', () => {
   for (const name of ['D K Member', 'Dr. Member McName', 'MEMBER O’Name', 'Shri Member']) {
     assert.equal(rostered('IN-UP', 'aligarh', sits(name, 'X', 'Party X')).nameLine, name);

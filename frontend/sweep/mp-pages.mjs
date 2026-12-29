@@ -49,7 +49,8 @@
 //     to this host: backend/src/mpdocs.js) is held to it. The roster is read from
 //     the host by the pages that name it, a few times in a run and not once a page,
 //     and each such page must show the roster's entry for its own seat: the sitting
-//     member's name, letter for letter, with a monogram and the party's full name;
+//     member's name, letter for letter, with a monogram and the party as the page names it
+//     (lib/mp.ts partyLabelOf: its full name, or its short name when there is no full one);
 //     or "No sitting member" and every member the roster still has for the seat,
 //     with no monogram and no party. When any page names a roster, every page must:
 //     a page that fell back to the 2024 result beside pages that did not is a
@@ -127,7 +128,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
-import { RENAMED_SEATS } from '../lib/mp.ts';
+import { RENAMED_SEATS, partyLabelOf } from '../lib/mp.ts';
 import { PlainClient, answerFrom, askThrough } from './plain-client.mjs';
 
 export const ATLAS = '/elections/india/';
@@ -270,8 +271,9 @@ export function againstRoster(entry, shown) {
   const wrong = [];
   if (entry.sitting) {
     if (shown.name !== entry.sitting.name) wrong.push(`the header names "${shown.name}"; the roster's sitting member is "${entry.sitting.name}"`);
-    if (shown.party.toUpperCase() !== String(entry.sitting.party?.name ?? '').toUpperCase()) {
-      wrong.push(`the header's party is "${shown.party}"; the roster's is "${entry.sitting.party?.name}"`);
+    const party = String(partyLabelOf(entry.sitting.party ?? {}) ?? '');
+    if (shown.party.toUpperCase() !== party.toUpperCase()) {
+      wrong.push(`the header's party is "${shown.party}"; the roster's is "${party}"`);
     }
     if (!shown.monogram) wrong.push('the roster has a sitting member and the page draws no monogram');
     return wrong;

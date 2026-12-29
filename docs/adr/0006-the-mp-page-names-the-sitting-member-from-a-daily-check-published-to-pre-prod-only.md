@@ -106,7 +106,8 @@ What was known when this was built:
 10. **The page reads the roster, and falls back to what it showed before.** With a roster: the
     sitting member's name as the list spells it, the party's full name as the list gives it, "per
     the Lok Sabha's member list, read <date>", and the 2024 result one line below, labelled as
-    that. A sitting member whose party the list leaves blank is still named, with no party row. A
+    that. When the list gives only the party's short name, that is shown; a sitting member whose
+    party it leaves blank altogether is still named, with no party row. A
     seat nobody sits for: "No sitting member", who last held it and why, no monogram, no
     party. With no manifest, an unreadable one, or a roster with no entry for the seat: exactly
     the page of before. The party's colour and symbol are the atlas's only when the list's short
