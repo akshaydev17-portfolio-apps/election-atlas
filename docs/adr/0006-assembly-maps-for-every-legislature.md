@@ -70,7 +70,10 @@ exact address asked, the time, and the sha256 of the answer. The harvester stops
 on a state whose seats are not numbered 1 to N once each, an answer cut short, a row of another
 state, a seat whose name is not the one the Election Commission gives that number, or a name with a
 control character in it. (Four Assam names reach the harvester with U+0002 and a space where a hyphen
-was lost; the hyphen is put back.)
+was lost; the hyphen is put back.) One pair of names is corrected by hand: the layer calls Meghalaya's
+seat 50 South Tura and 51 North Tura, while the Commission and DataMeet both have them the other way
+round, with the same numbers and shapes. The harvester keeps the layer's numbers and shapes and
+exchanges the two names (`MISNAMED`).
 
 ### The earlier maps of Assam and Jammu and Kashmir
 

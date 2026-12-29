@@ -121,10 +121,20 @@ ONE_SEAT = {
     ("IN-KA", 118): ("Byndoor", "Baindur"),
     ("IN-MH", 7): ("Dhule City", "DhuleUrban"),
     ("IN-MP", 20): ("Sewda", "SEONDHA"),
+    ("IN-MP", 97): ("Jabalpur Purba", "JABALPUR EAST"),
     ("IN-MP", 98): ("Jabalpur Uttar", "JABALPUR NORTH"),
     ("IN-MP", 100): ("Jabalpur Paschim", "JABALPUR WEST"),
     ("IN-MP", 216): ("Ujjain Uttar", "UJJAIN NORTH"),
     ("IN-MP", 217): ("Ujjain Dakshin", "UJJAIN SOUTH"),
+}
+
+# Seats the layer gives another seat's name: (region, number): (layer, the seat's name).
+# The Commission's results and DataMeet's India_AC both number North Tura 50, the
+# larger shape, and South Tura 51; the layer's numbers and shapes agree with them and
+# only its two names are exchanged.
+MISNAMED = {
+    ("IN-ML", 50): ("South Tura", "North Tura"),
+    ("IN-ML", 51): ("North Tura", "South Tura"),
 }
 
 NOT_REDRAWN = ("The 2008 delimitation order did not redraw this legislature: these are the seats in force "
@@ -310,14 +320,23 @@ def fold(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", re.sub(r"\((sc|st|bl|sangha)\)", "", name.lower()))
 
 
-def same_seat(a: str, b: str) -> bool:
+def same_seat(a: str, b: str, others=()) -> bool:
     """The Commission spells one seat several ways across its tables (Aalo, Along;
     a name cut short). Two names are one seat when they fold alike, one opens the
-    other, or they are close; anything else stops the harvest."""
+    other, or they are close; anything else stops the harvest. So does an `a` that is
+    the name of one of `others`, the seats around b, or that is closer to one of them:
+    South Tura is close to North Tura, and is another seat."""
     x, y = fold(a), fold(b)
-    return (x == y or x.startswith(y) or y.startswith(x)
-            or difflib.SequenceMatcher(None, x, y).ratio() >= 0.7
-            or edits(x, y) <= 0.3 * max(len(x), len(y)))
+    if x == y:
+        return True
+    around = {fold(o) for o in others}
+    if x in around:
+        return False
+    if x.startswith(y) or y.startswith(x):
+        return True
+    apart = edits(x, y)
+    return ((difflib.SequenceMatcher(None, x, y).ratio() >= 0.7 or apart <= 0.3 * max(len(x), len(y)))
+            and all(edits(x, o) >= apart for o in around))
 
 
 def edits(x: str, y: str) -> int:
@@ -358,6 +377,10 @@ def derive(m, cache):
     notes, by_position = [], None
     if m["source"] == "esri-india":
         gots, seats = esri_seats(m, cache)
+        for (region, no), (layer_name, name) in MISNAMED.items():
+            if region == m["region"] and no in seats and seats[no][0] == layer_name:
+                seats[no] = (name, seats[no][1])
+                notes.append(f"seat {no}: {layer_name!r} in the layer, corrected to {name!r}")
         blocks = [{"request": g["url"], "fetched_at": g["fetched_at"], "sha256": g["sha256"]} for g in gots]
         fetched = dict(blocks[0], **({"also": blocks[1:]} if blocks[1:] else {}))
     else:
@@ -409,12 +432,13 @@ def derive(m, cache):
             raise SourceShapeError(f"{m['region']}: the Commission's table names Lok Sabha seats {strangers} that "
                                    f"the atlas's Lok Sabha map does not have")
         for pc, name in sorted({(pc, n) for pc, n, _a in nest.values()}):
-            if not same_seat(name, layer[pc][0]):
+            if not same_seat(name, layer[pc][0], [n for n, _shape in layer.values()]):
                 raise SourceShapeError(f"{m['region']}: Lok Sabha seat {pc} is {name!r} in the Commission's table "
                                        f"and {layer[pc][0]!r} in the atlas's Lok Sabha map")
+        table_names = [ac for _pc, _name, ac in nest.values()]
         for no in sorted(seats):
             if fold(seats[no][0]) != fold(nest[no][2]):
-                if (not same_seat(seats[no][0], nest[no][2])
+                if (not same_seat(seats[no][0], nest[no][2], table_names)
                         and ONE_SEAT.get((m["region"], no)) != (seats[no][0], nest[no][2])):
                     raise SourceShapeError(f"{m['region']}: seat {no} is {seats[no][0]!r} in the layer and "
                                            f"{nest[no][2]!r} in the Commission's table")

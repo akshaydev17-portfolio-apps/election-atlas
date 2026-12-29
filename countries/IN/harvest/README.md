@@ -44,8 +44,9 @@ the atlas reuses it on (`docs/adr/0006-assembly-maps-for-every-legislature.md`).
 - It stops, writing nothing, on seats not numbered 1 to N once each, an answer cut
   short, a row of another state, a name with a control character in it, or a seat
   whose name is not the one the Commission's table gives that number. A spelling
-  difference it accepts is printed; a different name needs an entry in `ONE_SEAT`,
-  read and added by hand.
+  difference it accepts is printed; a name closer to another seat's is refused. A
+  different name for the same seat needs an entry in `ONE_SEAT`, and a wrong name in
+  the layer one in `MISNAMED`, each read and added by hand.
 - `harvest/topology.py` turns the polygons into the small TopoJSON the pages draw:
   a border two seats share is one arc, so neighbours cannot drift apart.
 - run: `.venv/bin/python countries/IN/harvest/harvest-ac-boundaries.py`

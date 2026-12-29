@@ -119,7 +119,14 @@ class Names(unittest.TestCase):
 
     def test_the_pairs_read_and_accepted_by_hand_are_exactly_the_ones_the_rule_refuses(self):
         for (region, no), (layer, table) in hb.ONE_SEAT.items():
-            self.assertFalse(hb.same_seat(layer, table), (region, no))
+            around = [name for (r, _no), (_layer, name) in hb.ONE_SEAT.items() if r == region]
+            self.assertFalse(hb.same_seat(layer, table, around), (region, no))
+
+    def test_a_name_that_is_or_is_closer_to_a_neighbours_is_another_seat(self):
+        self.assertFalse(hb.same_seat("South Tura", "NORTH TURA", ["NORTH TURA", "SOUTH TURA"]))
+        self.assertFalse(hb.same_seat("Jaipur", "JAIPUR RURAL", ["JAIPUR RURAL", "JAIPUR"]))
+        self.assertFalse(hb.same_seat("Goa Norht", "GOA SOUTH", ["GOA SOUTH", "GOA NORTH"]))
+        self.assertTrue(hb.same_seat("Kopri Pachpakhadi", "KOPRI", ["KOPRI", "OVALA MAJIWADA"]))
 
     def test_edits_counts_letters(self):
         self.assertEqual(hb.edits("kitten", "sitting"), 3)
@@ -237,6 +244,31 @@ class Deriving(unittest.TestCase):
         with self.assertRaisesRegex(SourceShapeError, "seat 2 is 'Beta' in the layer and 'OMEGA' in the Commission's table"):
             self.derive(table=table)
 
+    def test_two_seats_with_each_others_name_stop_the_harvest(self):
+        seats = {no: (name, [box(no - 1, 0)]) for no, name in {1: "South Tura", 2: "North Tura", 3: "Gamma", 4: "Delta"}.items()}
+        table = {1: (1, "West", "NORTH TURA"), 2: (1, "West", "SOUTH TURA"), 3: (2, "East", "GAMMA"), 4: (2, "East", "DELTA")}
+        with self.assertRaisesRegex(SourceShapeError, "seat 1 is 'South Tura' in the layer and 'NORTH TURA'"):
+            self.derive(seats=seats, table=table)
+
+    def test_two_lok_sabha_seats_with_each_others_name_stop_the_harvest(self):
+        table = {no: (1 if no < 3 else 2, "Goa North" if no < 3 else "Goa South", name) for no, name in self.NAMES.items()}
+        layer = {1: ("Goa South", [box(0, 0, 2)]), 2: ("Goa North", [box(2, 0, 2)])}
+        with self.assertRaisesRegex(SourceShapeError, "Lok Sabha seat 1 is 'Goa North'"):
+            self.derive(table=table, layer=layer)
+
+    def test_the_two_names_the_layer_exchanges_are_corrected_and_their_shapes_kept(self):
+        names = {no: f"Seat{no}" for no in range(1, 61)}
+        seats = {no: (name, [box(no - 1, 0)]) for no, name in {**names, 50: "South Tura", 51: "North Tura"}.items()}
+        table = {no: (1, "Tura", name) for no, name in {**names, 50: "NORTH TURA (ST)", 51: "SOUTH TURA (ST)"}.items()}
+        m = dict(self.M, region="IN-ML", seats=60)
+        topo, _entry, notes = self.derive(m=m, seats=seats, table=table, layer={1: ("Tura", [box(0, 0, 60)])})
+        drawn = {g["properties"]["no"]: (g["properties"]["ac"], polys)
+                 for g, polys in zip(topo["objects"]["acs"]["geometries"], hb.decode(topo, "acs"))}
+        for no, name in ((50, "North Tura"), (51, "South Tura")):
+            self.assertEqual(drawn[no][0], name)
+            self.assertTrue(hb.covers(drawn[no][1], (no - 0.5, 0.5)))
+        self.assertIn("seat 50: 'South Tura' in the layer, corrected to 'North Tura'", notes)
+
     def test_a_spelling_difference_is_noted_and_kept_as_the_layer_has_it(self):
         table = {1: (1, "West", "ALPHAA"), 2: (1, "West", "BETA"), 3: (2, "East", "GAMMA"), 4: (2, "East", "DELTA")}
         topo, _entry, notes = self.derive(table=table)
@@ -315,6 +347,21 @@ class TheCommittedMaps(unittest.TestCase):
             raw = (REPO / "data" / entry["file"]).read_bytes()
             self.assertEqual(len(raw), entry["bytes"])
             self.assertEqual(raw, hb.serialize(json.loads(raw)), "written compact, with a final newline")
+
+    def test_no_seat_of_a_committed_map_has_a_name_closer_to_another_seats_in_the_result(self):
+        for path in sorted((REPO / "countries" / "IN" / "inputs" / "results" / "ac").glob("*/*-detail.json")):
+            state, year = COVERAGE["checked"][path.parent.name], path.name[:4]
+            topo = json.loads((REPO / "data" / state["maps"][state["cycles"][year]]["file"]).read_bytes())
+            result = {int(no): c["ac"] for no, c in json.loads(path.read_bytes())["constituencies"].items()}
+            for p in (g["properties"] for g in topo["objects"]["acs"]["geometries"]):
+                if p["no"] in result and hb.ONE_SEAT.get((path.parent.name, p["no"]), ("",))[0] != p["ac"]:
+                    self.assertTrue(hb.same_seat(p["ac"], result[p["no"]], result.values()),
+                                    (path.parent.name, year, p["no"], p["ac"], result[p["no"]]))
+
+    def test_the_tura_seats_carry_the_names_the_commission_gives_their_numbers(self):
+        topo = json.loads((REPO / "data" / "geo" / "ac" / "IN-ML.json").read_bytes())
+        names = {g["properties"]["no"]: g["properties"]["ac"] for g in topo["objects"]["acs"]["geometries"]}
+        self.assertEqual((names[50], names[51]), ("North Tura", "South Tura"))
 
     def test_no_name_on_a_committed_map_holds_a_control_character(self):
         for state in COVERAGE["checked"].values():
