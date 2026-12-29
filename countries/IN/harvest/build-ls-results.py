@@ -1078,10 +1078,9 @@ def verify_numbers(cfg, geo: GeoIndex, log, year):
 def propose_party_additions(years):
     """List the parties that WIN seats but are not in data/parties.json.
 
-    The pages colour a constituency with `partyByCode.get(code) || fallback`, so every
-    code missing from the registry renders in the neutral fallback. On the 2024 map
-    that is 56 of 543 seats reading as one anonymous grey, which misrepresents the
-    result. This writes the merge-ready list rather than editing parties.json: that
+    The pages look a party up by code and election year (frontend/lib/parties.ts), and a
+    code missing from the registry renders in the neutral fallback, which misrepresents
+    the result. This writes the merge-ready list rather than editing parties.json: that
     file's colours are documented as tuned against the map's adjacency graph with a
     CIELab separation score, which is the owner's call, not a build step's."""
     registry = json.load(open(os.path.join(DATA, "parties.json"), encoding="utf-8"))

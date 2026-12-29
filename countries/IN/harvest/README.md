@@ -73,6 +73,8 @@ with the exported data copied into `data/`):
 
 - `test_harvest_ac_results.py` and `test_harvest_ls_byel.py`: party codes, assembly
   colour entries (winner plus other parties' votes), and by-election term assembly.
+- `test_harvest_ac_boundaries.py`: what the boundary harvester asks for and refuses, and
+  that the committed maps are the ones it writes.
 - `test_ls_legacy_results.py`: the 1980-2004 Lok Sabha state files put Delhi and Goa,
   Daman & Diu in their own regions, read a winner whose long name runs into the party
   column (Dhenkanal 1991, INC), and count Srinagar's unopposed return (1980 and 1989,
