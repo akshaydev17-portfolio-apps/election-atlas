@@ -60,6 +60,10 @@ Four facts shape the change:
    required input with no default, and has one job, which calls `deploy.yml` with `production`
    and that commit. It has no step of its own.
 
+   **Added 2026-12-30.** ADR 0006 adds a second required input, `version`, and two jobs around
+   this one: one that checks the version's form before it, and one that tags the released commit
+   after it. The live deploy itself is still only the call described here.
+
 3. **`deploy.yml` takes the commit and holds the gate.**
    - A `sha` input, required of a caller. The job checks out that commit, tags the Worker
      version with it and asks Cloudflare to read it back. A manual run has no `sha` and deploys
