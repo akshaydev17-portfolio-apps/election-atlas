@@ -602,12 +602,19 @@ expected or does not give the Lok Sabha's number; when the member list does not 
 with the map's 543 seats (by name, by a state's set of seats, or by a clearly closest spelling; a
 name is never paired because it is the last one left); or when a seat has two sitting members. An
 answer from R2 or GitHub that is malformed or cut short counts as no answer. A roster with fewer
-than 500 sitting members is built but **held**: not
-published, the run fails and alerts, and it is published only once the same roster, seat for
+than 500 sitting members is built but **held**: not published, the run fails and alerts, and it is published only once the same roster, seat for
 seat, has been built on three different days; a roster that differs in any seat starts the count
 again. If the very last write, of the manifest, gets no answer or cannot be read back, the run
 says that it cannot tell which set is published, fails, and still records the publish, marked
 unconfirmed.
+
+**What the log says, and where the figures are.** Every job's log is public and says what happened
+without a figure measured from the data: which check passed or failed, by its name; whether each
+document was published, left as it was, held or released; each answer's host, status and attempt;
+and the fixed thresholds (the floor of 500, the three days). The measured counts, the sizes, the
+ids of the seats that changed and the names of seats that could not be paired are in the report
+each job writes, which reaches the `record` job as an artifact. A person reads them in the check
+record on the branch `harvest-log` and in the alert issue.
 
 **When only the sessions document cannot be built.** The roster takes one thing from the session
 list, the Lok Sabha's number. If that is there but the sessions are not what they were (a sitting

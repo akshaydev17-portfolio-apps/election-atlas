@@ -105,7 +105,7 @@ def check_entry(kind, found, stored=None):
     if problems or stored is None:
         return problems
     if sha256(stored) != found['sha256'] or len(stored) != found['bytes']:
-        return [f'{kind}: the bytes are not the ones the entry names (sha256 {sha256(stored)[:12]}…, {len(stored)} bytes)']
+        return [f'{kind}: the bytes are not the ones the entry names, by hash or by length (sha256 {sha256(stored)[:12]}…)']
     try:
         doc = json.loads(stored.decode('utf-8'))
     except ValueError:

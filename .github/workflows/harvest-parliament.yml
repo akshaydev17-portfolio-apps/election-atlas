@@ -67,6 +67,11 @@ name: Harvest Parliament (pre-prod)
 #             contents and issues and nothing else; it holds no Cloudflare
 #             secret and reads no bucket.
 #
+# The logs are public, and say what happened without a figure measured from the
+# data and without a seat. Those are in the report each job writes, which
+# reaches `record` as an artifact and never through an output or an `env:`
+# value: GitHub prints a step's environment in its log.
+#
 # `ready` and `publish` run in the GitHub environment `preprod`, with
 # `deployment: false`: the environment's secrets, and no deployment record.
 # That matters here. The release gate reads GitHub's newest `preprod`
@@ -112,8 +117,6 @@ jobs:
     environment:
       name: preprod
       deployment: false
-    outputs:
-      report: ${{ steps.report.outputs.report }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -132,20 +135,19 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: python3 harvest/publish.py --instance preprod --bucket "$R2_BUCKET" --check --report "$RUNNER_TEMP/mp/ready-report.json"
       - name: What happened, for the record job
-        id: report
         if: ${{ always() }}
-        run: |
-          if [ -s "$RUNNER_TEMP/mp/ready-report.json" ]; then
-            echo "report=$(jq -c . "$RUNNER_TEMP/mp/ready-report.json")" >> "$GITHUB_OUTPUT"
-          fi
+        uses: actions/upload-artifact@v7
+        with:
+          name: ready-report
+          path: ${{ runner.temp }}/mp/ready-report.json
+          if-no-files-found: ignore
+          retention-days: 7
 
   harvest:
     needs: ready
     if: ${{ github.ref == 'refs/heads/main' && !inputs.rollback_to }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    outputs:
-      report: ${{ steps.report.outputs.report }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -156,12 +158,13 @@ jobs:
       - name: Two requests to sansad.in, and the seats, sessions and roster documents
         run: python3 harvest/parliament.py --out "$RUNNER_TEMP/mp/documents" --report "$RUNNER_TEMP/mp/harvest-report.json"
       - name: What happened, for the record job
-        id: report
         if: ${{ always() }}
-        run: |
-          if [ -s "$RUNNER_TEMP/mp/harvest-report.json" ]; then
-            echo "report=$(jq -c . "$RUNNER_TEMP/mp/harvest-report.json")" >> "$GITHUB_OUTPUT"
-          fi
+        uses: actions/upload-artifact@v7
+        with:
+          name: harvest-report
+          path: ${{ runner.temp }}/mp/harvest-report.json
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
           name: mp-documents
@@ -178,8 +181,6 @@ jobs:
     environment:
       name: preprod
       deployment: false
-    outputs:
-      report: ${{ steps.report.outputs.report }}
     env:
       ROLLBACK_TO: ${{ inputs.rollback_to }}
     steps:
@@ -220,12 +221,13 @@ jobs:
             python3 harvest/publish.py --instance preprod --bucket "$R2_BUCKET" --documents "$RUNNER_TEMP/mp/documents" --report "$RUNNER_TEMP/mp/publish-report.json"
           fi
       - name: What happened, for the record job
-        id: report
         if: ${{ always() }}
-        run: |
-          if [ -s "$RUNNER_TEMP/mp/publish-report.json" ]; then
-            echo "report=$(jq -c . "$RUNNER_TEMP/mp/publish-report.json")" >> "$GITHUB_OUTPUT"
-          fi
+        uses: actions/upload-artifact@v7
+        with:
+          name: publish-report
+          path: ${{ runner.temp }}/mp/publish-report.json
+          if-no-files-found: ignore
+          retention-days: 7
 
   record:
     needs: [ready, harvest, publish]
@@ -243,20 +245,19 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+      - name: The reports of the jobs before, those that were written
+        uses: actions/download-artifact@v8
+        with:
+          pattern: '*-report'
+          path: ${{ runner.temp }}/mp
+          merge-multiple: true
       - name: Write the check record, and open, add to or close the alert issue
         env:
           GITHUB_TOKEN: ${{ github.token }}
           READY_RESULT: ${{ needs.ready.result }}
           HARVEST_RESULT: ${{ needs.harvest.result }}
           PUBLISH_RESULT: ${{ needs.publish.result }}
-          READY_REPORT: ${{ needs.ready.outputs.report }}
-          HARVEST_REPORT: ${{ needs.harvest.outputs.report }}
-          PUBLISH_REPORT: ${{ needs.publish.outputs.report }}
         run: |
-          mkdir -p "$RUNNER_TEMP/mp"
-          printf '%s' "$READY_REPORT" > "$RUNNER_TEMP/mp/ready-report.json"
-          printf '%s' "$HARVEST_REPORT" > "$RUNNER_TEMP/mp/harvest-report.json"
-          printf '%s' "$PUBLISH_REPORT" > "$RUNNER_TEMP/mp/publish-report.json"
           python3 harvest/record.py --harvester parliament --instance preprod \
             --ready-result "$READY_RESULT" --harvest-result "$HARVEST_RESULT" --publish-result "$PUBLISH_RESULT" \
             --ready-report "$RUNNER_TEMP/mp/ready-report.json" --harvest-report "$RUNNER_TEMP/mp/harvest-report.json" \

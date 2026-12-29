@@ -47,8 +47,14 @@ runs before to judge it: FLOOR sitting members. A roster under it is built and
 marked, and harvest/publish.py holds it back.
 
 --report writes what happened as JSON, for the job that opens the alert issue:
-each request's status, size and time, and the failure in words when there was
-one. It holds counts and seat ids, never a name.
+each request's status, size and time, the count of sitting members, and the
+failure in words when there was one. It holds counts, seat ids and seat names,
+never a member's name.
+
+What is printed is a public workflow log: what happened, which check passed or
+failed, and the fixed thresholds of this file. No figure measured from an answer
+or a document is printed, nor the seats that could not be paired: those are in
+the report, and the alert issue shows them.
 """
 import argparse
 import datetime as dt
@@ -76,11 +82,13 @@ MEMBER_FIELDS = ('mpsno', 'firstName', 'lastName', 'partySname', 'partyFname', '
 
 
 class Stopped(Exception):
-    """The run cannot go on. `what` is the request or document it stopped at; nothing was built."""
+    """The run cannot go on. `what` is the request or document it stopped at; nothing was built.
 
-    def __init__(self, what, reason, status=None):
+    `reason` is for the report. `logged` is what the public log says instead, when the reason holds a count or a seat."""
+
+    def __init__(self, what, reason, status=None, logged=None):
         super().__init__(f'{what}: {reason}')
-        self.what, self.reason, self.status = what, reason, status
+        self.what, self.reason, self.status, self.logged = what, reason, status, logged or reason
 
 
 def text(value):
@@ -175,7 +183,8 @@ def directory(rows, ours):
     try:
         paired = seatmatch.pair(theirs, ours)
     except seatmatch.Unmatched as error:
-        raise Stopped('seats', str(error)) from error
+        raise Stopped('seats', str(error), logged='the check that every state and seat of the list pairs with one of the map failed; '
+                                                  'the alert issue says which did not') from error
     data = {
         'states': {code: {'sansad': {'name': state['name'], 'how': state['how']}} for code, state in paired['states'].items()},
         'seats': {uid: {'state': seat['state'], 'name': seat['name'], 'sansad': {'name': seat['theirs'], 'how': seat['how']}}
@@ -191,7 +200,8 @@ def roster(rows, where, loksabha):
     for member in sorted(rows, key=lambda m: m['mpsno']):
         uid = where[(member['state'], member['seat'])]
         if member['status'] == SITTING:
-            need(seats[uid]['sitting'] is None, 'roster', f'seat {uid} has two sitting members')
+            if seats[uid]['sitting'] is not None:
+                raise Stopped('roster', f'seat {uid} has two sitting members', logged='a seat has two sitting members; the alert issue says which')
             seats[uid]['sitting'] = {'mpsno': member['mpsno'], 'name': member['name'], 'party': member['party']}
         else:
             seats[uid]['others'].append({'mpsno': member['mpsno'], 'name': member['name'], 'status': member['status']})
@@ -229,7 +239,7 @@ class Check:
             raise Stopped(what, failed.reason, failed.status) from failed
         fetched_at = self._wall().replace(microsecond=0).isoformat().replace('+00:00', 'Z')
         seen.update(status=answer.status, bytes=len(answer.body), seconds=round(answer.seconds, 2), attempts=answer.attempts)
-        self.say(f'{host}  {what}: {answer.status}, {len(answer.body)} bytes, {answer.seconds:.2f} s, attempt {answer.attempts}')
+        self.say(f'{host}  {what}: {answer.status}, attempt {answer.attempts}')
         if answer.status != 200:
             raise Stopped(what, f'status {answer.status} where 200 is expected', answer.status)
         try:
@@ -263,11 +273,12 @@ class Check:
         seats, where = directory(rows, ours)
         self.say('   every seat of the map paired once, by name or by a clearly closest spelling')
         members, sitting = roster(rows, where, loksabha)
-        self.say(f'   {sitting} seats with a sitting member, {len(members["seats"]) - sitting} without; the floor is {FLOOR}')
+        passed = sitting >= FLOOR
+        self.say(f'   the roster {"passed" if passed else "failed"} its check sitting-members, whose floor is {FLOOR}')
         built += [
             (mpdocs.document('seats', members_source, seats), []),
             (mpdocs.document('roster', members_source, members),
-             [{'id': 'sitting-members', 'value': sitting, 'floor': FLOOR, 'passed': sitting >= FLOOR}]),
+             [{'id': 'sitting-members', 'value': sitting, 'floor': FLOOR, 'passed': passed}]),
         ]
         return built, unbuilt
 
@@ -312,7 +323,7 @@ def harvest(out, report=None, fetcher=None, base=SANSAD, data=DATA, say=print, e
             say(f'Built {", ".join(sorted(index["documents"]))}: every document passed the provenance gate. Nothing is published by this job.')
         except Stopped as stopped:
             said['failure'] = {'what': stopped.what, 'reason': stopped.reason, 'status': stopped.status}
-            say(f'STOPPED at {stopped.what}: {stopped.reason}. Nothing was built.')
+            say(f'STOPPED at {stopped.what}: {stopped.logged}. Nothing was built.')
         said['requests'] = check.requests
     if report:
         Path(report).parent.mkdir(parents=True, exist_ok=True)

@@ -172,6 +172,22 @@ class TheCheckRecord(Recorded):
         status, said = self.run_it(harvest='failure', publish='skipped', harvested=BLOCKED, published=None)
         self.assertEqual(self.hub.files, {})
 
+    def test_a_report_that_is_not_there_is_read_as_an_empty_one(self):
+        seen = []
+        for there in (False, True):
+            self.hub, said = FakeGitHub(), []
+            paths = {name: Path(self.tmp.name) / f'none-{name}.json' for name in ('ready', 'harvest', 'publish')}
+            for path in paths.values():
+                if there:
+                    path.write_text('')
+            with StandIn(self.hub.answer) as host:
+                status = record.main(['--harvester', 'parliament', '--instance', 'preprod', '--ready-result', 'success', '--harvest-result', 'failure',
+                                      '--publish-result', 'skipped', *[word for name, path in paths.items() for word in (f'--{name}-report', str(path))]],
+                                     env=dict(ENV, GITHUB_API_URL=host.url('').rstrip('/')), say=said.append)
+            seen.append((status, said, self.hub.issues, self.hub.files))
+        self.assertEqual(seen[0], seen[1])
+        self.assertEqual((seen[0][0], len(seen[0][2]), seen[0][3]), (0, 1, {}))
+
     def test_a_record_that_cannot_be_written_fails_the_job_and_still_handles_the_alert(self):
         self.hub.refuse = ('POST', '/git/')
         self.hub.issue(TITLE)

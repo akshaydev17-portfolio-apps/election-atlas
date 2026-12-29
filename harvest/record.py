@@ -37,6 +37,10 @@ Only an issue this job's own token opened is touched: one opened by
 github-actions[bot] with exactly that title. What a host or a tool said is put
 in a code block, so nothing in it is read as a mention or a link.
 
+The record and the issue are where the measured counts and the seat ids are for
+a person to read. What this prints is a public workflow log and holds neither.
+A report that is not there is read as none.
+
 It talks to GitHub's REST API with the job's own token (GITHUB_TOKEN; the job
 grants it `contents: write` for the branch and `issues: write` for the issue)
 and reads GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_SERVER_URL, GITHUB_RUN_ID

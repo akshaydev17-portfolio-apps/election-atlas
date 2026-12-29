@@ -76,8 +76,12 @@ holds only while the workflow is disabled or the fault is fixed.
 Nothing is ever deleted: superseded documents and kept manifests stay in the
 bucket.
 
-It prints document kinds, hashes and seat ids, never a member's name, and
-nothing of the key.
+What it prints is a public workflow log: whether each document was published,
+left as it was, held or released, with its hash, and the fixed thresholds. No
+figure measured from a document, no size and no seat is printed: a held
+document's count and the ids of the seats that changed are in the report, for
+the check record and the alert issue. Neither has a member's name, nor anything
+of the key.
 """
 import argparse
 import datetime as dt
@@ -208,21 +212,25 @@ def read_manifest(bucket, key=mpdocs.MANIFEST_KEY):
 
 
 def decide(found, before, held, today):
-    """What to do with one built document: ('same' | 'publish' | 'hold', what the manifest's `held` says of it or None, a note)."""
+    """What to do with one built document: ('same' | 'publish' | 'hold', what the manifest's `held` says of it or None,
+    a note for the report, the same for the public log, without the measured count)."""
     failed = [floor for floor in found.get('floors', []) if not floor.get('passed')]
     if before and before['content'] == found['content']:
-        return 'same', None, ''
+        return 'same', None, '', 'left as it was'
     if not failed:
-        return 'publish', None, ''
+        return 'publish', None, '', 'passed its checks, to be published'
     floor = failed[0]
     # the same document, not only the same count: 493 members with other seats empty is another document, seen once
     same = isinstance(held, dict) and held.get('floor') == floor.get('id') and held.get('content') == found['content']
     days = sorted(set((held.get('days') or []) if same else []) | {today})
+    under = f'failed its check {floor.get("id")}, whose floor is {floor.get("floor")}'
     what = f'{floor.get("id")} is {floor.get("value")}, under its floor of {floor.get("floor")}'
     if len(days) >= DAYS_TO_ACCEPT:
-        return 'publish', None, f'{what}: the same document was built on {len(days)} days ({", ".join(days)}), so it is published'
+        return ('publish', None, f'{what}: the same document was built on {len(days)} days ({", ".join(days)}), so it is published',
+                f'{under}: released, as the same document was built on {DAYS_TO_ACCEPT} different days')
     return ('hold', {'floor': floor.get('id'), 'value': floor.get('value'), 'content': found['content'], 'days': days},
-            f'{what}: held, day {len(days)} of {DAYS_TO_ACCEPT} for this document')
+            f'{what}: held, day {len(days)} of {DAYS_TO_ACCEPT} for this document',
+            f'{under}: held, until the same document has been built on {DAYS_TO_ACCEPT} different days')
 
 
 def seats_changed(bucket, before, stored):
@@ -305,11 +313,11 @@ def publish(documents, bucket, now, say=print):
     held = {kind: entry for kind, entry in held_before.items() if kind not in index['documents']}
     for kind in sorted(index['documents']):
         found = index['documents'][kind]
-        what, holding, note = decide(found, before.get(kind), held_before.get(kind), today)
+        what, holding, note, logged = decide(found, before.get(kind), held_before.get(kind), today)
         report['documents'][kind] = {'before': (before.get(kind) or {}).get('content'), 'after': found['content']}
         if note:
             report['notes'].append(f'{kind}: {note}')
-            say(f'{kind}: {note}')
+        say(f'{kind}: {logged}')
         if what == 'hold':
             held[kind] = holding
             report['held'][kind] = holding

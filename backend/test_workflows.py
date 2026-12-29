@@ -1873,14 +1873,35 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
                 if (name, job_name) != (self.NAME, 'harvest'):
                     self.assertNotIn('harvest/parliament.py', step.get('run', ''), f'{name} {job_name}: a second place the requests are sent from')
 
-    def test_only_the_built_documents_leave_the_harvest_job(self):
-        uploads = [step for _, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/upload-artifact@')]
-        self.assertEqual([step['with'] for step in uploads],
-                         [{'name': 'mp-documents', 'path': '${{ runner.temp }}/mp/documents', 'if-no-files-found': 'error', 'retention-days': 7}])
-        self.assertNotIn('if', uploads[0], 'nothing is handed on from a harvest that failed')
-        self.assertEqual([job_name for job_name, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/upload-artifact@')], ['harvest'])
+    def test_only_the_built_documents_and_the_reports_leave_the_jobs(self):
+        uploads = [(job_name, step) for job_name, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/upload-artifact@')]
+        (documents,) = [(job_name, step) for job_name, step in uploads if step['with']['name'] == 'mp-documents']
+        self.assertEqual(documents[0], 'harvest')
+        self.assertEqual(documents[1]['with'], {'name': 'mp-documents', 'path': '${{ runner.temp }}/mp/documents', 'if-no-files-found': 'error', 'retention-days': 7})
+        self.assertNotIn('if', documents[1], 'no document is handed on from a harvest that failed')
+        self.assertEqual([(job_name, step['with']['name']) for job_name, step in uploads],
+                         [('ready', 'ready-report'), ('harvest', 'harvest-report'), ('harvest', 'mp-documents'), ('publish', 'publish-report')])
         downloads = [(job_name, step['with']) for job_name, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/download-artifact@')]
-        self.assertEqual(downloads, [('publish', {'name': 'mp-documents', 'path': '${{ runner.temp }}/mp/documents'})])
+        self.assertEqual(downloads, [('publish', {'name': 'mp-documents', 'path': '${{ runner.temp }}/mp/documents'}),
+                                     ('record', {'pattern': '*-report', 'path': '${{ runner.temp }}/mp', 'merge-multiple': True})])
+
+    def test_each_report_is_handed_on_as_a_file_also_when_its_job_failed_and_never_through_an_output_or_a_variable(self):
+        for job_name in ('ready', 'harvest', 'publish'):
+            with self.subTest(job=job_name):
+                job = jobs(self.NAME)[job_name]
+                written = {words[words.index('--report') + 1] for step in job['steps'] for words in commands(step.get('run', '')) if '--report' in words}
+                (upload,) = [step for step in job['steps'] if step.get('with', {}).get('name') == f'{job_name}-report']
+                self.assertEqual({path.replace('$RUNNER_TEMP', '${{ runner.temp }}') for path in written}, {upload['with']['path']})
+                self.assertEqual(upload['if'], '${{ always() }}')
+                self.assertEqual(upload['with']['if-no-files-found'], 'ignore', 'a job that wrote no report hands on nothing, and that is no second failure')
+        self.assertNotIn('env', workflow(self.NAME))
+        for job_name, job in jobs(self.NAME).items():
+            self.assertNotIn('outputs', job, job_name)
+        # GitHub prints a step's environment in its log: no value there comes out of a step or another job but the word it ended with
+        given_to = [value for job in jobs(self.NAME).values() for where in (job, *job['steps']) for value in values(where.get('env')) if '${{' in value]
+        self.assertEqual([value for value in given_to if '.outputs' in value or 'steps.' in value or 'toJSON' in value], [])
+        self.assertEqual([value for value in given_to if 'needs.' in value],
+                         ['${{ needs.ready.result }}', '${{ needs.harvest.result }}', '${{ needs.publish.result }}'])
 
     def test_no_script_has_an_expression_written_into_it(self):
         for job_name, _, step in steps(self.NAME):
@@ -1900,51 +1921,35 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
         self.assertNotIn('environment', job)
         (step,) = [step for step in job['steps'] if 'run' in step]
         self.assertEqual(step['env'], {'GITHUB_TOKEN': '${{ github.token }}', 'READY_RESULT': '${{ needs.ready.result }}',
-                                       'HARVEST_RESULT': '${{ needs.harvest.result }}', 'PUBLISH_RESULT': '${{ needs.publish.result }}',
-                                       'READY_REPORT': '${{ needs.ready.outputs.report }}', 'HARVEST_REPORT': '${{ needs.harvest.outputs.report }}',
-                                       'PUBLISH_REPORT': '${{ needs.publish.outputs.report }}'})
+                                       'HARVEST_RESULT': '${{ needs.harvest.result }}', 'PUBLISH_RESULT': '${{ needs.publish.result }}'})
         (records,) = [words for words in commands(step['run']) if 'harvest/record.py' in words]
         self.assertEqual(records[records.index('--instance') + 1], 'preprod')
         self.assertEqual(records[records.index('--harvester') + 1], 'parliament')
         for other in ('ready', 'harvest', 'publish'):
             self.assertNotIn('permissions', jobs(self.NAME)[other], f'{other}: its token reads the repository and nothing else')
 
-    def test_the_record_step_hands_the_reports_to_the_script_as_they_were_written(self):
+    def test_the_record_step_reads_the_reports_from_the_files_it_downloaded_and_prints_none_of_them(self):
         job = jobs(self.NAME)['record']
         (step,) = [step for step in job['steps'] if 'run' in step]
+        (download,) = [step for step in job['steps'] if step.get('uses', '').startswith('actions/download-artifact@')]
+        self.assertLess(job['steps'].index(download), job['steps'].index(step))
         with tempfile.TemporaryDirectory() as tmp:
             stub = Path(tmp) / 'bin'
             stub.mkdir()
             (stub / 'python3').write_text('#!/bin/sh\nprintf \'%s\\n\' "$@" > "$RUNNER_TEMP/argv"\n')
             (stub / 'python3').chmod(0o755)
-            harvested = '{"ok":false,"failure":{"what":"sessions","reason":"status 403 $(id) `id` \\"quoted\\""}}'
+            where = Path(download['with']['path'].replace('${{ runner.temp }}', tmp))
+            where.mkdir()
+            reports = {name: where / f'{name}-report.json' for name in ('ready', 'harvest', 'publish')}
+            reports['harvest'].write_text('{"ok":false,"failure":{"what":"seats","reason":"lists 79 seats"}}')     # the only one that was written
             done = run_step(job, step, {'PATH': f'{stub}:{os.environ["PATH"]}', 'RUNNER_TEMP': tmp, 'READY_RESULT': 'success', 'HARVEST_RESULT': 'failure',
-                                        'PUBLISH_RESULT': 'skipped', 'READY_REPORT': '{"ok":true}', 'HARVEST_REPORT': harvested, 'PUBLISH_REPORT': ''}, tmp)
-            self.assertEqual(done.returncode, 0, done.stderr)
-            self.assertEqual((Path(tmp) / 'mp' / 'ready-report.json').read_text(), '{"ok":true}')
-            self.assertEqual((Path(tmp) / 'mp' / 'harvest-report.json').read_text(), harvested)
-            self.assertEqual((Path(tmp) / 'mp' / 'publish-report.json').read_text(), '')
+                                        'PUBLISH_RESULT': 'skipped'}, tmp)
+            self.assertEqual((done.returncode, done.stdout), (0, ''), done.stderr)
             argv = (Path(tmp) / 'argv').read_text().split()
-            self.assertEqual(argv[argv.index('--ready-result') + 1], 'success')
-            self.assertEqual(argv[argv.index('--harvest-result') + 1], 'failure')
-            self.assertEqual(argv[argv.index('--publish-result') + 1], 'skipped')
-
-    def test_a_report_reaches_the_record_job_as_one_line_and_a_job_that_wrote_none_hands_on_nothing(self):
-        for job_name, file in (('ready', 'ready-report.json'), ('harvest', 'harvest-report.json'), ('publish', 'publish-report.json')):
-            job = jobs(self.NAME)[job_name]
-            (step,) = [step for step in job['steps'] if step.get('id') == 'report']
-            self.assertEqual(step['if'], '${{ always() }}')
-            self.assertEqual(job['outputs'], {'report': '${{ steps.report.outputs.report }}'})
-            for written in ('{\n "ok": false,\n "failure": {"reason": "two\\nlines"}\n}\n', None):
-                with self.subTest(job=job_name, written=written), tempfile.TemporaryDirectory() as tmp:
-                    output = Path(tmp) / 'output'
-                    output.touch()
-                    if written:
-                        (Path(tmp) / 'mp').mkdir()
-                        (Path(tmp) / 'mp' / file).write_text(written)
-                    done = run_step(job, step, {'RUNNER_TEMP': tmp, 'GITHUB_OUTPUT': str(output)}, tmp)
-                    self.assertEqual(done.returncode, 0, done.stderr)
-                    self.assertEqual(output.read_text(), 'report={"ok":false,"failure":{"reason":"two\\nlines"}}\n' if written else '')
+            for name, result in (('ready', 'success'), ('harvest', 'failure'), ('publish', 'skipped')):
+                self.assertEqual(argv[argv.index(f'--{name}-result') + 1], result)
+                self.assertEqual(argv[argv.index(f'--{name}-report') + 1], str(reports[name]))
+            self.assertEqual([path.name for path in where.iterdir()], ['harvest-report.json'], 'a report that is not there is not made up')
 
     def test_the_publish_waits_for_a_harvest_that_succeeded_or_a_rollback_and_a_rollback_fetches_nothing(self):
         all_jobs = jobs(self.NAME)

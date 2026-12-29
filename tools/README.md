@@ -99,6 +99,9 @@ checks the registry's shape and that both gates read it.
   can show none of them reaches a document, a log line or a report. The publish job runs against
   a bucket held in memory and the record job against a stand-in GitHub. Nothing is sent to a
   real host, bucket or repository.
+- `test_harvest_log.py`: whole days through those three scripts, with the same stand-ins: no
+  measured count, size or seat is in what they print, and the check record and the alert issue
+  have them.
 - `test_r2s3.py`: `harvest/r2s3.py`, the publish job's client for R2's S3 API. Its signing is
   held to the two worked examples of AWS's Signature Version 4 documentation; the rest, and the
   last class of `test_harvest_publish.py`, talk to `r2_standin.py`, a stand-in for R2's S3 API on

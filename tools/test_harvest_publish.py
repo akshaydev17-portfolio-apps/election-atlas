@@ -412,7 +412,8 @@ class ARosterUnderItsFloor(Published):
         now = self.bucket.manifest()
         self.assertEqual(now['documents'], first['documents'])       # the roster readers get is the one from before
         self.assertEqual(now['held'], report['held'])
-        self.assertIn('held, day 1 of 3', said)
+        self.assertIn('held, day 1 of 3', report['notes'][0])
+        self.assertIn('roster: failed its check sitting-members, whose floor is 500: held', said)
         self.assertEqual([key for key in self.bucket.puts if 'roster.' in key], [first['documents']['roster']['key']])
 
     def test_the_rest_is_still_published_when_the_roster_is_held(self):
@@ -451,7 +452,8 @@ class ARosterUnderItsFloor(Published):
         self.assertEqual(manifest['held'], {})
         roster = json.loads(self.bucket.objects[manifest['documents']['roster']['key']])
         self.assertEqual(sum(1 for seat in roster['data']['seats'].values() if seat['sitting']), 493)
-        self.assertIn('the same document was built on 3 days', said)
+        self.assertIn('the same document was built on 3 days', report['notes'][0])
+        self.assertIn('released', said)
 
     def test_another_count_starts_the_days_again(self):
         self.publish(0)
