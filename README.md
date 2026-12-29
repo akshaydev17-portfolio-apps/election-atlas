@@ -695,7 +695,9 @@ What the run checks, in this order, stopping at the first that fails:
 0. **The version's form** (the job `version`): `v`, three plain numbers and two dots, with no
    leading zero and nothing before or after. `1.0.0`, `v1.0` and `v1.0.0-rc.1` are refused, and
    nothing is deployed. Only the form is checked here; whether it is the right version is asked
-   by the tag step, after the deploy (below).
+   by the tag step, after the deploy (below). A check before the deploy is being added to the
+   tool's release gate, and the atlas takes that version of the tool in a follow-up change
+   before its first versioned release (ADR 0006).
 1. **Guard.** The run is on `main`, `sha` is a full commit sha, and the deploy secrets are set.
 2. **The release gate** (`portfolio-app release-gate`, run as the tool's action), before
    any file of the commit is run. All three must hold, each read at that moment: the commit is on `main`;

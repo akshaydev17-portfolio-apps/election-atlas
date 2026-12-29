@@ -128,8 +128,13 @@ tool's README, "Moving an app from version …"). The move to `v4.0.0` was waiti
     past recording with its commit and version, which is the history and not what the record
     holds now: a version moved to another commit stays in the log under the first.
   - No action reads a release record, and no command takes a commit and a version and answers.
-  None is built here, on the supervisor's decision: the check belongs in the tool, and is asked
-  of it. When the tool has it, it is one step in `release.yml`'s first job.
+  None is built here, on the supervisor's decision. **The check is being built in the tool's
+  release gate, as a change of the tool's own**: the gate, which a release asks before any file of
+  the commit is run, will refuse a version that pre-prod's record does not hold the commit under.
+  That is the supervisor's word of 2026-12-30; the tool's change was not read here. **The atlas
+  moves to that version of the tool in a small follow-up change before its first versioned
+  release**, so `v1.0.0` is not released on `v7.0.0` and the gap above is closed before it can
+  be met. Until that follow-up merges, the gap is open on `main`.
 - The tag job's token can write to the repository. `backend/test_workflows.py` holds that it is
   the only one, that its steps are exactly the three, that none is a script of this
   repository's, and that no workflow script runs `git tag` or `git push`.
@@ -195,7 +200,9 @@ cache the document for 60 seconds).
 - **Checking the version against pre-prod's record before the deploy.** It would turn the late
   failure above into an early one. Not built: the tool at `v7.0.0` has no read-only command or
   action that answers it before live runs the commit (Consequences, above), and a check written
-  here would read a store with code of this repository's, which ADR 0004 rules out.
+  here would read a store with code of this repository's, which ADR 0004 rules out. It is
+  being built in the tool's release gate instead, and the atlas takes it in a follow-up before
+  the first versioned release.
 - **Keeping the atlas's own grouping and adding versions to it.** Rejected: the headings are the
   same for every app only if every app takes them from the tool.
 - **Calling the provider object's `releaseNoteBlocks()`.** It returns the same blocks. Not used
