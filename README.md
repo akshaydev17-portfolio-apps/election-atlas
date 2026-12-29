@@ -61,6 +61,7 @@ history, no bill PDFs and no stored portraits. `CONTEXT.md` defines the terms us
 | `tools/` | the repo-wide gates and builders: the provenance gate and its negative tests, `build-availability.py` (`tools/README.md`) |
 | `backend/` | the Cloudflare Worker, its D1 schema, import and export, and the deploy checks |
 | `flags.json` | the feature switches the atlas declares (none yet); not published. See [Feature switches and the release notes](#feature-switches-and-the-release-notes) |
+| `preprod/` | `contact-columns.json`, the declaration of the columns that hold a person's email address (none); not published. See [Pre-prod](#pre-prod) |
 | `docs/` | decision records (not published) |
 | `.design/` | design notes (not published) |
 
@@ -536,8 +537,8 @@ declared switch nothing reads. The check finds a read by its text, so a call wri
 comment counts as one; it skips test files and `fixtures/` directories.
 
 **Turning a switch** is the tool's `flags on` and `flags off`, run by hand against one
-environment's store; no workflow here reads or writes a store (`backend/test_workflows.py` holds
-that). Turning a switch on in live needs the owner's recorded word, like a release, and a check
+environment's store. No workflow here writes a store, and only the release's
+[tag step](#releases) reads one (`backend/test_workflows.py` holds both). Turning a switch on in live needs the owner's recorded word, like a release, and a check
 recorded on pre-prod with that switch on, for the commit live is running. No workflow here records
 one: it is made by hand with `flags record-check` (the tool's README, "The recorded check before a
 switch goes on in live").

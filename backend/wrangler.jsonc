@@ -81,7 +81,8 @@
   // are on, and the release notes the page at /elections/release-notes/ shows.
   // This id is the live store, election-atlas-flags. src/flags.js reads it
   // through OpenFeature with the portfolio-app tool's provider; the tool's
-  // `flags` commands are the only thing that writes it. The id is not a secret.
+  // `flags` commands, and its `rollback` when told a release is broken, are the
+  // only things that write it. The id is not a secret.
   "kv_namespaces": [{ "binding": "FLAGS", "id": "d3a0c4ff3fd446e48734f2c4ca9c4e10" }],
 
   // The running version's own id and tag. deploy.yml tags each version with its

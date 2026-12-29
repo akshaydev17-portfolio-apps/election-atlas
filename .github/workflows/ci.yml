@@ -19,8 +19,8 @@ name: CI
 # plain client and then by the browser itself; that is information and fails nothing.
 # On a push to main that passes the tests, deploy.yml, which does need access, is called
 # for pre-prod, and for pre-prod only. The live site is deployed, and the live database
-# written, by release.yml, which is started by hand with the commit to release; nothing
-# here reaches either.
+# written, by release.yml, which is started by hand with the commit to release and its
+# version; nothing here reaches either.
 
 on:
   pull_request:
