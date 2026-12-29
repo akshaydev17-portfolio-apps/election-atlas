@@ -4,6 +4,7 @@
 //   npm --prefix frontend run sweep -- https://preprod.akshayprabhakant.com --out sweep.json
 //   npm --prefix frontend run sweep -- https://akshayprabhakant.com --expect states=36,links=543,opened=543
 //   npm --prefix frontend run sweep -- http://127.0.0.1:8788 --states IN-WB,IN-PB
+//   npm --prefix frontend run sweep -- https://akshayprabhakant.com --direct
 //
 // (node --experimental-strip-types sweep/mp-pages.mjs …: it reads the renamed
 // addresses from lib/mp.ts.)
@@ -17,6 +18,8 @@
 //                      named, party, fund, record, assembly, news
 //   --states a,b       sweep these states only (totals and --expect then cover them alone)
 //   --concurrency <n>  pages open at once (default 4)
+//   --direct           the browser asks the host itself; without it the plain client
+//                      asks the host for the browser (below), which needs python3
 //   CHROME_PATH        a Chrome or Chromium binary (default: the usual install paths)
 //   CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET
 //                      the Access service token "preprod-checks", for the pre-prod host
@@ -49,11 +52,12 @@
 // It prints one row per state and the totals, counted over the whole run: seat links
 // found, pages opened, and how many pages show a member's name, a party, the
 // development fund, the Parliament record, assembly seats and news. Then how long
-// the run took and how many requests reached the host, then every failure. A seat
+// the run took and how many requests reached the host, who asked them and how many
+// requests were withheld (below), then every failure. A seat
 // with no fund record, Parliament record or news is counted and is no failure:
 // those sections are empty until their data is collected. It exits 0 when nothing
 // failed, 1 when anything did, and 2 when it could not run (bad arguments, no
-// browser, or the host refused it).
+// browser, no Python for the plain client, or the host refused or challenged it).
 //
 // It needs a browser. The pages are a static export: every MP address is answered
 // with the same HTML, and the page's script then reads the address, fetches the
@@ -62,34 +66,55 @@
 // and it would see no seat link at all, since the state page draws its map in
 // script too.
 //
+// The browser draws every page, and asks the host for nothing. Each request a page
+// makes to the base URL's origin is stopped before it leaves the browser and asked
+// by a plain HTTP client (plain-client.mjs and plain-client.py: Python's urllib, as
+// backend/smoke.py and tools/check_provenance.py ask), and the page is given what
+// the host answered: status, headers, body, a redirect as a redirect, an error as
+// an error. Why: from a GitHub runner Cloudflare challenged the browser twice and
+// those two plain-request checks never (README, "The MP page sweep"). The plain
+// client only reads: a request that is not a GET or a HEAD is refused in the browser
+// and never sent. The pages make none of their own; the two that the scripts
+// Cloudflare adds to every page make, its browser-detection report and its analytics
+// beacon, are therefore not sent, and every run prints how many were withheld and
+// where they were going. Requests to any other host are the browser's own, as ever.
+// With --direct the browser asks the host itself, as a person's browser does: the
+// way to compare the two, and to see what only a browser is answered.
+//
 // It reads our own host, at most --concurrency pages at a time (4 unless told
-// otherwise), in one browser profile, so a file many pages share is downloaded
-// once and after that revalidated (a 304) where the host allows it. The README's
-// "The MP page sweep" gives what a run was measured to cost.
+// otherwise), in one browser profile. The plain client makes a connection for every
+// request and keeps no cache, so every file a page asks for is fetched whole; with
+// --direct a file many pages share is downloaded once and after that revalidated (a
+// 304) where the host allows it. The README's "The MP page sweep" gives what a run
+// was measured to cost.
 //
 // The pre-prod host is behind one Cloudflare Access app. With both token values set,
-// every request the browser makes to the base URL's own origin carries them as the
+// every request to the base URL's own origin carries them as the
 // CF-Access-Client-Id and CF-Access-Client-Secret headers, as backend/smoke.py sends
-// them. They are set per request and taken off any request to another origin, a
-// redirect's next hop included, so they cannot leave the host. Without them a gated
+// them. The plain client carries them, asks that origin and no other and follows no
+// redirect, and the browser is never given them. With --direct the browser carries
+// them: set per request and taken off any request to another origin, a redirect's
+// next hop included. Either way they cannot leave the host. Without them a gated
 // host redirects to its sign-in page, which the sweep reports as such and stops on.
 // It only reads pages: no form, no click that changes anything, no POST.
 //
-// The browser names itself: every request carries the user agent
+// The sweep names itself: every request carries the user agent
 // "election-atlas-sweep/1" (USER_AGENT below), as the deploy's two plain-request
 // checks name themselves. Chrome's own, in the headless mode the sweep runs it in,
-// says "HeadlessChrome", and with that the first pre-prod deploy's sweep was
-// answered 403 at its first page from a GitHub runner (README, "The MP page sweep").
+// says "HeadlessChrome".
 //
-// When the host answers a page 401 or 403 the sweep stops and prints the request and
-// what it carried, the answer's status and the headers that tell who gave it, and
-// the first 300 characters of what its body says. No value of the service token is
-// ever printed. The README's "The MP page sweep" says how to read them.
+// When the host answers a page 401 or 403, or answers any request with a Cloudflare
+// challenge (`cf-mitigated: challenge`), the sweep stops and prints the request, what
+// it carried and who asked it, the answer's status and the headers that tell who
+// gave it, and the first 300 characters of what its body says. A challenged page is
+// not opened again to see whether it passes. No value of the service token is ever
+// printed. The README's "The MP page sweep" says how to read them.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { RENAMED_SEATS } from '../lib/mp.ts';
+import { PlainClient, answerFrom, askThrough } from './plain-client.mjs';
 
 export const ATLAS = '/elections/india/';
 const DATA_DIR = fileURLToPath(new URL('../../data/', import.meta.url));
@@ -101,8 +126,9 @@ export const NO_SUCH_SEAT = 'zz-no-such-seat';
 // The owner's own example of a name the map spells another way (Krishnanagar).
 const NAMED_PROBES = [{ S: 'IN-WB', c: 'krishnagar' }];
 const CLIP = 90;
-// How the browser names itself to the host, in place of Chrome's own user agent.
-// Cloudflare's advice for an automated client its Browser Integrity Check refuses is
+// How the sweep names itself to the host, in the plain client's requests and in the
+// browser's, in place of Chrome's own user agent. Cloudflare's advice for an
+// automated client its Browser Integrity Check refuses is
 // "a descriptive User-Agent header that identifies your application. You do not need
 // to impersonate a browser" (developers.cloudflare.com/waf/tools/browser-integrity-check/).
 export const USER_AGENT = 'election-atlas-sweep/1';
@@ -268,33 +294,62 @@ export function answerLines({ status, headers, body }, secrets = []) {
   ];
 }
 
-/** A browser's response as an answer. `page` is the page it is the document of, whose text stands in for a body that cannot be read. */
-export async function answerOf(res, page) {
-  const body = await res.text().catch(() => page.content().catch(() => null));
+/** A browser's response as an answer. `page`, when the response is a page's own document, is that page, whose text stands in for a body that cannot be read. */
+export async function answerOf(res, page = null) {
+  const body = await res.text().catch(() => (page ? page.content().catch(() => null) : null));
   return { status: res.status(), headers: res.headers(), body };
 }
 
-/* A refused page as lines to print: the request, what it carried, and the answer. */
-async function refusal(run, res, page) {
-  const req = res.request();
+/*
+ * A refused request as lines to print: the request, what it carried and who asked
+ * it, and the answer. `own` says the address is the page's own, not a file's.
+ */
+function refusal(run, { method, url, agent, own }, answer) {
   const secrets = Object.values(run.gate);
   return [
-    row('the request', strike(`${req.method()} ${res.url().slice(run.origin.length)}: the page's own address`, secrets)),
-    row('sent with', strike(`user-agent "${req.headers()['user-agent'] ?? '(none)'}"; ${secrets.length ? 'the service token\'s two headers' : 'no service token (its two values are not both set)'}`, secrets)),
-    ...answerLines(await answerOf(res, page), secrets),
+    row('the request', strike(`${method} ${url.slice(run.origin.length)}: ${own ? 'the page\'s own address' : 'a file a page asked for'}`, secrets)),
+    row('sent with', strike(`user-agent "${agent ?? '(none)'}"; ${secrets.length ? 'the service token\'s two headers' : 'no service token (its two values are not both set)'}; `
+      + `asked by ${run.client ? 'the plain client' : 'the browser itself'}`, secrets)),
+    ...answerLines(answer, secrets),
   ];
 }
+
+/* The same for an answer the browser was given, read from the browser. */
+const refusalOf = async (run, res, page, own) => {
+  const req = res.request();
+  return refusal(run, { method: req.method(), url: res.url(), agent: req.headers()['user-agent'], own }, await answerOf(res, own ? page : null));
+};
+
+/* Cloudflare says so itself when its answer is a challenge and not the host's. */
+const isChallenge = (headers) => headers['cf-mitigated'] === 'challenge';
+
+/* A challenged request as what stops the sweep: `refused` is its refusal lines, or a promise of them. Only the first is kept. */
+function challenged(run, url, status, refused) {
+  run.challenged ??= Promise.resolve(refused).then((lines) => new CannotRun(
+    `${url} answered ${status} with a Cloudflare challenge: the host challenged this client instead of answering it`, lines));
+}
+
+/* A request the plain client does not send, by its method and where it was going, without what is generated in the address. */
+const withheldAs = ({ method, url }) => {
+  const segments = new URL(url).pathname.split('/');
+  const generated = segments.findIndex((s) => s.length >= 12 && /\d/.test(s));
+  return `${method} ${generated < 0 ? segments.join('/') : [...segments.slice(0, generated), '…'].join('/')}`;
+};
 
 /* ── the browser ──────────────────────────────────────────────────────── */
 
 /**
- * Make `page` a page as the sweep opens every one: its viewport, the user agent it
- * names itself by, and the gate's headers on requests to `origin` and to no other.
+ * Make `page` a page as the sweep opens every one: its viewport and the user agent
+ * it names itself by. With `through` ({ client, answered, withheld }: plain-client.mjs,
+ * `askThrough`), every request it makes to `origin` is asked by that plain client
+ * and the browser is given no header of the gate's. Without, the browser asks the
+ * host itself, with the gate's headers on requests to `origin` and to no other.
  */
-export async function prepare(page, { origin, gate = {} }) {
+export async function prepare(page, { origin, gate = {}, through = null }) {
   await page.setViewport({ width: 1440, height: 900 });
   await page.setUserAgent(USER_AGENT);
-  if (Object.keys(gate).length) {
+  if (through) await askThrough(page, { origin, ...through });
+  else if (Object.keys(gate).length) {
     await page.setRequestInterception(true);
     page.on('request', (req) => {
       req.continue({ headers: headersFor(req.url(), req.headers(), origin, gate) }).catch(() => {});
@@ -315,14 +370,40 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const page = await run.context.newPage();
     const failed = [];
+    // the browser's ids of the requests the plain client asked for this page, and why it
+    // had no answer for one when the browser's name for the failure does not say
+    const asked = new Set();
+    const whys = new Map();
+    const through = run.client && {
+      client: run.client,
+      answered: ({ method, url: address, id }, answer) => {
+        asked.add(id);
+        if (answer.failed === 'failed') whys.set(id, answer.why);
+        // counted here, where the host's answer arrives: the page that asked may be closed by now, and would not say
+        if (!answer.failed) run.requests.sent++;
+        const given = answerFrom(answer);
+        if (isChallenge(given.headers)) challenged(run, address, given.status, refusal(run, { method, url: address, agent: USER_AGENT, own: address === url }, given));
+      },
+      withheld: (request) => {
+        const what = withheldAs(request);
+        run.withheld.set(what, (run.withheld.get(what) ?? 0) + 1);
+      },
+    };
     try {
-      await prepare(page, run);
+      await prepare(page, { origin: run.origin, gate: run.gate, through });
       page.on('response', (r) => {
-        if (r.url().startsWith(`${run.origin}/`)) run.requests[r.fromCache() ? 'cached' : 'sent']++;
+        const ours = r.url().startsWith(`${run.origin}/`);
+        if (ours && r.fromCache()) run.requests.cached++;
+        else if (ours && !run.client) run.requests.sent++;
         if (r.status() >= 400 && r.url().startsWith(run.origin + ATLAS)) failed.push(`${r.status()} ${r.url().slice(run.origin.length)}`);
+        if (ours && !run.client && isChallenge(r.headers())) challenged(run, r.url(), r.status(), refusalOf(run, r, page, r.url() === url));
+        // nothing of the host's may reach a page but through the plain client
+        if (ours && run.client && !r.fromCache() && !asked.has(r.request().id)) failed.push(`asked by the browser itself, not the plain client: ${r.url().slice(run.origin.length)}`);
       });
       page.on('requestfailed', (r) => {
-        if (r.url().startsWith(run.origin + ATLAS)) failed.push(`${r.failure()?.errorText} ${r.url().slice(run.origin.length)}`);
+        if (!r.url().startsWith(run.origin + ATLAS)) return;
+        const why = whys.has(r.id) ? ` (the plain client: ${strike(whys.get(r.id), Object.values(run.gate))})` : '';
+        failed.push(`${r.failure()?.errorText} ${r.url().slice(run.origin.length)}${why}`);
       });
       const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: run.timeout });
       const landed = new URL(page.url());
@@ -332,19 +413,22 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
       }
       if (res && REFUSED.includes(res.status())) {
         throw new CannotRun(`${url} answered ${res.status()}: the host refused this client or its service token`,
-          await refusal(run, res, page));
+          await refusalOf(run, res, page, true));
       }
       const isReady = await page.waitForSelector(ready, { timeout: run.timeout }).then(() => true, () => false);
       if (isReady && idle) await page.waitForNetworkIdle({ timeout: run.timeout }).catch(() => {});
       const shown = await page.evaluate(read, arg);
       last = { ready: isReady, status: res?.status() ?? 0, ...shown, failed: [...failed] };
-      if (isReady && !last.failed.length) return last;
     } catch (e) {
       if (e instanceof CannotRun) throw e;
       last = { ready: false, status: 0, failed: [...failed], error: String(e?.message ?? e).split('\n')[0] };
     } finally {
       await page.close().catch(() => {});
     }
+    // a challenge is the host refusing this client, whichever request met it: no page is opened again to see whether it passes
+    if (run.challenged) throw await run.challenged;
+    if (run.client?.ended) throw new CannotRun(run.client.ended);
+    if (last.ready && !last.failed.length) return last;
   }
   return last;
 }
@@ -367,12 +451,19 @@ async function pool(items, n, task) {
 
 /**
  * Sweep the atlas at `base`. Returns { base, at, states, seats, unknown, renamed,
- * totals, run, failures }; throws CannotRun when the host refuses the browser a page.
- * `run` is what the sweep cost: { ms, pages, concurrency, requests: { sent, cached } },
- * the requests being the answers the host's own origin gave, over the network or
- * from the browser's cache.
+ * totals, run, failures }; throws CannotRun when the host refuses a page or
+ * challenges any request, or the plain client cannot be started.
+ * Every request a page makes to the host is asked by the plain client
+ * (plain-client.mjs), which is given the gate's headers; with `direct`, the browser
+ * asks the host itself and carries them.
+ * `run` is what the sweep cost and how it asked: { ms, pages, concurrency,
+ * requests: { sent, cached }, asked, withheld }. The requests are the answers the
+ * host's own origin gave, to the plain client or to the browser, and the ones the
+ * browser's cache gave in its place; `asked` is 'plain client' or 'browser';
+ * `withheld` is the requests that were not reads and so were never sent,
+ * [{ request, count }].
  */
-export async function sweep({ base, browser, gate = {}, states = null, concurrency = 4, timeout = 30000, dataDir = DATA_DIR, log = () => {} }) {
+export async function sweep({ base, browser, gate = {}, direct = false, states = null, concurrency = 4, timeout = 30000, dataDir = DATA_DIR, log = () => {} }) {
   const origin = new URL(base).origin;
   const pageURL = (page, params) => `${origin}${ATLAS}${page}/?${new URLSearchParams(params)}`;
   const failures = [];
@@ -385,8 +476,11 @@ export async function sweep({ base, browser, gate = {}, states = null, concurren
     expected = expected.filter((e) => states.includes(e.S));
   }
 
+  const client = direct ? null : await PlainClient.start({ origin, headers: { 'user-agent': USER_AGENT, ...gate }, timeout }).catch((e) => {
+    throw new CannotRun(`the plain client, which asks the host for the browser, could not be started: ${e.message}. With --direct the browser asks the host itself`);
+  });
   const context = await browser.createBrowserContext();
-  const run = { origin, context, gate, timeout, requests: { sent: 0, cached: 0 } };
+  const run = { origin, context, gate, client, timeout, requests: { sent: 0, cached: 0 }, withheld: new Map(), challenged: null };
   const started = Date.now();
   try {
     // 2. the state pages, and the seat links each gives
@@ -489,10 +583,17 @@ export async function sweep({ base, browser, gate = {}, states = null, concurren
     const cost = {
       ms: Date.now() - started, pages: statePages.length + seats.length + unknown.length + renamed.length, concurrency,
       requests: { ...run.requests },
+      asked: client ? 'plain client' : 'browser',
+      withheld: [...run.withheld].map(([request, count]) => ({ request, count })),
     };
     return { base: origin, at: new Date().toISOString(), states: stateRows, seats, unknown, renamed, totals, run: cost, failures };
+  } catch (e) {
+    // a sweep that is stopped says what it withheld until then, as one that ends does
+    if (e instanceof CannotRun && client) e.details.push(row('withheld', withheldText([...run.withheld].map(([request, count]) => ({ request, count })))));
+    throw e;
   } finally {
     await context.close().catch(() => {});
+    await client?.close();
   }
 }
 
@@ -522,7 +623,21 @@ function closing(result) {
     `${reopened} of ${result.renamed.length} renamed addresses open the seat they were renamed to`,
     `${cost.pages} pages in ${(cost.ms / 1000).toFixed(1)} s, at most ${cost.concurrency} at a time; `
       + `${cost.requests.sent} requests reached the host and ${cost.requests.cached} more were answered from the browser's cache`,
+    asking(cost),
   ];
+}
+
+/* The requests the plain client did not send, [{ request, count }], in words: how many, and where they were going. */
+function withheldText(withheld) {
+  const count = withheld.reduce((n, w) => n + w.count, 0);
+  return `${count} request${count === 1 ? '' : 's'} that ${count === 1 ? 'was' : 'were'} not a read ${count === 1 ? 'was' : 'were'} withheld and never sent`
+    + (count ? `: ${withheld.map((w) => `${w.count} ${w.request}`).join(', ')}` : '');
+}
+
+/* Who asked the host, and what was not asked of it at all: said in every run, also when it is nothing. */
+function asking({ asked, withheld }) {
+  if (asked === 'browser') return 'every request to the host was the browser\'s own (--direct): nothing was withheld';
+  return `every request to the host was asked by the plain client, none by the browser; ${withheldText(withheld)}`;
 }
 
 /** The printed report: one row per state, the totals, what the run cost, then every failure. */
@@ -583,7 +698,7 @@ export function cannotRunSummary(base, error) {
 /* ── the command line ─────────────────────────────────────────────────── */
 
 export function parseArgs(argv) {
-  const opts = { base: null, out: null, summary: null, expect: {}, states: null, concurrency: 4 };
+  const opts = { base: null, out: null, summary: null, expect: {}, states: null, concurrency: 4, direct: false };
   const args = [...argv];
   while (args.length) {
     const a = args.shift();
@@ -593,6 +708,7 @@ export function parseArgs(argv) {
     };
     if (a === '--out') opts.out = value();
     else if (a === '--summary') opts.summary = value();
+    else if (a === '--direct') opts.direct = true;
     else if (a === '--states') opts.states = value().split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
     else if (a === '--concurrency') {
       opts.concurrency = Number(value());
@@ -609,7 +725,7 @@ export function parseArgs(argv) {
   }
   let url = null;
   try { url = new URL(opts.base ?? ''); } catch { /* reported below */ }
-  if (!url || !/^https?:$/.test(url.protocol)) throw new CannotRun('usage: mp-pages.mjs <base URL> [--out file] [--summary file] [--expect name=n,...] [--states a,b] [--concurrency n]');
+  if (!url || !/^https?:$/.test(url.protocol)) throw new CannotRun('usage: mp-pages.mjs <base URL> [--out file] [--summary file] [--expect name=n,...] [--states a,b] [--concurrency n] [--direct]');
   return opts;
 }
 
@@ -629,9 +745,10 @@ async function main(argv, env) {
   const at = (file) => resolve(env.INIT_CWD ?? process.cwd(), file);
   const gate = accessHeaders(env);
   const browser = await launch(env);
-  console.log(`sweep: ${new URL(opts.base).origin} (${Object.keys(gate).length ? 'with' : 'without'} the Access service token), as "${USER_AGENT}"`);
+  console.log(`sweep: ${new URL(opts.base).origin} (${Object.keys(gate).length ? 'with' : 'without'} the Access service token), as "${USER_AGENT}", `
+    + `${opts.direct ? 'the browser asking the host itself (--direct)' : 'the plain client asking the host for the browser'}`);
   try {
-    const result = await sweep({ base: opts.base, browser, gate, states: opts.states, concurrency: opts.concurrency, log: (m) => console.log(m) });
+    const result = await sweep({ base: opts.base, browser, gate, direct: opts.direct, states: opts.states, concurrency: opts.concurrency, log: (m) => console.log(m) });
     const failures = [...result.failures, ...unmet(result.totals, opts.expect)];
     if (opts.out) writeFileSync(at(opts.out), JSON.stringify({ ...result, expect: opts.expect, failures }, null, 1) + '\n');
     if (opts.summary) appendFileSync(at(opts.summary), summary(result, failures));

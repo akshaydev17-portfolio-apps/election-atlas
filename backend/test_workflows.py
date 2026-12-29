@@ -669,11 +669,13 @@ class TheServiceToken(unittest.TestCase):
 
 
 class APullRequestAsksTheGateWithNoToken(unittest.TestCase):
-    """A pull request that changes the sweep or a workflow prints which clients reach
-    pre-prod's sign-in gate from a GitHub runner (frontend/sweep/gate-probe.mjs). It is
-    information: it fails no pull request and no step waits on it. It is handed no
-    secret and its job runs in no GitHub environment, so a pull request never holds the
-    service token and never makes a preprod deployment record."""
+    """A pull request that changes the sweep or a workflow prints what a GitHub runner is
+    answered with no token: which clients reach pre-prod's sign-in gate
+    (frontend/sweep/gate-probe.mjs), and a few states of the live public site swept by the
+    plain client and then by the browser itself. It is information: it fails no pull
+    request and no step waits on it. It is handed no secret and its job runs in no GitHub
+    environment, so a pull request never holds the service token and never makes a
+    preprod deployment record."""
 
     def probe(self):
         found = [(name, job_name, job, step) for name in WITH_STEPS for job_name, job, step in steps(name)
@@ -686,6 +688,7 @@ class APullRequestAsksTheGateWithNoToken(unittest.TestCase):
         self.assertEqual(step['if'], "github.event_name == 'pull_request'")
         self.assertNotIn('environment', job)
         self.assertEqual(sorted(step['env']), ['CHROME_PATH'], 'no token: the question is what the gate answers a client that has none')
+        self.assertNotIn('secrets.', step['run'])
 
     def test_it_fails_no_pull_request_and_no_step_waits_on_it(self):
         job, step = self.probe()
@@ -722,12 +725,33 @@ class APullRequestAsksTheGateWithNoToken(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             return [line for line in done.stdout.splitlines() if line.startswith('npm ')]
 
-    def test_it_asks_pre_prod_when_the_pull_request_changes_the_sweep_or_a_workflow_and_not_otherwise(self):
-        preprod = 'https://preprod.' + jobs('deploy.yml')['deploy']['env']['DOMAIN']
+    def test_it_asks_when_the_pull_request_changes_the_sweep_or_a_workflow_and_not_otherwise(self):
+        domain = jobs('deploy.yml')['deploy']['env']['DOMAIN']
+        live = f'npm run sweep -- https://{domain} --states IN-GA,IN-UP,IN-TN,IN-DL'
         for changed in ('frontend/sweep/mp-pages.mjs', '.github/workflows/ci.yml'):
             with self.subTest(changed):
-                self.assertEqual(self.asked(changed), [f'npm run probe:gate -- {preprod} --summary /summary.md'])
+                self.assertEqual(self.asked(changed), [
+                    f'npm run probe:gate -- https://preprod.{domain} --more 1000 --summary /summary.md',
+                    # the live site, which is public: as a deploy sweeps, and then with the browser asking the host itself
+                    f'{live} --summary /summary.md',
+                    f'{live} --direct --summary /summary.md',
+                ])
         self.assertEqual(self.asked('frontend/lib/mp.ts'), [])
+
+    def test_a_command_that_fails_does_not_stop_the_ones_after_it(self):
+        job, step = self.probe()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, stubs = Path(tmp) / 'repo', Path(tmp) / 'bin'
+            (repo / 'frontend').mkdir(parents=True)
+            stubs.mkdir()
+            (stubs / 'npm').write_text('#!/bin/sh\necho "npm $2"\nexit 2\n')
+            (stubs / 'npm').chmod(0o755)
+            # every pull request "changes the sweep" here
+            (stubs / 'git').write_text('#!/bin/sh\nexit 1\n')
+            (stubs / 'git').chmod(0o755)
+            done = run_step(job, step, {'PATH': f"{stubs}:{os.environ['PATH']}", 'GITHUB_STEP_SUMMARY': '/summary.md'},
+                            repo / step['working-directory'])
+        self.assertEqual((done.returncode, done.stdout.splitlines()), (0, ['npm probe:gate', 'npm sweep', 'npm sweep']), done.stderr)
 
 
 class TheSweepDecidesWhetherAPreProdDeploySucceeded(unittest.TestCase):
@@ -751,13 +775,26 @@ class TheSweepDecidesWhetherAPreProdDeploySucceeded(unittest.TestCase):
         self.assertEqual(step['env']['BASE'], '${{ steps.target.outputs.base }}')
         for name in ('CF_ACCESS_CLIENT_ID', 'CF_ACCESS_CLIENT_SECRET'):
             self.assertEqual(step['env'][name], "${{ inputs.environment == 'preprod' && secrets.%s || '' }}" % name)
+        # the one other place a sweep is run is the pull request's information step, of the live public site with no token
         self.assertEqual([name for name in ALL if any(words[:3] == ['npm', 'run', 'sweep'] for _, _, s in steps(name) for words in commands(s.get('run', '')))],
-                         ['deploy.yml'], 'no other workflow sweeps a deployment')
+                         ['ci.yml', 'deploy.yml'])
+        elsewhere = [(s, words) for _, _, s in steps('ci.yml') for words in commands(s.get('run', '')) if words[:3] == ['npm', 'run', 'sweep']]
+        for other, words in elsewhere:
+            self.assertEqual(words[4], 'https://' + job['env']['DOMAIN'], 'the live site, which is public')
+            self.assertIs(other.get('continue-on-error'), True)
+            self.assertEqual(sorted(other.get('env', {})), ['CHROME_PATH'], 'no token, and so no gated host')
 
     def test_it_asks_for_every_state_page_every_seat_link_and_every_seats_page_and_writes_the_job_summary(self):
         _, _, step = self.sweep()
         self.assertEqual(commands(step['run']), [['npm', 'run', 'sweep', '--', '$BASE', '--expect', 'states=36,links=543,opened=543',
                                                   '--summary', '$GITHUB_STEP_SUMMARY']])
+
+    def test_the_plain_client_asks_the_host_for_the_browser_and_python_is_there_to_run_it(self):
+        _, at, step = self.sweep()
+        self.assertNotIn('--direct', [word for words in commands(step['run']) for word in words],
+                         'with --direct the browser asks the host itself, which Cloudflare challenged from a runner')
+        python = index('deploy.yml', 'deploy', lambda s: s.get('uses', '').startswith('actions/setup-python@'))
+        self.assertLess(python, at, 'frontend/sweep/plain-client.py is run by python3')
 
     def test_it_does_not_ask_for_sections_that_are_empty_until_their_data_is_collected(self):
         _, _, step = self.sweep()

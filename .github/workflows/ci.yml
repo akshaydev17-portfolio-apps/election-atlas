@@ -11,9 +11,10 @@ name: CI
 # browser smoke again, composed; the pre-prod twin with the pre-prod site-shell
 # too), and the Worker config's pre-prod environment (it must share nothing
 # with the live Worker). The tests need no Cloudflare
-# access. A pull request that changes the sweep or a workflow also prints which
-# clients reach pre-prod's sign-in gate from a runner, asked with no token
-# (frontend/sweep/gate-probe.mjs); that is information and fails nothing.
+# access. A pull request that changes the sweep or a workflow also prints what a
+# runner is answered, with no token: which clients reach pre-prod's sign-in gate
+# (frontend/sweep/gate-probe.mjs), and a few states of the live site swept by the
+# plain client and then by the browser itself; that is information and fails nothing.
 # On a push to main that passes the tests, deploy.yml, which does need access, is called
 # for pre-prod, and for pre-prod only. The live site is deployed by release.yml,
 # which is started by hand with the commit to release; nothing here reaches it.
@@ -193,12 +194,15 @@ jobs:
       # all 36 state pages, each of the 543 seat links they give opened and
       # drawing its own seat, in every state an address that names no seat
       # saying so and listing the state's seats, and each renamed address
-      # opening its seat. Then the sweep against broken stand-ins (it must fail
-      # on each), a stand-in sign-in gate (the service token must reach the
-      # base URL's host and no other) and stand-ins for a refusal before that
-      # gate, and the gate probe against the same. deploy.yml runs the same
-      # sweep against pre-prod after every deploy there (README, "The MP page
-      # sweep").
+      # opening its seat; once with the sweep's plain client asking the host for
+      # the browser, as a deploy runs it, and once with the browser asking, and
+      # the two must find the same. Then, each both ways, the sweep against
+      # broken stand-ins (it must fail on each), a stand-in sign-in gate (the
+      # service token must reach the base URL's host and no other) and stand-ins
+      # for a refusal or a challenge before that gate; that a page is handed
+      # what the host answered; and the gate probe against the same. deploy.yml
+      # runs the same sweep against pre-prod after every deploy there (README,
+      # "The MP page sweep").
       - name: Frontend — MP page sweep over the assembled site, and the sweep's own tests
         working-directory: frontend
         env:
@@ -243,24 +247,35 @@ jobs:
           npx --yes wrangler@4.151.1 deploy --dry-run --outdir "$RUNNER_TEMP/worker-preprod" --env preprod
 
       # Information only: it never fails a pull request, and it is last so that
-      # nothing waits on it. Which clients reach pre-prod's sign-in gate from a
-      # GitHub runner, asked with no token and no secret: a plain request, the
-      # browser with Chrome's own user agent, and the browser as the sweep opens
-      # every page. Each one's answer and what the three show go to the log and the
-      # job summary (README, "The MP page sweep"). Asked only when the pull request
-      # changes the sweep or a workflow.
-      - name: Information — which clients reach pre-prod's sign-in gate from this runner (no token)
+      # nothing waits on it. What a GitHub runner is answered, with no token and
+      # no secret, by the two hosts of the zone:
+      # - pre-prod, which is behind the sign-in gate: the first state page asked
+      #   once by the sweep's plain client, by Node's fetch and by the browser,
+      #   then a thousand times more by the plain client at a sweep's pace. Each
+      #   request ends at the gate's redirect or at a refusal in front of it.
+      # - the live site, which is public: four states swept as a deploy sweeps
+      #   (the plain client asking for the browser), then again with the browser
+      #   asking the host itself, which is the way Cloudflare challenged on
+      #   pre-prod. The live pages are the last release's, so the sweep may
+      #   count failures of theirs; what is read here is whether each way was
+      #   challenged, and whether the two found the same.
+      # Each answer goes to the log and the job summary (README, "The MP page
+      # sweep"). Asked only when the pull request changes the sweep or a
+      # workflow. `|| true`: one command's result must not stop the next.
+      - name: Information — what this runner is answered with no token (pre-prod's sign-in gate; the live site, swept both ways)
         if: github.event_name == 'pull_request'
         continue-on-error: true
         working-directory: frontend
-        timeout-minutes: 5
+        timeout-minutes: 15
         env:
           CHROME_PATH: /usr/bin/google-chrome
         run: |
           if git diff --quiet HEAD^1 HEAD -- :/frontend/sweep :/.github/workflows; then
             echo "not asked: the pull request changes neither the sweep nor a workflow"
           else
-            npm run probe:gate -- https://preprod.akshayprabhakant.com --summary "$GITHUB_STEP_SUMMARY"
+            npm run probe:gate -- https://preprod.akshayprabhakant.com --more 1000 --summary "$GITHUB_STEP_SUMMARY" || true
+            npm run sweep -- https://akshayprabhakant.com --states IN-GA,IN-UP,IN-TN,IN-DL --summary "$GITHUB_STEP_SUMMARY" || true
+            npm run sweep -- https://akshayprabhakant.com --states IN-GA,IN-UP,IN-TN,IN-DL --direct --summary "$GITHUB_STEP_SUMMARY" || true
           fi
 
   # A push to main (a merge) that passes the tests deploys by itself, to pre-prod
