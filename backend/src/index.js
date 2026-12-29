@@ -43,8 +43,9 @@
 //     it here (release-notes.js), read through the tool's provider (flags.js).
 //     They are the approved lines of each release and the line of each feature
 //     whose switch is on in this environment: a switch that is off never
-//     appears, and no switch is named. A store that cannot be read gives the
-//     page as built.
+//     appears, and no switch is named. They are drawn as the provider's blocks:
+//     each version under its heading, then what came before versions. A store
+//     that cannot be read gives the page as built.
 //
 //   /elections/india/, state/, mp/, mla/ (the four pages), /elections/ and
 //   /elections/release-notes/

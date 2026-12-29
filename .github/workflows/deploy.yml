@@ -36,18 +36,32 @@ name: Deploy
 #  4. preprod only, check-access: refuses to deploy unless one Access app guards
 #     the whole pre-prod hostname with the sign-in policy and has no Bypass.
 #     Asked of the Cloudflare API, before anything is deployed.
+#     Then, for both environments, check-workers: refuses to go on unless
+#     Cloudflare reports the Worker this job deploys (election-atlas-preprod, or
+#     election-atlas), before anything is copied, migrated or deployed. A deploy
+#     must not be what creates a Worker: `portfolio-app bootstrap` does that,
+#     from the owner's machine, and waits until Cloudflare reports it. Both
+#     Workers exist, so the step reads, takes about 12 seconds and changes
+#     nothing.
 #  5. preprod only, seed: replaces election-atlas-preprod with a copy of the live
 #     database, on every run (one export of election-atlas, a rewrite of the
 #     twin). So the twin starts every run as the live database is, and whatever
 #     an earlier run migrated or imported into the twin alone is lost here.
 #  6. migrate, the tool's step, for this environment's database: the migrations
 #     it does not have yet, with the restore point, D1's foreign-key check and
-#     each table's rows before and after. For preprod that is the copy (when
-#     one is pending the tool copies the live database a second time first), so
-#     a merge rehearses the migration on the live data. For production it is the
-#     live database, after the gate of step 2: a migration reaches it only
-#     inside a release, from a commit whose green pre-prod deploy was that
-#     rehearsal.
+#     the names of the tables whose row count changed. For preprod that is the
+#     copy (when one is pending the tool copies the live database a second time
+#     first), so a merge rehearses the migration on the live data. For
+#     production it is the live database, after the gate of step 2: a migration
+#     reaches it only inside a release, from a commit whose green pre-prod
+#     deploy was that rehearsal.
+#     Neither step 5 nor step 6 prints a figure about the data: no row count, no
+#     count of tables or of migrations, no value. A copy is compared with the
+#     export, table for table, and the log gets `counts match: yes` or `no`.
+#     Each copy is also scanned for a value shaped like an email address, in
+#     every column: the atlas declares that it stores none
+#     (preprod/contact-columns.json), and a copy that holds one fails the step
+#     and is emptied again.
 #  7. import: every document the commit lists (the data of the pinned github.io
 #     commit, with countries/IN/inputs laid over it) that this environment's
 #     database does not hold yet, validated and written in one
@@ -115,7 +129,9 @@ name: Deploy
 #     deploy of it whose sweep passed.
 #
 # Steps 2, 3, 4, 5, 6 and 10 are the portfolio-app tool's actions
-# (akshaydev17-portfolio-apps/my-skills-package), the same for every app.
+# (akshaydev17-portfolio-apps/my-skills-package), the same for every app. After
+# a release, release.yml's own last job tags the released commit with its
+# version; that job is not part of this workflow, and no step here can push.
 #
 # The workflow file that runs is main's; the code it builds and deploys is the
 # commit's. For pre-prod the two are the same commit. A release of an older
@@ -247,7 +263,7 @@ jobs:
       # migrations nor its documents reach anything live.
       - name: Release gate (production)
         if: inputs.environment == 'production'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v7.0.0
         with:
           sha: ${{ env.SHA }}
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -286,7 +302,7 @@ jobs:
       # prefixes are given here; with them given, a config that states routes at
       # its top level is refused too.
       - name: Refuse a config whose pre-prod environment could touch a live resource
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v7.0.0
         with:
           domain: ${{ env.DOMAIN }}
           path: |
@@ -300,18 +316,35 @@ jobs:
 
       - name: Refuse to deploy unless the pre-prod hostname is behind its sign-in app (preprod)
         if: env.ENVIRONMENT == 'preprod'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-access@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-access@v7.0.0
         with:
           env: preprod
           domain: ${{ env.DOMAIN }}
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
+      # Both environments. Cloudflare must report the Worker this job is about to
+      # deploy, on each of the three endpoints a deploy asks, five rounds in a
+      # row, before anything is copied, migrated or deployed: the deploy must not
+      # be what creates it. It only reads, with the deploy token, and creates
+      # nothing. `env` is the input, which no step can change.
+      - name: Refuse to go on unless Cloudflare reports the Worker this job deploys
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-workers@v7.0.0
+        with:
+          env: ${{ inputs.environment }}
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
       # Pre-prod only, on every run. The action takes no environment: it reads the
-      # live database, writes only its twin, and prints table and row counts.
+      # live database and writes only its twin. It prints no figure about the
+      # data: whether the copy has the export's tables and rows is one line,
+      # `counts match: yes` or `no`. It then scans every column of the copy for
+      # a value shaped like an email address and fails, emptying the twin, if
+      # one holds such a value (preprod/contact-columns.json declares that the
+      # atlas stores none).
       - name: Replace the pre-prod database with a copy of the live one (preprod)
         if: env.ENVIRONMENT == 'preprod'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/seed@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/seed@v7.0.0
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -323,7 +356,7 @@ jobs:
       # release reaches here, after the release gate above. With none pending
       # the tool writes nothing.
       - name: Apply pending migrations to this environment's database
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/migrate@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/migrate@v7.0.0
         with:
           env: ${{ inputs.environment }}
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -517,7 +550,7 @@ jobs:
           $WRANGLER deploy $WRANGLER_ENV --tag "$SHA" --message "$SHA" | tee ../deploy.log
 
       - name: Cloudflare must say the Worker is running this commit
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/verify-deploy@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/verify-deploy@v7.0.0
         with:
           env: ${{ env.ENVIRONMENT }}
           sha: ${{ env.SHA }}

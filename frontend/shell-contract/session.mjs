@@ -1,13 +1,14 @@
 // `wrangler dev` sessions over the assembled site, in local workerd (no
 // Cloudflare account): the atlas Worker (backend/wrangler.jsonc, which serves
 // ../dist) alone or together with a site-shell. Used by contract.test.mjs,
-// flags.test.mjs and rollout.test.mjs and, when SITE_THEMES_DIR is set, by
-// smoke.test.mjs.
+// flags.test.mjs, notes-page.test.mjs and rollout.test.mjs and, when
+// SITE_THEMES_DIR is set, by smoke.test.mjs.
 import { spawn, spawnSync } from 'node:child_process';
+import { createServer as createHttpServer, request } from 'node:http';
 import { createServer } from 'node:net';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -172,6 +173,43 @@ export async function startSession(configs, extra = []) {
     throw new Error(`wrangler dev did not start:\n${log}`);
   }
   return { origin: `http://127.0.0.1:${port}`, log: () => log, stop };
+}
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.txt': 'text/plain', '.woff2': 'font/woff2',
+};
+
+/** Answers `req` with the file under `root` its path names, the way the Worker's asset layer does: a directory serves its index.html. */
+export function serveFile(root, req, res) {
+  const url = new URL(req.url, 'http://x');
+  const path = normalize(decodeURIComponent(url.pathname));
+  let file = join(root, path);
+  if (!file.startsWith(root)) { res.writeHead(400).end(); return; }
+  if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
+  if (!existsSync(file) || !statSync(file).isFile()) { res.writeHead(404).end('Not Found'); return; }
+  res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
+  res.end(readFileSync(file));
+}
+
+/**
+ * The zone's routing in front of a local atlas Worker, for a browser: a server
+ * (not yet listening) that answers site-shell's asset base
+ * (akshayprabhakant.com/_site/*) from site-shell's own static files and hands
+ * everything else to the Worker at `workerOrigin`.
+ */
+export function zoneFront(workerOrigin) {
+  const assetBase = shellAssetBase();
+  const shared = join(siteThemes, 'shell/public');
+  return createHttpServer((req, res) => {
+    if (req.url.startsWith(assetBase)) { serveFile(shared, req, res); return; }
+    const upstream = request(new URL(req.url, workerOrigin), { method: req.method, headers: req.headers }, (up) => {
+      res.writeHead(up.statusCode, up.headers);
+      up.pipe(res);
+    });
+    upstream.on('error', (err) => res.destroy(err));
+    req.pipe(upstream);
+  });
 }
 
 /** Worker console output reaches wrangler's stdout a moment after the response. */

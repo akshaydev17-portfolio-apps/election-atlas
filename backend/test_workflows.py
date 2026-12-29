@@ -54,7 +54,9 @@ import test_d1 as d1_fixture  # noqa: E402
 
 WORKFLOWS = REPO / '.github' / 'workflows'
 ALL = ('ci.yml', 'deploy.yml', 'harvest-probe.yml', 'r2-upload.yml', 'release.yml')
-# Every job of release.yml and the deploy job of ci.yml call deploy.yml: its steps are theirs.
+# The workflows whose own steps build, deploy or write on Cloudflare. release.yml's deploy job
+# and the deploy job of ci.yml call deploy.yml: its steps are theirs. release.yml's own steps
+# check the version and, after the deploy, tag the commit (AReleaseIsTaggedWithItsVersion).
 WITH_STEPS = ('ci.yml', 'deploy.yml', 'r2-upload.yml')
 DEPLOY = './.github/workflows/deploy.yml'
 GATE_READS = {'contents': 'read', 'deployments': 'read'}
@@ -332,7 +334,7 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
 
     def test_the_copy_is_pre_prod_only_and_the_action_can_write_only_the_twin(self):
         actions = [(tool_action(step), step) for _, _, step in steps('deploy.yml') if tool_action(step)]
-        self.assertEqual([action for action, _ in actions], ['release-gate', 'check-env', 'check-access', 'seed', 'migrate', 'verify-deploy'])
+        self.assertEqual([action for action, _ in actions], ['release-gate', 'check-env', 'check-access', 'check-workers', 'seed', 'migrate', 'verify-deploy'])
         seed = dict(actions)['seed']
         self.assertEqual(seed['name'], SEED)
         self.assertEqual(seed['if'], PREPROD_ONLY)
@@ -381,7 +383,9 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
             # a manual pre-prod deploy of main: the same
             ('deploy.yml', 'deploy'): (['workflow_call', 'workflow_dispatch'], None, {TWIN: [SEED, MIGRATE, IMPORT]}),
             # a release, started by hand: the live database, by the migrations and the import, with no copy
+            ('release.yml', 'version'): (['workflow_dispatch'], None, {}),
             ('release.yml', 'production'): (['workflow_dispatch'], None, {LIVE_DATABASE: [MIGRATE, IMPORT]}),
+            ('release.yml', 'tag'): (['workflow_dispatch'], None, {}),
             ('r2-upload.yml', 'upload'): (['workflow_dispatch'], None, {}),
             ('harvest-probe.yml', 'probe'): (['workflow_dispatch'], None, {}),
         })
@@ -409,7 +413,7 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
             'deploy.yml': {'deploy': '${{ inputs.environment }}'},
             'harvest-probe.yml': {},
             'r2-upload.yml': {'upload': 'production'},
-            'release.yml': {},
+            'release.yml': {'tag': 'production'},
         })
         self.assertEqual(sorted(triggers('deploy.yml')), ['workflow_call', 'workflow_dispatch'])
         self.assertTrue(triggers('deploy.yml')['workflow_call']['inputs']['environment']['required'])
@@ -529,7 +533,7 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
         assembles = runs('python3', 'backend/build_site.py')
         deploys = runs('$WRANGLER', 'deploy')
         smokes = index('deploy.yml', 'deploy', lambda step: any('backend/smoke.py' in w for w in commands(step.get('run', ''))))
-        order = [at('release-gate'), at('check-env'), at('check-access'), at('seed'), at('migrate'), imports, exports, compares, assembles,
+        order = [at('release-gate'), at('check-env'), at('check-access'), at('check-workers'), at('seed'), at('migrate'), imports, exports, compares, assembles,
                  deploys, at('verify-deploy'), smokes]
         self.assertEqual(order, sorted(order))
         self.assertEqual(imports, at('migrate') + 1, 'the import follows the migrations directly: it writes rows for the commit\'s schema')
@@ -542,6 +546,25 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
         access = jobs('deploy.yml')['deploy']['steps'][at('check-access')]
         self.assertEqual((access['if'], access['with']['env']), ("env.ENVIRONMENT == 'preprod'", 'preprod'))
 
+    def test_a_deploy_goes_on_only_when_cloudflare_reports_the_worker_it_deploys_in_both_environments(self):
+        job_steps = jobs('deploy.yml')['deploy']['steps']
+        guard = job_steps[index('deploy.yml', 'deploy', lambda step: tool_action(step) == 'check-workers')]
+        self.assertNotIn('if', guard, 'a release asks it too: a deploy must never be what creates a Worker')
+        self.assertNotIn('continue-on-error', guard)
+        self.assertEqual(guard['with'], {'env': '${{ inputs.environment }}', 'cloudflare-api-token': '${{ secrets.CLOUDFLARE_API_TOKEN }}',
+                                         'cloudflare-account-id': '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}'},
+                         'the environment is the input, which no step can change; the checkout, the repository and the Worker config are the action\'s defaults')
+        # before the twin is copied or migrated, before this repository's first D1 command, and before the deploy
+        at = job_steps.index(guard)
+        later = [i for i, step in enumerate(job_steps) if tool_action(step) in ('seed', 'migrate')
+                 or any(words[:1] == ['$WRANGLER'] for words in commands(step.get('run', '')))]
+        self.assertLess(at, min(later))
+        # the action runs on Node, and reads the Worker config of the checkout
+        self.assertLess(index('deploy.yml', 'deploy', lambda s: s.get('uses', '').startswith('actions/setup-node@')), at)
+        for name in ALL:
+            if name != 'deploy.yml':
+                self.assertNotIn('check-workers', [tool_action(step) for _, _, step in steps(name)], f'{name} deploys no Worker')
+
     def test_the_tools_actions_are_taken_at_one_exact_version(self):
         self.assertEqual(sorted(path.name for path in WORKFLOWS.iterdir()), sorted(ALL), 'a workflow this test does not read')
         versions = []
@@ -552,8 +575,8 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
                     versions.append(uses.rpartition('@')[2])
                     with self.subTest(workflow=name, uses=uses):
                         # Three numbers: a moving tag (`v1`), a branch and a bare sha are all refused.
-                        self.assertRegex(uses, '^' + re.escape(TOOL) + r'(release-gate|check-env|check-access|seed|migrate|verify-deploy|flags-check)@v\d+\.\d+\.\d+$')
-        self.assertEqual(len(versions), 9)
+                        self.assertRegex(uses, '^' + re.escape(TOOL) + r'(release-gate|check-env|check-access|check-workers|seed|migrate|verify-deploy|release-tag|flags-check)@v\d+\.\d+\.\d+$')
+        self.assertEqual(len(versions), 11)
         self.assertEqual(len(set(versions)), 1, 'every line names the same version')
 
     def test_dependabot_watches_the_actions_the_workflows_use(self):
@@ -573,7 +596,7 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
             return matches(group['patterns']) and not matches(group['exclude-patterns'])
         used = {step['uses'].rpartition('@')[0] for name in ALL for _, _, step in steps(name) if 'uses' in step and not step['uses'].startswith('./')}
         tools = {uses for uses in used if uses.startswith(TOOL)}
-        self.assertEqual(len(tools), 7)
+        self.assertEqual(len(tools), 9)
         self.assertGreaterEqual(len(used - tools), 3)
         cooldown = block['cooldown']
         self.assertEqual(sorted(cooldown), ['default-days', 'exclude'])
@@ -645,16 +668,18 @@ class TheLiveSiteMovesOnlyByARelease(unittest.TestCase):
     def test_the_release_is_started_by_hand_with_a_commit_and_deploys_exactly_that_commit(self):
         self.assertEqual(sorted(triggers('release.yml')), ['workflow_dispatch'])
         inputs = triggers('release.yml')['workflow_dispatch']['inputs']
-        self.assertEqual(sorted(inputs), ['sha'])
-        self.assertEqual((inputs['sha']['type'], inputs['sha']['required']), ('string', True))
-        self.assertNotIn('default', inputs['sha'])
-        self.assertEqual(sorted(jobs('release.yml')), ['production'])
+        self.assertEqual(sorted(inputs), ['sha', 'version'])
+        for name in ('sha', 'version'):
+            self.assertEqual((inputs[name]['type'], inputs[name]['required']), ('string', True), name)
+            self.assertNotIn('default', inputs[name], f'{name}: a release names it, each time')
+        self.assertEqual(sorted(jobs('release.yml')), ['production', 'tag', 'version'])
         job = jobs('release.yml')['production']
         self.assertEqual(job['uses'], DEPLOY)
         self.assertEqual(job['with'], {'environment': 'production', 'sha': '${{ inputs.sha }}', 'pending_ok': False})
         self.assertEqual(job['secrets'], 'inherit')
         self.assertNotIn('if', job)
-        self.assertNotIn('steps', job, 'the release has no step of its own: everything it does is the deploy job')
+        self.assertNotIn('steps', job, 'the job that moves the live site has no step of its own: everything it does is the deploy job')
+        self.assertEqual(job['needs'], 'version', 'a version of the wrong form stops the release before anything is deployed')
 
     def test_the_gate_sits_in_the_job_that_deploys_before_any_step_that_runs_a_file_of_the_commit(self):
         job_steps = jobs('deploy.yml')['deploy']['steps']
@@ -684,8 +709,107 @@ class TheLiveSiteMovesOnlyByARelease(unittest.TestCase):
         for name in ALL:
             self.assertEqual(workflow(name)['permissions'], {'contents': 'read'}, f'{name}: no job gets more by default')
             for job_name, job in jobs(name).items():
+                if (name, job_name) == ('release.yml', 'tag'):
+                    continue  # the one job whose token may write: AReleaseIsTaggedWithItsVersion
                 for scope, level in job.get('permissions', {}).items():
                     self.assertEqual(level, 'read', f'{name} {job_name}: {scope} is not read-only')
+
+
+class AReleaseIsTaggedWithItsVersion(unittest.TestCase):
+    """A release names its version, vX.Y.Z; a version of any other form stops it before the deploy,
+    and after a deploy that succeeded the tool's release-tag step tags the released commit.
+
+    The tag job is the only job of any workflow whose token may write. What the step then does
+    with it (one annotated tag, one ref pushed without force, never a move) is the tool's, tested
+    there against a real repository; what GitHub lets that token do, only the first release shows
+    (docs/adr/0007-a-release-has-a-version-its-notes-are-drawn-as-the-tools-blocks-and-its-commit-is-tagged.md)."""
+
+    # (the value, whether it is a version). The refused ones are the tool's own list
+    # (packages/portfolio-app/test/flags-versions.test.mjs at v7.0.0) and a few more.
+    VERSIONS = [
+        ('v1.0.0', True), ('v0.0.1', True), ('v10.20.30', True), ('v2.0.0', True), ('v0.0.0', True), ('v123456789.0.0', True),
+        ('1.0.0', False), ('v1.0', False), ('v1', False), ('v1.0.0-rc.1', False), ('v1.0.0+build', False), ('v01.0.0', False),
+        ('v1.00.0', False), ('v1.0.01', False), ('V1.0.0', False), ('v1.0.0 ', False), (' v1.0.0', False), ('v1.0.x', False),
+        ('version 1', False), ('', False), ('v1.0.0.0', False), ('v1..0', False), ('v1234567890.0.0', False),
+        ('v1.0.0\nv2.0.0', False), ('v1.0.0\n', False), ('junk\nv1.0.0', False), ('$(id)', False), ('v1.0.0; id', False), ('latest', False),
+    ]
+
+    def guard(self):
+        job = jobs('release.yml')['version']
+        (step,) = job['steps']
+        return job, step
+
+    def test_a_version_of_any_other_form_is_refused_before_anything_is_deployed(self):
+        job, step = self.guard()
+        self.assertEqual(step['name'], 'Guard')
+        self.assertEqual(job['env'], {'VERSION': '${{ inputs.version }}'}, 'the input reaches the script as a variable, never as text of the script')
+        self.assertNotIn('inputs.', step['run'])
+        self.assertEqual(job['permissions'], {}, 'its token can do nothing')
+        for key in ('environment', 'needs', 'if'):
+            self.assertNotIn(key, job)
+        for version, accepted in self.VERSIONS:
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as tmp:
+                done = run_step(job, step, {'VERSION': version}, tmp)
+                self.assertEqual(done.returncode == 0, accepted, done.stdout + done.stderr)
+                if not accepted:
+                    self.assertIn('::error title=Not released::', done.stdout)
+        # nothing of a release happens before it: the deploy needs this job, and the tag needs the deploy
+        release = jobs('release.yml')
+        self.assertEqual((release['production']['needs'], release['tag']['needs']), ('version', 'production'))
+
+    @unittest.skipUnless(shutil.which('node'), 'needs Node, to ask the provider file')
+    def test_the_guard_takes_exactly_the_versions_the_tools_provider_file_takes(self):
+        # One form for a version, its tag and its heading on the page: the guard's and the tool's
+        # (isVersion in backend/src/flags-provider.mjs, the tool's file) must agree on every value.
+        provider = (REPO / 'backend' / 'src' / 'flags-provider.mjs').as_uri()
+        script = f'import({json.dumps(provider)}).then((m) => console.log(JSON.stringify(JSON.parse(process.argv[1]).map(m.isVersion))))'
+        asked = subprocess.run(['node', '-e', script, json.dumps([version for version, _ in self.VERSIONS])],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        self.assertEqual(asked.returncode, 0, asked.stderr)
+        self.assertEqual(json.loads(asked.stdout), [accepted for _, accepted in self.VERSIONS])
+
+    def test_the_tag_job_runs_only_after_a_deploy_that_succeeded_and_tags_the_commit_that_was_released(self):
+        job = jobs('release.yml')['tag']
+        self.assertEqual(job['needs'], 'production')
+        # no condition of its own: GitHub then runs it only when the job it needs succeeded
+        self.assertNotIn('if', job)
+        self.assertEqual(job['environment'], 'production', 'where the deploy token is')
+        self.assertEqual([step.get('uses', '').split('@')[0] for step in job['steps']],
+                         ['actions/checkout', 'actions/setup-node', TOOL + 'release-tag'],
+                         'the checkout, Node and the tool\'s step, which is last; no script of this repository\'s')
+        for step in job['steps']:
+            self.assertNotIn('run', step, 'the job that may write runs no file of the commit')
+            self.assertNotIn('if', step)
+            self.assertNotIn('continue-on-error', step)
+        checkout, _, tag = job['steps']
+        self.assertEqual(checkout['with'], {'ref': '${{ inputs.sha }}', 'fetch-depth': 0},
+                         'the released commit, with main and every tag: the step asks whether the commit is on origin/main')
+        self.assertEqual(tag['with'], {'sha': '${{ inputs.sha }}', 'version': '${{ inputs.version }}',
+                                       'cloudflare-api-token': '${{ secrets.CLOUDFLARE_API_TOKEN }}',
+                                       'cloudflare-account-id': '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}'},
+                         'the commit and the version are the release\'s own inputs; the repository and the checkout are the action\'s defaults')
+        # the commit tagged is the commit deployed
+        self.assertEqual(tag['with']['sha'], jobs('release.yml')['production']['with']['sha'])
+
+    def test_only_the_tag_job_may_write_and_only_the_repositorys_contents(self):
+        writers = {(name, job_name): job['permissions'] for name in ALL for job_name, job in jobs(name).items()
+                   if any(level != 'read' for level in job.get('permissions', {}).values())}
+        self.assertEqual(writers, {('release.yml', 'tag'): {'contents': 'write'}})
+        for name in ALL:
+            self.assertNotIn('write', values(workflow(name)['permissions']), f'{name}: a default that writes')
+            for _, _, step in steps(name):
+                if tool_action(step) == 'release-tag':
+                    self.assertEqual(name, 'release.yml')
+        self.assertEqual([tool_action(step) for _, _, step in steps('release.yml') if tool_action(step)], ['release-tag'])
+
+    def test_no_step_of_this_repository_makes_moves_or_pushes_a_tag(self):
+        # The tool's step is the only thing that tags: no workflow script runs git to tag or push.
+        for name in ALL:
+            for _, _, step in steps(name):
+                for words in commands(step.get('run', '')):
+                    if words[:1] == ['git']:
+                        with self.subTest(workflow=name, step=step.get('name')):
+                            self.assertFalse({'tag', 'push', 'update-ref'} & set(words), ' '.join(words))
 
 
 class TheLiveDatabaseIsWrittenOnlyBehindTheReleaseGate(unittest.TestCase):
@@ -1097,16 +1221,19 @@ class TheImport(unittest.TestCase):
 
 
 class TheSwitches(unittest.TestCase):
-    """flags.json is checked against the code on every pull request, and no workflow touches a switch store.
+    """flags.json is checked against the code on every pull request, and no workflow writes a switch store.
 
-    A store is written by the tool's flip command alone, run by hand with the owner's recorded
-    word for a live switch (docs/adr/0004-feature-switches-read-through-openfeature-and-a-public-release-notes-page.md)."""
+    A store is written by the tool's commands alone, run by hand: a flip, with the owner's recorded
+    word for a live switch, and the record of a release and its notes
+    (docs/adr/0004-feature-switches-read-through-openfeature-and-a-public-release-notes-page.md).
+    One step of one workflow reads the stores: the release's tag step, which asks both release
+    records whether they hold the commit under the version (AReleaseIsTaggedWithItsVersion)."""
 
     @staticmethod
     def loads_the_worker(step):
         """Whether the step runs or bundles the Worker's code, and so needs its dependencies."""
         run = step.get('run', '')
-        return any(word in run for word in ('backend/src/', 'test:landing', 'test:shell', 'test:flags', 'test:rollout', 'test:smoke', 'test:config', 'deploy'))
+        return any(word in run for word in ('backend/src/', 'test:landing', 'test:shell', 'test:flags', 'test:notes', 'test:rollout', 'test:smoke', 'test:config', 'deploy'))
 
     def test_every_pull_request_checks_the_declaration_against_the_code_with_no_token(self):
         test = jobs('ci.yml')['test']
@@ -1128,7 +1255,7 @@ class TheSwitches(unittest.TestCase):
         self.assertEqual(sorted(declared), ['flags', 'retired', 'version'])
         self.assertEqual(declared['version'], 1)
 
-    def test_no_workflow_reads_or_writes_a_switch_store(self):
+    def test_no_workflow_writes_a_switch_store_and_only_the_releases_tag_step_reads_one(self):
         for name in ALL:
             for step, words in wrangler(name):
                 with self.subTest(workflow=name, step=step.get('name')):
@@ -1136,18 +1263,31 @@ class TheSwitches(unittest.TestCase):
             for value in given(name):
                 with self.subTest(workflow=name):
                     self.assertNotRegex(value, r'^flags$|portfolio-app\b.*\bflags\b|\bkv\b', 'the tool\'s flags command, or a key-value store')
+        # Of the tool's actions, two can write a store (`rollback`, when told a release is broken, and
+        # `flags-record-check`) and no workflow here uses either. `release-tag` reads the two release
+        # records and writes neither; it is used once, by the release.
+        used = sorted({tool_action(step) for name in ALL for _, _, step in steps(name) if tool_action(step)})
+        self.assertEqual(used, ['check-access', 'check-env', 'check-workers', 'flags-check', 'migrate', 'release-gate', 'release-tag', 'seed', 'verify-deploy'])
+        self.assertEqual([(name, job_name) for name in ALL for job_name, _, step in steps(name) if tool_action(step) == 'release-tag'], [('release.yml', 'tag')])
 
     def test_the_tests_and_the_bundle_of_a_pull_request_have_the_workers_dependencies(self):
         test = jobs('ci.yml')['test']['steps']
         installs = index('ci.yml', 'test', lambda step: step.get('working-directory') == 'backend' and 'npm ci' in step.get('run', ''))
         self.assertEqual(commands(test[installs]['run']), [['npm', 'ci', '--ignore-scripts']])
         loading = [i for i, step in enumerate(test) if self.loads_the_worker(step)]
-        self.assertGreaterEqual(len(loading), 8)
+        self.assertGreaterEqual(len(loading), 9)
         self.assertLess(installs, min(loading), test[min(loading)].get('name'))
         unit = named('ci.yml', 'Worker unit tests')[1]
         self.assertEqual(commands(unit['run']), [['node', '--experimental-strip-types', '--test', 'backend/src/test_index.mjs', 'backend/src/flags.test.mjs']])
         in_workerd = [step for step in test if 'test:flags' in step.get('run', '')]
         self.assertEqual([step['env'] for step in in_workerd], [{'SITE_THEMES_DIR': '${{ github.workspace }}/site-themes'}])
+        # the page with a version's notes on it is read in a browser, on every pull request, after the site is assembled
+        in_a_browser = [i for i, step in enumerate(test) if 'test:notes' in step.get('run', '')]
+        self.assertEqual(len(in_a_browser), 1)
+        self.assertEqual(test[in_a_browser[0]]['env'], {'SITE_THEMES_DIR': '${{ github.workspace }}/site-themes', 'CHROME_PATH': '/usr/bin/google-chrome'})
+        self.assertLess(index('ci.yml', 'test', lambda step: 'backend/build_site.py' in step.get('run', '')), in_a_browser[0])
+        notes = json.loads((REPO / 'frontend' / 'package.json').read_text())['scripts']['test:notes']
+        self.assertEqual(shlex.split(notes), ['node', '--test', 'shell-contract/notes-page.test.mjs'])
 
     def test_a_deploy_installs_the_workers_dependencies_before_it_tests_and_bundles_it(self):
         deploy = jobs('deploy.yml')['deploy']['steps']

@@ -1,8 +1,9 @@
 name: Release
 
-# Releases the atlas: promotes one commit from pre-prod to the live site.
+# Releases the atlas: promotes one commit from pre-prod to the live site, and
+# tags that commit with the release's version.
 #
-#   gh workflow run release.yml --ref main -f sha=<full commit sha>
+#   gh workflow run release.yml --ref main -f sha=<full commit sha> -f version=vX.Y.Z
 #
 # The commit is the one pre-prod is running: `portfolio-app status --env preprod`
 # prints it, and so does the pre-prod deploy job of the merge (the step
@@ -18,6 +19,37 @@ name: Release
 # the site, deploys it to the live Worker tagged with the sha, requires
 # Cloudflare to read the sha back, and runs the smoke check and the provenance
 # gate against what the live Worker serves.
+#
+# The version is the one the owner's word for this release names, and the one
+# pre-prod's release record holds this commit under (`portfolio-app flags
+# release --env preprod --sha <sha> --version vX.Y.Z`, recorded before the
+# release so the owner reads the notes on pre-prod first). It is `v`, three
+# plain numbers and two dots, as in v1.0.0: no leading zero, nothing before or
+# after. Three jobs, each needing the one before:
+#
+#   version     refuses a version of any other form, before anything is deployed.
+#   production  the deploy above.
+#   tag         only after that job succeeded: the tool's release-tag step makes
+#               the annotated tag vX.Y.Z at the released commit and pushes that
+#               one ref, without force. It refuses, and makes no tag, unless
+#               every live Worker runs the commit, the commit is on main,
+#               pre-prod's release record holds it under that version now,
+#               live's record holds it under that version or could take it
+#               (not under another, and the version is higher than every one
+#               live recorded), and the repository has no tag of that name on
+#               another commit. A tag that already names this commit is left as
+#               it is and the step passes, so the job can be run again.
+#
+# The tag job is the only job of any workflow here whose token may write:
+# `contents: write`, which a push of a tag needs. The step uses it to create one
+# tag. It never moves or deletes a tag and never forces a push: a tag of that
+# name on another commit is refused before anything is pushed, and git itself
+# refuses a plain push over an existing tag. The job checks out the released
+# commit and runs no file of it: its only steps are the checkout, Node, and the
+# tool's action, which reads the Worker config and runs git.
+#
+# When the tag step refuses, the release has still run: the live site is on the
+# new commit, with no tag. The README ("Releases") gives what to do.
 #
 # Nothing else deploys the live Worker or writes the live database: a merge to
 # main reaches pre-prod only, a manual run of deploy.yml offers pre-prod only,
@@ -35,12 +67,36 @@ on:
         description: 'The full 40-character sha of the commit to release: the one pre-prod is running'
         required: true
         type: string
+      version:
+        description: "The release's version, as vX.Y.Z (v1.0.0): the one the owner's word names, and the one pre-prod's release record holds this commit under"
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    # Nothing is checked out and no secret is read: the job only looks at the input.
+    permissions: {}
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      # The form is the tool's own (VERSION in backend/src/flags-provider.mjs):
+      # the version, its tag and its heading on the page are then one text. The
+      # whole value must match: bash's =~ ties ^ and $ to the ends of the value,
+      # not to a line of it.
+      - name: Guard
+        run: |
+          if [[ ! "$VERSION" =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]]; then
+            echo "::error title=Not released::The version must be v and three plain numbers, as in v1.0.0: no leading zero, nothing before or after. Nothing was deployed."
+            exit 1
+          fi
+          echo "releasing as $VERSION"
+
   production:
+    needs: version
     # What deploy.yml's job asks for; a called workflow gets no more than this.
     permissions:
       contents: read
@@ -51,3 +107,34 @@ jobs:
       sha: ${{ inputs.sha }}
       pending_ok: false
     secrets: inherit
+
+  tag:
+    # Only after the deploy job succeeded: its smoke check and provenance gate
+    # over the live Worker included. A release that failed, or was cancelled, is
+    # not tagged.
+    needs: production
+    runs-on: ubuntu-latest
+    # The deploy token is a secret of the environment, and the step asks
+    # Cloudflare which commit the live Worker runs and reads both release
+    # records with it. It writes nothing on Cloudflare.
+    environment: production
+    permissions:
+      contents: write # to push the one tag; no other job here may write
+    steps:
+      # The released commit, with main and every tag: the step checks that the
+      # commit is on origin/main and that no such tag exists. The job needed the
+      # deploy job, whose Guard refused any sha that is not 40 hex characters.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Tag the released commit with its version
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-tag@v7.0.0
+        with:
+          sha: ${{ inputs.sha }}
+          version: ${{ inputs.version }}
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

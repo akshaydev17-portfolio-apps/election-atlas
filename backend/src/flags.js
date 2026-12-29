@@ -28,9 +28,11 @@ let bound = null; // { store, file, provider, client }
 
 /**
  * The OpenFeature client for this environment's switches, and the provider
- * behind it, whose releaseNotes() the release-notes page serves. One provider
- * for the life of the running copy, so it keeps the last state it read. `file`
- * is the declaration, this build's flags.json; a test passes its own.
+ * behind it, whose releaseNotes() the release-notes page serves (drawn as the
+ * blocks the same file's releaseNoteBlocks() makes of them: release-notes.js).
+ * One provider for the life of the running copy, so it keeps the last state it
+ * read. `file` is the declaration, this build's flags.json; a test passes its
+ * own.
  */
 export function switches(env, file = declared) {
   if (!bound || bound.store !== env.FLAGS || bound.file !== file) {

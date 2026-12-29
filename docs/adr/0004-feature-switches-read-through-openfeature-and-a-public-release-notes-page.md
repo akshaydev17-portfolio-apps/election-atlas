@@ -204,6 +204,13 @@ stores of those names, and how long a flip takes.
 - how long a flip takes to show, and what KV's edge cache does: local KV models neither;
 - a real switch: the first feature merged behind one.
 
+**Added 2026-12-30.** ADR 0007 moves the tool to `v7.0.0` and changes three things recorded
+above. The provider file is the tool's at `v7.0.0` (decision 3 named `v2.0.0`), with a new hash.
+The page draws the provider's blocks, each under a version's heading or "Before v1.0.0", where
+decision 6 had the Worker write a date and a line for each note. And one step of one workflow now
+reads the stores, the release's tag step, where decision 9 said none reads or writes one; still
+no workflow writes one. A page with notes on it from a real store is still not shown.
+
 ## Alternatives considered
 
 - **Calling the provider directly, without the SDK.** The tool measured its own probe at 7.76

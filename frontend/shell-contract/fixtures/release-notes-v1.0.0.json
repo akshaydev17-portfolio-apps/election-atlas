@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "updated": "2026-12-30T09:00:00Z",
+  "entries": [
+    {
+      "date": "2026-12-30",
+      "kind": "change",
+      "note": "Added a release notes page.",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "version": "v1.0.0",
+      "released": "2026-12-30"
+    }
+  ],
+  "before": {
+    "version": "v1.0.0",
+    "notes": [
+      "The atlas covers India.",
+      "The country list shows each country's latest national result and its V-Dem rating, and has a search.",
+      "India has a national page, a page for each state, MP pages and MLA pages.",
+      "India: every Lok Sabha seat on a state page opens its MP page, and an MP address that names no seat says so and lists the state's seats.",
+      "Every page follows the theme chosen for the site and has the row of the site's apps at the top.",
+      "Pages are laid out to a phone's width."
+    ]
+  }
+}

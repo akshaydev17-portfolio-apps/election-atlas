@@ -308,10 +308,13 @@ test('the release-notes page as built: the list\'s frame, its own address and cr
 
 test('the notes the Worker writes into the built page are the ones its stylesheet draws', () => {
   const built = releaseNotesPage({ fallbackCss: fallbackCss() });
-  const html = withNotes(built, { entries: [{ date: '2027-01-20', note: 'MP pages open for every seat.' }], updated: '2027-01-20T12:00:00Z' });
+  // as the provider returns them once a version is recorded: a version's line, and the lines from before versions
+  const html = withNotes(built, { entries: [{ version: 'v1.0.0', date: '2026-12-30', note: 'Added a release notes page.' }],
+    before: { version: 'v1.0.0', notes: ['MP pages open for every seat.'] }, updated: '2026-12-30T09:00:00Z' });
   assert.doesNotMatch(html, /No release notes yet/);
-  assert.match(html, /<ol class="notes" data-release-notes>\n<li><time datetime="2027-01-20">20 January 2027<\/time><ul><li>MP pages open for every seat\.<\/li><\/ul><\/li>\n<\/ol>\n<p class="asof">Last updated <time datetime="2027-01-20">20 January 2027<\/time>\.<\/p>/);
-  for (const rule of ['.notes>li{', '.notes ul{', '.none{', '.asof{']) assert.ok(built.includes(rule), `the stylesheet has ${rule}`);
+  assert.match(html, /<ol class="notes" data-release-notes>\n<li><h3>v1\.0\.0 \u00b7 30 December 2026<\/h3><ul><li>Added a release notes page\.<\/li><\/ul><\/li>\n<li><h3>Before v1\.0\.0<\/h3><ul><li>MP pages open for every seat\.<\/li><\/ul><\/li>\n<\/ol>\n<p class="asof">Last updated <time datetime="2026-12-30">30 December 2026<\/time>\.<\/p>/);
+  // each element the Worker writes has its rule here (how they then draw is the browser's to show: shell-contract/notes-page.test.mjs)
+  for (const rule of ['.notes>li{', '.notes h3{', '.notes ul{', '.none{', '.asof{']) assert.ok(built.includes(rule), `the stylesheet has ${rule}`);
   assert.equal(html.replace(/<ol class="notes"[\s\S]*?<p class="asof">[\s\S]*?<\/p>/, NO_NOTES), built, 'nothing else of the page changes');
 });
 
