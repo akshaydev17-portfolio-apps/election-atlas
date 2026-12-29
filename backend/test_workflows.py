@@ -412,13 +412,24 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
         access = jobs('deploy.yml')['deploy']['steps'][at('check-access')]
         self.assertEqual((access['if'], access['with']['env']), ("env.ENVIRONMENT == 'preprod'", 'preprod'))
 
-    def test_the_tools_actions_are_taken_at_v1(self):
+    def test_the_tools_actions_are_taken_at_one_exact_version(self):
+        self.assertEqual(sorted(path.name for path in WORKFLOWS.iterdir()), sorted(ALL), 'a workflow this test does not read')
+        versions = []
         for name in ALL:
             for _, _, step in steps(name):
                 uses = step.get('uses', '')
                 if uses.startswith('akshaydev17-portfolio-apps/'):
+                    versions.append(uses.rpartition('@')[2])
                     with self.subTest(workflow=name, uses=uses):
-                        self.assertRegex(uses, '^' + re.escape(TOOL) + r'(release-gate|check-env|check-access|seed|migrate|verify-deploy)@v1$')
+                        # Three numbers: a moving tag (`v1`), a branch and a bare sha are all refused.
+                        self.assertRegex(uses, '^' + re.escape(TOOL) + r'(release-gate|check-env|check-access|seed|migrate|verify-deploy)@v\d+\.\d+\.\d+$')
+        self.assertEqual(len(versions), 11)
+        self.assertEqual(len(set(versions)), 1, 'every line names the same version')
+
+    def test_dependabot_watches_the_actions_the_workflows_use(self):
+        config = yaml.safe_load((REPO / '.github' / 'dependabot.yml').read_text(encoding='utf-8'))
+        self.assertEqual(config, {'version': 2, 'updates': [
+            {'package-ecosystem': 'github-actions', 'directory': '/', 'schedule': {'interval': 'daily'}}]})
 
     def test_the_deploy_builds_tags_and_confirms_the_one_commit_it_was_given(self):
         job = jobs('deploy.yml')['deploy']

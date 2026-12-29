@@ -16,7 +16,7 @@ from the design the owner approved on 2026-12-28:
 
 Four facts shape the change:
 
-- The `portfolio-app` tool has the gate, as the action `release-gate@v1`. It passes only when
+- The `portfolio-app` tool has the gate, as the action `release-gate`. It passes only when
   all three hold, each read at that moment: the commit is on the default branch; GitHub's newest
   `preprod` deployment record for that commit ended in success; Cloudflare says every pre-prod
   Worker of the app is running that commit. It needs `deployments: read` on the job's token.
@@ -263,7 +263,7 @@ Writing this change deployed nothing, dispatched no workflow and wrote no databa
   the same commit tag on `election-atlas` and `election-atlas-preprod`; (d) the rollback
   command, run once on pre-prod, which is done straight after this change merges and does not
   wait for the first release;
-- that `release-gate@v1` works in this repository's jobs: that the job's token reads the
+- that `release-gate` works in this repository's jobs: that the job's token reads the
   deployment records, and that the deploy token reads the version of the pre-prod Worker (the
   second is likely: `verify-deploy` reads the same thing with the same token on every deploy);
 - that a release run started on `main` may check out and build an older commit;

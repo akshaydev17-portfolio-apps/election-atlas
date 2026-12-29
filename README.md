@@ -118,6 +118,11 @@ never write one in a step. `docs/adr/0001-pre-prod-twin-on-the-shared-pre-prod-h
 the tests show and what only the first real runs can;
 `docs/adr/0002-a-merge-deploys-to-pre-prod-only-a-release-promotes-the-commit.md` does the same for the release path.
 
+Every workflow takes the tool's actions at one exact version, `@v1.0.0`, never at a moving tag,
+and `.github/dependabot.yml` has Dependabot open a pull request when a newer version is cut.
+That pull request is a change like any other: its merge deploys to pre-prod, and the live site
+waits for a release. `docs/adr/0003-the-tools-actions-are-pinned-to-one-exact-version.md` records this.
+
 Every pre-prod deploy first replaces `election-atlas-preprod` with a copy of the live database
 (the tool's `seed` step), then applies the migrations the live one does not have yet. So pre-prod
 shows the live data as of its last deploy, and a merge that bumps `backend/atlas-source.json`
@@ -171,7 +176,7 @@ service token of the `preprod` environment (the token never leaves GitHub), held
 job fails, so GitHub's `preprod` deployment record of the commit ends in `failure` and the
 release gate, which passes only on a newest record that ended in `success`, refuses the commit.
 A commit is released only after a pre-prod deploy of it whose sweep passed. Both halves were
-read, not assumed: the gate's rule in the tool at the commit `v1` names
+read, not assumed: the gate's rule in the tool at the commit `v1.0.0` names
 (`githubGate` in `portfolio-app`'s `lib/deploys.mjs`), and GitHub's record of a pre-prod job
 that failed in a step after the Worker was deployed (run 52370744122, first attempt: record
 8912615936 ended in `failure`; the second attempt's record ended in `success`). A re-run of the
@@ -517,7 +522,7 @@ in. No workflow checks that someone looked.
 What the run checks, in this order, stopping at the first that fails:
 
 1. **Guard.** The run is on `main`, `sha` is a full commit sha, and the deploy secrets are set.
-2. **The release gate** (`portfolio-app release-gate`, the tool's action at `v1`), before
+2. **The release gate** (`portfolio-app release-gate`, the tool's action at `v1.0.0`), before
    any file of the commit is run. All three must hold, each read at that moment: the commit is on `main`;
    GitHub's newest `preprod` deployment of that commit succeeded; Cloudflare says
    `election-atlas-preprod` is running that commit now. A commit pre-prod is not running is
@@ -545,7 +550,7 @@ portfolio-app rollback --env production --to <the same sha> --apply
 ```
 
 `portfolio-app` is the tool in `akshaydev17-portfolio-apps/my-skills-package`; it is not on npm,
-so from a checkout of that repository at `v1` it is
+so from a checkout of that repository at `v1.0.0`, the version the workflows pin, it is
 `node <that checkout>/packages/portfolio-app/skills/portfolio-app/scripts/portfolio-app.mjs`, with
 `--clone <this checkout>` when run from elsewhere. It uses the narrow deploy token, from
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` or the owner's keychain.

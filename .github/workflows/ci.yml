@@ -74,7 +74,7 @@ jobs:
       # with them given, a config that states routes at its top level is
       # refused too.
       - name: The pre-prod environment shares nothing with the live Worker (portfolio-app check-env)
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v1
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v1.0.0
         with:
           domain: akshayprabhakant.com
           path: |
