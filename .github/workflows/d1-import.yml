@@ -163,7 +163,7 @@ jobs:
           python-version: '3.12'
 
       - name: Refuse a config whose pre-prod environment could touch a live resource
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v1.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v2.0.0
         with:
           domain: akshayprabhakant.com
           clone: ${{ github.workspace }}
@@ -215,7 +215,7 @@ jobs:
       # whenever the step above did not say `pending=false`.
       - name: Release gate, before a pending migration reaches the live database (production)
         if: env.ENVIRONMENT == 'production' && steps.pending.outputs.pending != 'false'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v1.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v2.0.0
         with:
           sha: ${{ github.sha }}
           clone: ${{ github.workspace }}
@@ -242,7 +242,7 @@ jobs:
       # applied (for preprod, on a fresh copy of the live database), D1's
       # foreign-key check, and each table's rows before and after.
       - name: Apply migrations
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/migrate@v1.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/migrate@v2.0.0
         with:
           env: ${{ inputs.environment }}
           clone: ${{ github.workspace }}
