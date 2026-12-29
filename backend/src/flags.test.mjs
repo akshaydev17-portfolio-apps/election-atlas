@@ -63,9 +63,9 @@ test("flags.json declares none of these tests' switches", () => {
   for (const name of NAMES) assert.equal(name in shipped.flags, false, name);
 });
 
-test("the provider is the portfolio-app tool's file at v2.0.0, byte for byte", () => {
+test("the provider is the portfolio-app tool's file at v4.0.0, byte for byte", () => {
   // reader/flags-provider.mjs of akshaydev17-portfolio-apps/my-skills-package at the tag
-  // v2.0.0, the version every `uses:` of the tool names. A new version of the tool brings
+  // v4.0.0, the version every `uses:` of the tool names. A new version of the tool brings
   // a new file and a new hash here, in one change; an edit made in this repository fails.
   const bytes = readFileSync(new URL("./flags-provider.mjs", import.meta.url));
   assert.equal(createHash("sha256").update(bytes).digest("hex"), "53d2c11d4172d91a9c40a1017f32823501d9526dd595a0948f3828d95f22ee04");

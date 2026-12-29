@@ -76,7 +76,7 @@ jobs:
       # with them given, a config that states routes at its top level is
       # refused too.
       - name: The pre-prod environment shares nothing with the live Worker (portfolio-app check-env)
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v4.0.0
         with:
           domain: akshayprabhakant.com
           path: |
@@ -89,7 +89,7 @@ jobs:
       # and a declared switch no code reads. The check reads the repository's
       # tracked files only; it needs no token and asks no store anything.
       - name: Every feature switch is declared, and every declared switch is read (portfolio-app flags check)
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/flags-check@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/flags-check@v4.0.0
 
       # The deploy's own helpers: the smoke check against a stand-in deployment
       # (it must fail on each thing broken, and never send the sign-in gate's

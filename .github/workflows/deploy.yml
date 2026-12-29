@@ -220,7 +220,7 @@ jobs:
       # pre-prod is not running is refused, whoever calls this workflow.
       - name: Release gate (production)
         if: inputs.environment == 'production'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v4.0.0
         with:
           sha: ${{ env.SHA }}
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -259,7 +259,7 @@ jobs:
       # prefixes are given here; with them given, a config that states routes at
       # its top level is refused too.
       - name: Refuse a config whose pre-prod environment could touch a live resource
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v4.0.0
         with:
           domain: ${{ env.DOMAIN }}
           path: |
@@ -273,7 +273,7 @@ jobs:
 
       - name: Refuse to deploy unless the pre-prod hostname is behind its sign-in app (preprod)
         if: env.ENVIRONMENT == 'preprod'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-access@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-access@v4.0.0
         with:
           env: preprod
           domain: ${{ env.DOMAIN }}
@@ -284,7 +284,7 @@ jobs:
       # live database, writes only its twin, and prints table and row counts.
       - name: Replace the pre-prod database with a copy of the live one (preprod)
         if: env.ENVIRONMENT == 'preprod'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/seed@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/seed@v4.0.0
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -295,7 +295,7 @@ jobs:
       # database again before it applies it.
       - name: Apply pending migrations to the pre-prod database (preprod)
         if: env.ENVIRONMENT == 'preprod'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/migrate@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/migrate@v4.0.0
         with:
           env: preprod
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -421,7 +421,7 @@ jobs:
           $WRANGLER deploy $WRANGLER_ENV --tag "$SHA" --message "$SHA" | tee ../deploy.log
 
       - name: Cloudflare must say the Worker is running this commit
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/verify-deploy@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/verify-deploy@v4.0.0
         with:
           env: ${{ env.ENVIRONMENT }}
           sha: ${{ env.SHA }}
