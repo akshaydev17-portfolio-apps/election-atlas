@@ -37,12 +37,12 @@ machine answers with it. And the check waited only for the atlas root to answer 
 version does. No test could have caught it: each ran one version at a time, and a pull request
 deploys nothing.
 
-**Not explained by evidence.** In the same run `/elections/ links the release notes` passed, and
-only the new version's page has that link. So two requests, one to three seconds apart, were
-answered by different versions. That fits different machines having the deploy at different
-moments, as each request was a new connection and Cloudflare says locations differ during the
-window. It would also fit one machine switching the parts of a version at different moments. The
-check recorded no header that would tell these apart, so which it was is not known.
+**Which version answered, from Cloudflare's log of the run**, read after the run's own log. The
+version before the deploy (`d9416f3e`, commit `04543f3`) answered the 404, at 15:04:53.751. The
+new version (`bcda2bac`, commit `61dfef9`) had answered `/elections/`, with the link to the page,
+0.3 seconds earlier. For 3 seconds the two took turns answering the check, in one data centre. So
+the 404 was not the new version's, and one answer from the new version, even in the same data
+centre, does not mean that the next will be its too.
 
 ## Decision
 
@@ -90,9 +90,8 @@ check recorded no header that would tell these apart, so which it was is not kno
 - **Not covered.** The three data files and the search index the check asks for are served by
   the assets without running the Worker and name no commit. The provenance gate and the page
   sweep do not read the header; they run after the check has seen the new version answer three
-  times. If the parts of a version can switch at different moments on one machine, an answer
-  could name the new commit over the old assets; the check would then fail on it at once, naming
-  the commit, and that would be the evidence the Context lacks.
+  times. An answer that named the new commit over the old assets would fail at once, naming
+  that commit; Cloudflare's log shows that this is not what happened in run 52544794878.
 - **A commit from before this change cannot pass a deploy's check.** Its `smoke.py` has no
   `--commit` and its Worker names nothing. The release gate only passes the commit pre-prod is
   running, so this arises only after a rollback of pre-prod to such a commit.

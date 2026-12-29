@@ -448,8 +448,10 @@ jobs:
       #
       # --commit: the step above asked Cloudflare's API, which says a version is
       # deployed before every machine answers with it. In CI run 52544794878 this
-      # check began 0.8 s after the deploy and the version before it answered a
-      # page only the new one has, with a 404. The Worker names its commit in
+      # check began 0.8 s after the deploy. By Cloudflare's log the two versions
+      # then took turns answering for 3 s in one data centre, and the version
+      # before answered a page only the new one has with a 404, 0.3 s after the
+      # new one had answered the page that links it. The Worker names its commit in
       # every answer (x-atlas-commit, the tag the deploy step set), so the check
       # waits for this commit to answer before it checks a page, for a bounded
       # time, and takes no answer that names another (backend/smoke.py).

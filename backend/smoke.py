@@ -27,8 +27,10 @@ The same requests against either deployment. Each line is one of them:
 
 Which version answered. A deploy takes a few seconds to reach every machine of
 Cloudflare's, and until it has, a request can be answered by the version before it: a
-page the deploy adds is a 404 there, and a page it changes is the old page (CI run
-52544794878 failed on exactly that, within 4 seconds of its deploy). The API saying the
+page the deploy adds is a 404 there, and a page it changes is the old page. CI run
+52544794878 failed on exactly that: by Cloudflare's log the two versions took turns
+answering for 3 seconds in one data centre, and the version before answered the new page
+with a 404 0.3 s after the new version had answered the page that links it. The API saying the
 new version is deployed does not say it is the one answering. The Worker does: every
 answer it gives names the commit it was deployed from, in the x-atlas-commit header
 (backend/src/version.js). With --commit <sha>, as deploy.yml runs this:
