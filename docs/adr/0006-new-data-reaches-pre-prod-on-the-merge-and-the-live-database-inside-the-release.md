@@ -314,8 +314,8 @@ database.
   from the run for the twin in the names it was given and in nothing else; it prints no number
   of its own, and not ingest's plan or wrangler's rows written; a record that fails validation
   and nine kinds of unreadable answer each stop it before the command that writes; a failed
-  import fails the job, and the next run finishes it; a changed document and an unlisted document each fail the
-  comparison.
+  import fails the job, and the next run finishes it; a changed document and an
+  unlisted document each fail the comparison.
 - That the Worker, run with a `DB` binding that throws on any use, gives the same answers as
   without one: the country list, the release notes, the four pages, a data file, a bill PDF, the
   redirects, a 404 and a path handed to the origin, with and without `site-shell`.

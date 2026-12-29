@@ -668,10 +668,11 @@ was. **A run that stops in step 4 or 5 may have changed the live database and ha
 live site.** No page changes: the Worker reads no database when it answers, and each version
 serves the data files it was built with (`backend/src/test_index.mjs` asks the Worker for each
 kind of route with a database binding that throws on any use, and requires the normal answers).
-Run the release again for the same commit: the gate decides again, the migrations and the import find nothing left to do, and the run goes on to the
-build. If pre-prod has moved on to a newer commit by then, the gate refuses the old one; release
-the newer commit, which lists the same documents. From step 6 on the new version is live even if
-step 7 then fails: the run goes red, and the way back is the rollback below.
+Run the release again for the same commit: the gate decides again, the migrations and the import
+do whatever is left to do, or nothing, and the run goes on to the build. If pre-prod has moved on
+to a newer commit by then, the gate refuses the old one; release the newer commit, which lists
+the same documents. From step 6 on the new version is live even if step 7 then fails: the run
+goes red, and the way back is the rollback below.
 
 **Rollback.** A live release that turns out broken is rolled back at once, without waiting for
 anyone's word, and the owner is told after. The live Worker goes back to the version a past release deployed from a commit.
