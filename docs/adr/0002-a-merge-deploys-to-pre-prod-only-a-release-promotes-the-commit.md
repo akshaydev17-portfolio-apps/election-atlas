@@ -82,9 +82,15 @@ Four facts shape the change:
    gate is asked unless the run positively found none pending; if the list cannot be read the
    run stops before the gate.
 
-   With none pending the gate is not asked. That is deliberate: a data bump with no migration
-   is imported from its branch before the merge, because every pre-prod deploy copies the live
-   database, so pre-prod can only show documents the live database already has.
+   With none pending the gate is not asked. That is deliberate: every pre-prod deploy copies
+   the live database, so pre-prod can only show documents the live database already has, and
+   the pre-prod job of a merge that bumps the data is red until the import has run. A gate that
+   asked for a green pre-prod job would refuse the import that makes it green.
+   (Corrected on 2026-12-29. This first said a data bump "is imported from its branch before
+   the merge". An import starts from `main` only: its job runs in the GitHub environment
+   `production`, both GitHub environments take jobs from `main` alone, and the import's Guard
+   now refuses any other ref itself. A data bump is merged, then imported from `main`, then its
+   pre-prod job is run again.)
 
 6. **The hosted provenance check waits for a file that is not served yet.**
    `tools/check_provenance.py --remote` asks again for a file answered `404`, every 10 seconds,
@@ -127,10 +133,14 @@ A documented order, which nothing enforces:
 
 - That the owner gave the word for this release, and that a visible change was looked at on
   pre-prod before it.
-- That a data bump's `production` import runs from its branch before the merge. Between that
+- That a data bump's `production` import runs from `main` after the merge, and that the merge's
+  failed pre-prod job is run again after it. Between the merge and the import no site runs the
+  bump's commit: its pre-prod job fails with nothing uploaded, pre-prod and the live site serve
+  the commits they had with the data files those were built with, and the gate refuses a
+  release of the bump's commit or a later one. Between that
   import and the bump's release the live database holds documents the older pin does not list,
   so a pre-prod deploy or a release of any commit with the older pin fails at the export's diff,
-  with nothing uploaded.
+  with nothing uploaded. (Corrected on 2026-12-29; see decision 5.)
 - That a data bump which needs a migration goes in as two merges, the migration first.
 - That the import comes before the release of a commit that carries a migration. Released
   first, the run fails with nothing uploaded when the build reads what the migration adds; a
@@ -276,7 +286,9 @@ Writing this change deployed nothing, dispatched no workflow and wrote no databa
 - the import's gate, at the first migration after this change: that the live database's
   migrations table is `d1_migrations` and lists file names (taken from wrangler's default and
   from the tool, which reads the same table and reported "all 3 migration(s) are applied" on
-  the twin), and that the gate then passes from `main` and refuses from a branch;
+  the twin), and that the gate then passes from `main` once pre-prod runs the commit and
+  refuses before that (a run from a branch never reaches the gate: corrected on 2026-12-29,
+  see decision 5);
 - whether 180 seconds is long enough: the cause of the early `404` is not established, so
   nothing here shows that it is. The one
   observation is that no request after the gate's first 57 got one.
@@ -288,11 +300,11 @@ Writing this change deployed nothing, dispatched no workflow and wrote no databa
   around.
 - **Keeping the manual `production` run of `deploy.yml`, gated.** Two commands that move the
   live site, one of them deploying whatever commit it is started on.
-- **Asking the gate on every `production` import.** A data bump is imported from its branch
-  before the merge, where the gate always refuses. Merging first instead leaves pre-prod red
-  until the import has run, and the gate reads that red. It would need a manual pre-prod deploy
-  with `pending_ok` in between, for no added safety: an import writes validated documents and
-  no schema.
+- **Asking the gate on every `production` import.** A data bump is merged first, which leaves
+  pre-prod red until the import has run, and the gate reads that red. It would need a manual
+  pre-prod deploy with `pending_ok` in between, for no added safety: an import writes validated
+  documents and no schema. (Corrected on 2026-12-29: this first had the bump imported from its
+  branch before the merge; see decision 5.)
 - **`migrate` for `production` in the release.** A release would then write the live database.
   ADR 0001 keeps that to one workflow run by hand; the gate on that run gives the rehearsal
   without moving the write.

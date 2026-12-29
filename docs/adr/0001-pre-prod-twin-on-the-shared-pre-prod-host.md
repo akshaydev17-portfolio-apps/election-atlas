@@ -181,19 +181,25 @@ such a check, not this one.
   `portfolio-app bootstrap --env preprod --apply`, run on the owner's side from the first commit
   of this change, and the database's id is committed in `env.preprod`. With the tool's
   placeholder there instead, `check-env` refuses the config (rule C5) and so does CI.
-- The first pre-prod deploy needs the bill PDFs in `election-atlas-docs-preprod` first: run
-  `r2-upload.yml` with `preprod`, which is allowed from this change's branch before it merges.
-  Otherwise the merge's pre-prod job is red at the PDF check and the live deploy of that merge
-  waits until the upload has run and the job is run again. The twin's database needs no such
+- The first pre-prod deploy needs the bill PDFs in `election-atlas-docs-preprod`: run
+  `r2-upload.yml` with `preprod`, from `main`. Until it has run, the merge's pre-prod job is red
+  at the PDF check; run the job again after the upload. The twin's database needs no such
   step: every pre-prod deploy copies the live database into it.
+  (Corrected on 2026-12-29. This first said the upload "is allowed from this change's branch
+  before it merges". The job runs in the GitHub environment `production`, and both GitHub
+  environments take jobs from `main` only, so GitHub refuses a run started on a branch.)
 - Pre-prod's data is the live data as of the last pre-prod deploy. An import into the live
   database reaches pre-prod at the next one.
 - The pre-prod database is disposable. Every pre-prod deploy replaces it, so an import made only
   into pre-prod is lost at the next one.
 - A merge that bumps `backend/atlas-source.json` and carries no migration still needs one import,
-  by hand, before the merge: `d1-import.yml` with `production`, from the branch. The merge's pre-prod job then copies
-  the live database into the twin and passes, and the live deploy follows. The twin's database
-  needs no step of its own.
+  by hand, after the merge: `d1-import.yml` from `main` with `production`. The merge's pre-prod
+  job fails once, with nothing uploaded, because the copy of the live database does not hold the
+  new documents yet; re-run it after the import and it copies them into the twin and passes. The
+  twin's database needs no step of its own.
+  (Corrected on 2026-12-29. This first put the import "before the merge ... from the branch".
+  An import starts from `main` only, for the same reason as the upload above. The README,
+  "Workflows", gives the order and what it means between the merge and the import.)
 - The copy has a cost on every pre-prod deploy, so on every merge:
   - Live database: one more export, about 106,000 rows read (estimated from one measurement: the
     last live deploy, CI run 52298920201 on 2026-12-28, reported 106,565 rows read in all for one
@@ -246,9 +252,11 @@ such a check, not this one.
   that a merge can rehearse it on a copy of the live data first, and that holds only in this
   order: merge; the pre-prod job rehearses the migration; run `d1-import.yml` from main with
   `production`; re-run the live job if it failed. A data bump that also needs a migration goes in
-  as two merges, the migration first. Nothing enforces the order: a `production` import run from
-  the branch applies its migration to the live database unrehearsed, and the merge then finds
-  nothing pending. A gate for that belongs to step 4.
+  as two merges, the migration first. Nothing enforces the order: a `production` import run
+  before the merge's pre-prod job applies its migration to the live database unrehearsed, and
+  that job then finds nothing pending. A gate for that belongs to step 4.
+  (Corrected on 2026-12-29: this first spoke of an import "run from the branch", which GitHub
+  refuses. ADR 0002 added the gate.)
 - The live deploy is now tagged with its commit and confirmed by Cloudflare, and checked for a
   bill PDF and the right site-shell. These are new ways for a live deploy to fail.
 - The jobs of `d1-import.yml` and `r2-upload.yml` run in the GitHub environment `production`

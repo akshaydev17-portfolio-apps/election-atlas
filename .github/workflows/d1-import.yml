@@ -28,19 +28,37 @@ name: Import into D1
 # same step for both environments. With `preprod`, when a migration is pending,
 # it first replaces election-atlas-preprod with a copy of the live database (a
 # read of election-atlas), so the migration and the import that follows run on
-# today's data. A pre-prod run is from main only, like a pre-prod deploy, so no
-# branch's migration reaches the shared pre-prod database.
+# today's data.
+#
+# A run starts from main only, for either database, so no branch's migration or
+# data reaches one. Two things hold that: the job runs in the GitHub environment
+# `production`, which takes jobs from main alone, so GitHub refuses a run
+# started on any other branch before a step of it runs; and the Guard, the first
+# step, refuses any other ref itself.
 #
 # What a pre-prod run imports lasts until the next pre-prod deploy, which
 # replaces election-atlas-preprod with a copy of the live database. For the same
 # reason a merge that bumps backend/atlas-source.json and carries no migration
-# needs only the `production` import, run from the branch before the merge.
+# needs only the `production` import, and it comes after the merge:
 #
-# A merge that carries a migration goes the other way round: merge first; the
-# merge's pre-prod job rehearses the migration on a copy of the live database;
-# then run this workflow from main with `production`; then release
-# (release.yml). A data bump that also needs a migration goes in as two merges,
-# the migration first.
+#   1. Merge. The merge's pre-prod job fails where it assembles the site, with
+#      nothing uploaded: the twin is a copy of the live database, which does not
+#      hold the new documents yet. Pre-prod and the live site go on serving the
+#      commits they had, each with the data files it was built with; the Worker
+#      reads no database when it answers a request.
+#   2. Run this workflow from main with `production`.
+#   3. Re-run the failed pre-prod job (the newest one, if another merge has
+#      landed since). It copies the live database again and passes.
+#   4. Release (release.yml), on the owner's word.
+#
+# Between steps 1 and 3 no commit from the bump on can be released: the release
+# gate asks for a pre-prod deploy of the commit that succeeded.
+#
+# A merge that carries a migration is merged first too; its pre-prod job
+# rehearses the migration on a copy of the live database and passes; then run
+# this workflow from main with `production`; then release. A data bump that
+# also needs a migration goes in as two merges, the migration first, and the
+# migration's import runs before the bump is merged.
 #
 # The first half of that order is enforced here. A `production` run first asks
 # the live database which migrations it has (one SELECT). If this commit holds a
@@ -49,12 +67,13 @@ name: Import into D1
 # preprod deployment of it succeeded, and Cloudflare says election-atlas-preprod
 # is running it now. A pre-prod deploy copies the live database and applies the
 # pending migrations to the copy before it builds, so a green one at this commit
-# is the rehearsal. A run from a branch, or from main before its pre-prod deploy
-# is green, is therefore refused while a migration is pending. With none pending
-# the gate is not asked, which is what lets a data bump's import run from its
-# branch before the merge. The rest stays a documented order: importing before a
-# data bump merges, splitting a bump from its migration, and releasing after the
-# import.
+# is the rehearsal. A run from main before its pre-prod deploy is green is
+# therefore refused while a migration is pending. With none pending the gate is
+# not asked, which is what lets a data bump's import run while that merge's
+# pre-prod job is red: it is red for want of the documents this run imports.
+# The rest stays a documented order: importing after a data bump merges and
+# before its pre-prod job is run again, splitting a bump from its migration, and
+# releasing after the import.
 #
 # The job's GitHub environment is `production` for both: it holds the same
 # narrow deploy token as `preprod`, and no job outside deploy.yml may declare
@@ -65,7 +84,7 @@ on:
   workflow_dispatch:
     inputs:
       environment:
-        description: 'Which database to write: preprod (election-atlas-preprod, from main only) or production (election-atlas, the live one)'
+        description: 'Which database to write: preprod (election-atlas-preprod) or production (election-atlas, the live one). Either is written from main only'
         required: true
         type: choice
         options: [preprod, production]
@@ -129,8 +148,10 @@ jobs:
             preprod | production) ;;
             *) echo "::error title=Nothing imported::environment must be preprod or production, not '$ENVIRONMENT'."; exit 1 ;;
           esac
-          if [ "$ENVIRONMENT" = preprod ] && [ "$GITHUB_REF" != refs/heads/main ]; then
-            echo "::error title=Nothing imported::The pre-prod database is written from main only; this run is on $GITHUB_REF."
+          # Either database. GitHub's own rule for the job's environment refuses
+          # a branch before this step; this holds the same in the repository.
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error title=Nothing imported::A database is written from main only; this run is on $GITHUB_REF. Merge first, then run the import from main."
             exit 1
           fi
 

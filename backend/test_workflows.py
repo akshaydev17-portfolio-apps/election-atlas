@@ -296,20 +296,22 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
         self.assertEqual(sorted(triggers('deploy.yml')), ['workflow_call', 'workflow_dispatch'])
         self.assertTrue(triggers('deploy.yml')['workflow_call']['inputs']['environment']['required'])
 
-    def test_the_guards_let_pre_prod_run_from_main_only_and_refuse_any_other_environment(self):
+    def test_the_guards_let_a_run_start_from_main_only_and_refuse_any_other_environment(self):
         secrets = {'CLOUDFLARE_API_TOKEN': 'token', 'CLOUDFLARE_ACCOUNT_ID': 'account',
                    'CF_ACCESS_CLIENT_ID': 'id', 'CF_ACCESS_CLIENT_SECRET': 'secret'}
         # (environment, ref, does the deploy's Guard pass, does the import's).
-        # A release runs from main like every deploy. A `production` import may
-        # still start on a branch (a data bump's, before its merge): what it may
-        # do there is the release gate's to decide, further down the job.
+        # A release runs from main like every deploy, and so does an import
+        # into either database: a data bump is merged first and imported from
+        # main after (d1-import.yml's header gives the order). GitHub's rule for
+        # the two environments refuses a branch too; that is a setting, which
+        # these tests cannot read, so the Guards hold it in the repository.
         cases = [
             ('preprod', 'refs/heads/main', True, True),
             ('preprod', 'refs/heads/a-branch', False, False),
             ('preprod', 'refs/tags/v1', False, False),
             ('production', 'refs/heads/main', True, True),
-            ('production', 'refs/heads/a-branch', False, True),
-            ('production', 'refs/tags/v1', False, True),
+            ('production', 'refs/heads/a-branch', False, False),
+            ('production', 'refs/tags/v1', False, False),
             ('staging', 'refs/heads/main', False, False),
             ('', 'refs/heads/main', False, False),
         ]
@@ -325,6 +327,8 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
                     self.assertEqual(done.returncode == 0, passes, done.stdout + done.stderr)
                     if not passes:
                         self.assertIn('::error title=', done.stdout)
+                    if environment in ('preprod', 'production') and ref != 'refs/heads/main':
+                        self.assertIn('main', done.stdout, 'the refusal names the branch a run must start from')
 
     def test_the_deploys_guard_takes_a_full_sha_and_for_pre_prod_only_the_runs_own_commit(self):
         job = jobs('deploy.yml')['deploy']
