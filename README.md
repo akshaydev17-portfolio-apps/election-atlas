@@ -53,7 +53,7 @@ history, no bill PDFs and no stored portraits. `CONTEXT.md` defines the terms us
 | path | what |
 |---|---|
 | `frontend/` | the pages: Next.js 15 + React 19 + TypeScript, a static export with basePath `/elections/india` (national, `state/`, `mp/`, `mla/`), built the way the other apps on the site build theirs |
-| `frontend/sweep/` | the MP page sweep: every state page and every seat link of a deployment, opened in a browser; the plain client that asks the host for that browser; and the gate probe: which clients reach a host's sign-in gate, asked with no token (below, "The MP page sweep") |
+| `frontend/sweep/` | the MP page sweep: every state page and every seat link of a deployment, opened in a browser; the plain client that asks the host for that browser; and the gate probe: whether that client reaches a host's sign-in gate, asked with no token (below, "The MP page sweep") |
 | `frontend/landing/` | the `/elections` country list: its renderer, card pictures, outlines (`outlines.json`, keyed by ISO code), search aliases and font; `backend/build_site.py --db` runs it over the countries `backend/d1/countries.py` derives from D1 |
 | `data/` | data the pages read that is not in D1: geometry, regions, parties, MPLADS, Sansad records, member directory, bill indexes, `manifest.json`, `availability.json` |
 | `countries/IN/` | everything India-specific: `sources.json` (the publisher registry and each election's source and cross-check), `harvest/` (the harvesters, `countries/IN/harvest/README.md`), `inputs/` (import inputs) and `tests/` |
@@ -272,7 +272,7 @@ the way to compare the two.
   36 state pages, 543 seat links, 543 opened, the same count in every column and no failure
   either way. The two records are identical but for `at` and `run`, and the host was asked for the
   same 11,474 addresses, each the same number of times. `test:sweep` holds every pull request to
-  this.
+  this over five states.
 - *The live site*, the whole sweep both ways. Its pages are the last release's, whose state pages
   link no seat yet, so this compares 74 pages and no MP page: both found 36 state pages, 0 seat
   links, 37 no-such-seat addresses that do not draw and 1 renamed address that does not open, with
@@ -333,6 +333,11 @@ step's log and in the job summary. Two answers stop it: a page's own address ans
 `403`, and any request, a page's or a file's, answered with a Cloudflare challenge
 (`cf-mitigated: challenge`). A challenge is the host refusing the client, not a fault of a page, so
 the page is not opened again to see whether it passes, and nothing is asked twice to get past it.
+From the moment the sweep stops, for this or any other reason, the plain client sends nothing more:
+at most 8 requests are on the way at that moment, and those are cut off; the rest had not been
+sent and never are, and what the pages still open ask for fails in the browser. With `--direct`
+and the token, the pages' further requests are failed the same way; without the token the browser's
+requests are not stopped, and the pages still open finish asking.
 No value of the service token is printed, and an IP address in the answer's body is left out.
 
 | line | what it holds |
@@ -361,19 +366,16 @@ it is a failure of that page like any failed request. A change to a Cloudflare s
 owner's call, never this repository's: no workflow here can make one.
 
 **The gate probe** (`frontend/sweep/gate-probe.mjs`, `npm --prefix frontend run probe:gate -- <base URL>`)
-prints which clients reach a host's sign-in gate from wherever it is run, asked with no token. It
-asks the first state page once as each of three clients and reads only the host's first answer:
-the sweep's plain client; a plain request by Node's `fetch` under the same name (the contrast: it
-was challenged from a GitHub runner on 2026-12-29, run 52421564964, where Python's `urllib` with
-the token never has been); and the browser asking the host itself, as `--direct` does. A client
-given Access's redirect to its sign-in page, or a refusal carrying `cf-access-*` headers, reached
+prints whether the sweep's plain client reaches a host's sign-in gate from wherever it is run, asked
+with no token. It needs `python3` and no browser. It asks the first state page once, as the sweep's
+plain client asks, and reads only the host's first answer. A client given Access's redirect to its sign-in page, or a refusal carrying `cf-access-*` headers, reached
 the gate; the redirect is read and not followed. Any other `401` or `403`, or a challenge page, was
-given before the gate, unless the Worker's `x-site-shell` is on it. With `--more <n>` the plain
-client then asks the same page `n` more times at a sweep's pace (8 requests at a time), and the
+given before the gate, unless the Worker's `x-site-shell` is on it. With `--more <n>` it
+then asks the same page `n` more times at a sweep's pace (8 requests at a time), and the
 probe counts the answers and prints the first that did not reach the gate: one request let
 through says little about the eleven thousand of a whole sweep. With no token every one of them
-ends at the gate's redirect, so none reaches the Worker. It ends by saying what the plain
-client's answers mean, since a deploy's sweep depends on that client alone:
+ends at the gate's redirect, so none reaches the Worker. It ends by saying what the
+answers mean for a deploy's sweep, whose every request to the host that client asks:
 
 | the plain client | what it shows |
 |---|---|
@@ -386,7 +388,8 @@ It is information, not a check: it exits 0 whatever the answers were (2 when it 
 cannot show what the gate makes of the service token: only a pre-prod deploy has it. On a pull
 request that changes `frontend/sweep/` or a workflow, `ci.yml` runs it against pre-prod with
 `--more 1000` as its last step, with no secret, and then sweeps four states of the live site,
-which is public, twice: as a deploy sweeps, and with `--direct`. All three write to the job
+which is public, twice: as a deploy sweeps, and with `--direct`. The step says in its own output,
+before those two, that it now reads the live site. All three write to the job
 summary and none can fail the pull request. The live site's pages are the last release's, so that
 sweep may count failures of theirs; what it is read for is whether a runner is challenged each
 way, and whether the two ways find the same.
@@ -417,19 +420,21 @@ for them. The service token goes to the base URL's own host only, as with `smoke
 values are held by the `preprod` GitHub environment.
 
 `npm --prefix frontend run test:sweep` runs the same sweep over the assembled site in `dist/`,
-once with the plain client asking and once with `--direct`, and holds the two to the same records
-and the same requests. Then, each both ways, it runs the sweep against broken stand-ins, a stand-in
+whole, with the plain client asking, as a deploy runs it. The both-ways comparison is over five
+states (`IN-UP`, `IN-WB`, `IN-PB`, `IN-GA`, `IN-DL`: the largest, the named probe's, the renamed
+address's, the smallest, a territory): they are swept with the plain client asking and again with
+`--direct`, and the two are held to the same records and the same requests. Then, each both ways, it runs the sweep against broken stand-ins, a stand-in
 sign-in gate and stand-ins for a refusal before the gate (the challenge page as run 52424127376
 was given it, an edge that challenges a browser and answers a plain client, and the other shapes
-Cloudflare documents); checks that a page is handed what the host answered and that a request
-which is not a read is withheld and counted; and runs the gate probe against the same. CI runs it
+Cloudflare documents); checks that a page is handed what the host answered, that a request
+which is not a read is withheld and counted, and that nothing is sent once the sweep has stopped; and runs the gate probe against the same. CI runs it
 on every pull request.
 
 ## Workflows (GitHub Actions, environments `preprod` and `production`)
 
 | workflow | trigger | does |
 |---|---|---|
-| `ci.yml` | pull request, push | gate tests, Worker tests, `check-env` over the Worker config and the config as wrangler resolves it for each environment, the deploy helpers' tests (the smoke check against a stand-in deployment, which files the site publishes, and what the workflows may do to each database), the full JSON → D1 → JSON round trip in a local SQLite, migration 0003 and every later one over a copy of the import as D1 held it before (India's export, byte for byte, before and after), India's card from that import against its pinned figures, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site, the MP page sweep over it: every state page and all 543 seat links, with the plain client asking and with the browser asking, and, on a pull request that changes the sweep or a workflow, what the runner is answered with no token, which fails nothing: the gate probe of pre-prod, and four states of the live site swept both ways), the Worker with `akshaydev17-portfolio-apps/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, the pre-prod twin with the pre-prod site-shell, then the browser smoke again through it), and a dry-run bundle of both environments; the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below for `preprod`, with the merge commit, and for nothing else |
+| `ci.yml` | pull request, push | gate tests, Worker tests, `check-env` over the Worker config and the config as wrangler resolves it for each environment, the deploy helpers' tests (the smoke check against a stand-in deployment, which files the site publishes, and what the workflows may do to each database), the full JSON → D1 → JSON round trip in a local SQLite, migration 0003 and every later one over a copy of the import as D1 held it before (India's export, byte for byte, before and after), India's card from that import against its pinned figures, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site, the MP page sweep over it: every state page and all 543 seat links, with the plain client asking, and five states again with the browser asking, and, on a pull request that changes the sweep or a workflow, what the runner is answered with no token, which fails nothing: the gate probe of pre-prod, and four states of the live site swept both ways), the Worker with `akshaydev17-portfolio-apps/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, the pre-prod twin with the pre-prod site-shell, then the browser smoke again through it), and a dry-run bundle of both environments; the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below for `preprod`, with the merge commit, and for nothing else |
 | `r2-upload.yml` | manual, `environment` = `preprod` or `production` | uploads every manifest-listed PDF of the pinned commit to that environment's bucket, verifying sha256 before and after |
 | `d1-import.yml` | manual, `environment` = `preprod` or `production`, `day` = 1 or 2 | writes that environment's database, and is the only workflow that writes the live one: prints the Time Travel bookmark to restore to, applies outstanding migrations (the tool's `migrate` step; for `preprod`, on a fresh copy of the live database when one is pending), then imports one day (1: assembly, cabinets, by-elections; 2: Lok Sabha), printing D1's rows written, and has D1 check its own foreign keys. With every document already in D1 it applies the migrations and imports nothing. `preprod` runs from main only, and what it imports is lost at the next pre-prod deploy. With `production`, a run that would apply a migration must first pass the release gate (below), so it is refused from a branch and from main until pre-prod is running the commit |
 | `deploy.yml` | for `preprod`: automatically after a passing push to main, and by hand on main (the only environment a manual run offers). For `production`: only when `release.yml` calls it | checks out the one commit it was given. For `production` only, first asks the release gate, before any file of that commit is run. For `preprod` only, replaces `election-atlas-preprod` with a copy of the live database (the tool's `seed` step), then applies the migrations that copy does not have (`migrate`). Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py`: the pages, the old address's redirect, the country list, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read from the environment's database in D1's own numbers (`backend/d1/rows_read.py`; the copy's read of the live database is not in them). For `preprod` only, it then sweeps every state page and every MP page of the deployment in a browser, whose requests to the host the sweep's plain client asks (`frontend/sweep/mp-pages.mjs`, above), and writes what the pages show to the job summary; a failed sweep fails the job, and the release gate then refuses the commit. It reads the live database and never writes it. Both run from main only; `preprod` takes only the commit the run was started on, and refuses to start without the Access service token its smoke check and sweep need |
@@ -586,7 +591,7 @@ cp -R <exported data dir>/. data/           # the library tests read the exporte
 npm --prefix frontend run test:lib
 CHROME_PATH=<chrome binary> npm --prefix frontend run test:smoke   # serves dist/
 CHROME_PATH=<chrome binary> npm --prefix frontend run test:sweep   # every state page and seat link of dist/, and the sweep's own tests
-CHROME_PATH=<chrome binary> npm --prefix frontend run probe:gate -- https://preprod.akshayprabhakant.com   # no token: which clients reach the sign-in gate from here?
+npm --prefix frontend run probe:gate -- https://preprod.akshayprabhakant.com   # no token: does the sweep's plain client reach the sign-in gate from here?
 
 # the Worker with the real site-shell, in local workerd (no account), over dist/
 SITE_THEMES_DIR=<site-themes checkout> npm --prefix frontend run test:shell

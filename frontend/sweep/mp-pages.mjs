@@ -106,8 +106,9 @@
 // When the host answers a page 401 or 403, or answers any request with a Cloudflare
 // challenge (`cf-mitigated: challenge`), the sweep stops and prints the request, what
 // it carried and who asked it, the answer's status and the headers that tell who
-// gave it, and the first 300 characters of what its body says. A challenged page is
-// not opened again to see whether it passes. No value of the service token is ever
+// gave it, and the first 300 characters of what its body says. From then on the plain
+// client sends nothing more, and what the pages still open ask for fails in the
+// browser. A challenged page is not opened again to see whether it passes. No value of the service token is ever
 // printed. The README's "The MP page sweep" says how to read them.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -295,7 +296,7 @@ export function answerLines({ status, headers, body }, secrets = []) {
 }
 
 /** A browser's response as an answer. `page`, when the response is a page's own document, is that page, whose text stands in for a body that cannot be read. */
-export async function answerOf(res, page = null) {
+async function answerOf(res, page = null) {
   const body = await res.text().catch(() => (page ? page.content().catch(() => null) : null));
   return { status: res.status(), headers: res.headers(), body };
 }
@@ -323,10 +324,17 @@ const refusalOf = async (run, res, page, own) => {
 /* Cloudflare says so itself when its answer is a challenge and not the host's. */
 const isChallenge = (headers) => headers['cf-mitigated'] === 'challenge';
 
-/* A challenged request as what stops the sweep: `refused` is its refusal lines, or a promise of them. Only the first is kept. */
-function challenged(run, url, status, refused) {
-  run.challenged ??= Promise.resolve(refused).then((lines) => new CannotRun(
-    `${url} answered ${status} with a Cloudflare challenge: the host challenged this client instead of answering it`, lines));
+/* Stop the sweep: nothing more is asked of the host, and every visit ends in this error. `details` may be a promise of them. Only the first is kept. */
+function stop(run, message, details = []) {
+  run.client?.close();
+  run.stopped ??= Promise.resolve(details).then((lines) => new CannotRun(message, lines));
+}
+
+/* Stop the sweep on an answer that refuses it: a page's own address answered 401 or 403, or any request answered with a challenge. */
+function stopRefused(run, { url, status, own }, lines) {
+  stop(run, own && REFUSED.includes(status)
+    ? `${url} answered ${status}: the host refused this client or its service token`
+    : `${url} answered ${status} with a Cloudflare challenge: the host challenged this client instead of answering it`, lines);
 }
 
 /* A request the plain client does not send, by its method and where it was going, without what is generated in the address. */
@@ -340,19 +348,21 @@ const withheldAs = ({ method, url }) => {
 
 /**
  * Make `page` a page as the sweep opens every one: its viewport and the user agent
- * it names itself by. With `through` ({ client, answered, withheld }: plain-client.mjs,
+ * it names itself by. With `through` ({ client, signal, answered, withheld }: plain-client.mjs,
  * `askThrough`), every request it makes to `origin` is asked by that plain client
  * and the browser is given no header of the gate's. Without, the browser asks the
- * host itself, with the gate's headers on requests to `origin` and to no other.
+ * host itself, with the gate's headers on requests to `origin` and to no other, and
+ * on none once `stopped()`: what the page asks for then is not sent.
  */
-export async function prepare(page, { origin, gate = {}, through = null }) {
+export async function prepare(page, { origin, gate = {}, through = null, stopped = () => false }) {
   await page.setViewport({ width: 1440, height: 900 });
   await page.setUserAgent(USER_AGENT);
   if (through) await askThrough(page, { origin, ...through });
   else if (Object.keys(gate).length) {
     await page.setRequestInterception(true);
     page.on('request', (req) => {
-      req.continue({ headers: headersFor(req.url(), req.headers(), origin, gate) }).catch(() => {});
+      if (stopped()) req.abort().catch(() => {});
+      else req.continue({ headers: headersFor(req.url(), req.headers(), origin, gate) }).catch(() => {});
     });
   }
 }
@@ -374,15 +384,18 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
     // had no answer for one when the browser's name for the failure does not say
     const asked = new Set();
     const whys = new Map();
+    const over = new AbortController();
     const through = run.client && {
       client: run.client,
+      signal: over.signal,
       answered: ({ method, url: address, id }, answer) => {
         asked.add(id);
         if (answer.failed === 'failed') whys.set(id, answer.why);
         // counted here, where the host's answer arrives: the page that asked may be closed by now, and would not say
         if (!answer.failed) run.requests.sent++;
         const given = answerFrom(answer);
-        if (isChallenge(given.headers)) challenged(run, address, given.status, refusal(run, { method, url: address, agent: USER_AGENT, own: address === url }, given));
+        const own = address === url;
+        if (isChallenge(given.headers)) stopRefused(run, { url: address, status: given.status, own }, refusal(run, { method, url: address, agent: USER_AGENT, own }, given));
       },
       withheld: (request) => {
         const what = withheldAs(request);
@@ -390,13 +403,14 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
       },
     };
     try {
-      await prepare(page, { origin: run.origin, gate: run.gate, through });
+      await prepare(page, { origin: run.origin, gate: run.gate, through, stopped: () => !!run.stopped });
       page.on('response', (r) => {
         const ours = r.url().startsWith(`${run.origin}/`);
         if (ours && r.fromCache()) run.requests.cached++;
         else if (ours && !run.client) run.requests.sent++;
         if (r.status() >= 400 && r.url().startsWith(run.origin + ATLAS)) failed.push(`${r.status()} ${r.url().slice(run.origin.length)}`);
-        if (ours && !run.client && isChallenge(r.headers())) challenged(run, r.url(), r.status(), refusalOf(run, r, page, r.url() === url));
+        const own = r.url() === url;
+        if (ours && !run.client && isChallenge(r.headers())) stopRefused(run, { url: r.url(), status: r.status(), own }, refusalOf(run, r, page, own));
         // nothing of the host's may reach a page but through the plain client
         if (ours && run.client && !r.fromCache() && !asked.has(r.request().id)) failed.push(`asked by the browser itself, not the plain client: ${r.url().slice(run.origin.length)}`);
       });
@@ -408,13 +422,11 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
       const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: run.timeout });
       const landed = new URL(page.url());
       if (landed.origin !== run.origin) {
-        throw new CannotRun(`${url} was redirected to ${landed.origin}: the sign-in gate did not let the request through `
+        stop(run, `${url} was redirected to ${landed.origin}: the sign-in gate did not let the request through `
           + '(the service token is not set, is wrong, or is not admitted by the app\'s Service Auth policy)');
       }
-      if (res && REFUSED.includes(res.status())) {
-        throw new CannotRun(`${url} answered ${res.status()}: the host refused this client or its service token`,
-          await refusalOf(run, res, page, true));
-      }
+      if (res && REFUSED.includes(res.status())) stopRefused(run, { url, status: res.status(), own: true }, refusalOf(run, res, page, true));
+      if (run.stopped) throw await run.stopped;
       const isReady = await page.waitForSelector(ready, { timeout: run.timeout }).then(() => true, () => false);
       if (isReady && idle) await page.waitForNetworkIdle({ timeout: run.timeout }).catch(() => {});
       const shown = await page.evaluate(read, arg);
@@ -423,27 +435,28 @@ async function visit(run, url, ready, read, { arg, idle = false } = {}) {
       if (e instanceof CannotRun) throw e;
       last = { ready: false, status: 0, failed: [...failed], error: String(e?.message ?? e).split('\n')[0] };
     } finally {
+      over.abort();
       await page.close().catch(() => {});
     }
     // a challenge is the host refusing this client, whichever request met it: no page is opened again to see whether it passes
-    if (run.challenged) throw await run.challenged;
+    if (run.stopped) throw await run.stopped;
     if (run.client?.ended) throw new CannotRun(run.client.ended);
     if (last.ready && !last.failed.length) return last;
   }
   return last;
 }
 
-/** Run `task` over `items`, `n` at a time, keeping their order. The first error stops the rest. */
-async function pool(items, n, task) {
+/** Run `task` over `items`, `n` at a time, keeping their order. The first error stops the rest, and the plain client with them. */
+async function pool(run, items, n, task) {
   const out = new Array(items.length);
-  let next = 0, stop = null;
+  let next = 0, error = null;
   await Promise.all(Array.from({ length: Math.max(1, Math.min(n, items.length)) }, async () => {
-    while (!stop && next < items.length) {
+    while (!error && next < items.length) {
       const i = next++;
-      try { out[i] = await task(items[i], i); } catch (e) { stop = e; }
+      try { out[i] = await task(items[i], i); } catch (e) { error ??= e; run.client?.close(); }
     }
   }));
-  if (stop) throw stop;
+  if (error) throw error;
   return out;
 }
 
@@ -480,12 +493,12 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
     throw new CannotRun(`the plain client, which asks the host for the browser, could not be started: ${e.message}. With --direct the browser asks the host itself`);
   });
   const context = await browser.createBrowserContext();
-  const run = { origin, context, gate, client, timeout, requests: { sent: 0, cached: 0 }, withheld: new Map(), challenged: null };
+  const run = { origin, context, gate, client, timeout, requests: { sent: 0, cached: 0 }, withheld: new Map(), stopped: null };
   const started = Date.now();
   try {
     // 2. the state pages, and the seat links each gives
     log(`state pages: ${expected.length}`);
-    const statePages = await pool(expected, concurrency, async (e) => {
+    const statePages = await pool(run, expected, concurrency, async (e) => {
       const seen = await visit(run, pageURL('state', { s: e.S }), '#map-pc path.pc', readStatePage, { idle: true });
       const links = seen.links ?? [];
       const byCode = new Map(links.map((l) => [l.code, l]));
@@ -507,7 +520,7 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
     }));
     log(`seat links: ${linked.length}`);
     let done = 0;
-    const seats = await pool(linked, concurrency, async ({ e, s, href }) => {
+    const seats = await pool(run, linked, concurrency, async ({ e, s, href }) => {
       const seen = await visit(run, href, '.page[data-loaded]', readSeatPage, { arg: CLIP });
       const c = new URL(href).searchParams.get('c') ?? '';
       const where = `seat ${e.S} ${s.name} (${href.slice(origin.length)})`;
@@ -532,7 +545,7 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
       ...NAMED_PROBES.filter((p) => expected.some((e) => e.S === p.S)),
     ];
     log(`addresses that name no seat: ${probes.length}`);
-    const unknown = await pool(probes, concurrency, async ({ S, c }) => {
+    const unknown = await pool(run, probes, concurrency, async ({ S, c }) => {
       const i = expected.findIndex((x) => x.S === S);
       const e = expected[i];
       const seen = await visit(run, pageURL('mp', { s: S, c }), '.page[data-loaded]', readSeatPage, { arg: CLIP });
@@ -555,7 +568,7 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
     // 5. each renamed address, which must open the seat it was renamed to
     const olds = RENAMED_SEATS.filter((r) => expected.some((e) => e.S === r.state));
     log(`renamed addresses: ${olds.length}`);
-    const renamed = await pool(olds, concurrency, async ({ state: S, from, to }) => {
+    const renamed = await pool(run, olds, concurrency, async ({ state: S, from, to }) => {
       const i = expected.findIndex((x) => x.S === S);
       const where = `renamed address ${S} ${from}`;
       const link = [...statePages[i].byCode.values()].find((l) => new URL(l.href).searchParams.get('c') === to);
@@ -729,8 +742,8 @@ export function parseArgs(argv) {
   return opts;
 }
 
-/** The headless Chrome both the sweep and the gate probe drive. */
-export async function launch(env) {
+/** The headless Chrome the sweep drives. */
+async function launch(env) {
   const chrome = env.CHROME_PATH ?? CHROME_PATHS.find(existsSync);
   if (!chrome) throw new CannotRun('set CHROME_PATH to a Chrome or Chromium binary');
   return puppeteer.launch({ executablePath: chrome, headless: true, args: ['--no-sandbox'] });

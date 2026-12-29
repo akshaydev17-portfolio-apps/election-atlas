@@ -670,8 +670,8 @@ class TheServiceToken(unittest.TestCase):
 
 class APullRequestAsksTheGateWithNoToken(unittest.TestCase):
     """A pull request that changes the sweep or a workflow prints what a GitHub runner is
-    answered with no token: which clients reach pre-prod's sign-in gate
-    (frontend/sweep/gate-probe.mjs), and a few states of the live public site swept by the
+    answered with no token: whether the sweep's plain client reaches pre-prod's sign-in
+    gate (frontend/sweep/gate-probe.mjs), and a few states of the live public site swept by the
     plain client and then by the browser itself. It is information: it fails no pull
     request and no step waits on it. It is handed no secret and its job runs in no GitHub
     environment, so a pull request never holds the service token and never makes a
@@ -693,11 +693,11 @@ class APullRequestAsksTheGateWithNoToken(unittest.TestCase):
     def test_it_fails_no_pull_request_and_no_step_waits_on_it(self):
         job, step = self.probe()
         self.assertIs(step['continue-on-error'], True)
-        self.assertIn('timeout-minutes', step)
+        self.assertEqual(step['timeout-minutes'], 15)
         self.assertIs(job['steps'][-1], step)
 
     def asked(self, changed):
-        """The commands npm is given when the step runs on the merge of a pull request that changes the file `changed`."""
+        """What the step prints, the commands npm is given among it, when it runs on the merge of a pull request that changes the file `changed`."""
         job, step = self.probe()
         with tempfile.TemporaryDirectory() as tmp:
             repo, stubs = Path(tmp) / 'repo', Path(tmp) / 'bin'
@@ -723,20 +723,25 @@ class APullRequestAsksTheGateWithNoToken(unittest.TestCase):
             done = run_step(job, step, {'PATH': f"{stubs}:{os.environ['PATH']}", 'GITHUB_STEP_SUMMARY': '/summary.md'},
                             repo / step['working-directory'])
             self.assertEqual(done.returncode, 0, done.stderr)
-            return [line for line in done.stdout.splitlines() if line.startswith('npm ')]
+            return done.stdout.splitlines()
 
     def test_it_asks_when_the_pull_request_changes_the_sweep_or_a_workflow_and_not_otherwise(self):
         domain = jobs('deploy.yml')['deploy']['env']['DOMAIN']
         live = f'npm run sweep -- https://{domain} --states IN-GA,IN-UP,IN-TN,IN-DL'
         for changed in ('frontend/sweep/mp-pages.mjs', '.github/workflows/ci.yml'):
             with self.subTest(changed):
-                self.assertEqual(self.asked(changed), [
+                printed = self.asked(changed)
+                self.assertEqual([line for line in printed if line.startswith('npm ')], [
                     f'npm run probe:gate -- https://preprod.{domain} --more 1000 --summary /summary.md',
                     # the live site, which is public: as a deploy sweeps, and then with the browser asking the host itself
                     f'{live} --summary /summary.md',
                     f'{live} --direct --summary /summary.md',
                 ])
-        self.assertEqual(self.asked('frontend/lib/mp.ts'), [])
+                # between the probe and the two sweeps, the step says what it now reads, and how
+                self.assertEqual([line.startswith('npm ') for line in printed], [True, False, True, True])
+                for words in ('public pages of the live site', "four states' pages", f'https://{domain}', 'twice', 'the plain client asking', 'the browser asking'):
+                    self.assertIn(words, printed[1])
+        self.assertEqual([line for line in self.asked('frontend/lib/mp.ts') if line.startswith('npm ') or domain in line], [])
 
     def test_a_command_that_fails_does_not_stop_the_ones_after_it(self):
         job, step = self.probe()
@@ -751,7 +756,7 @@ class APullRequestAsksTheGateWithNoToken(unittest.TestCase):
             (stubs / 'git').chmod(0o755)
             done = run_step(job, step, {'PATH': f"{stubs}:{os.environ['PATH']}", 'GITHUB_STEP_SUMMARY': '/summary.md'},
                             repo / step['working-directory'])
-        self.assertEqual((done.returncode, done.stdout.splitlines()), (0, ['npm probe:gate', 'npm sweep', 'npm sweep']), done.stderr)
+        self.assertEqual((done.returncode, [line for line in done.stdout.splitlines() if line.startswith('npm ')]), (0, ['npm probe:gate', 'npm sweep', 'npm sweep']), done.stderr)
 
 
 class TheSweepDecidesWhetherAPreProdDeploySucceeded(unittest.TestCase):

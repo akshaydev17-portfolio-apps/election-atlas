@@ -26,7 +26,9 @@ answered, in the order the answers arrive, with one of
 It only reads: a method other than GET or HEAD is answered `failed`, and so is an
 address that is not of `origin`, so the headers it carries cannot leave the host.
 No redirect is followed: a redirect is an answer, and whoever asked decides where
-to go next. Nothing is asked twice. It ends when its input ends.
+to go next. Nothing is asked twice. Whoever starts it gives it no more requests at a time
+than it has workers, and keeps the rest, so that none is left here to be sent after
+they have stopped. It ends when its input ends, or when it is killed.
 """
 import base64
 import http.client

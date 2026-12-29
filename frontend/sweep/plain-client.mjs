@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 const SCRIPT = fileURLToPath(new URL('./plain-client.py', import.meta.url));
 /** The methods the plain client asks with. */
 export const READS = ['GET', 'HEAD'];
-/** How many requests the plain client has on the way at once; the rest wait their turn. */
+/** How many requests the plain client has on the way at once; the rest wait their turn here, unsent, where they can still be called off. */
 export const AT_ONCE = 8;
 /* Why a request got no answer, in plain-client.py's words, as Chrome names a failed request (Network.ErrorReason). */
 const ERROR_REASONS = { refused: 'ConnectionRefused', reset: 'ConnectionReset', closed: 'ConnectionClosed', timeout: 'TimedOut', name: 'NameNotResolved', failed: 'Failed' };
@@ -37,6 +37,8 @@ const originOf = (url) => {
 /** plain-client.py, started for one origin. */
 export class PlainClient {
   #child;
+  #gone;
+  #queue = [];
   #waiting = new Map();
   #next = 0;
   #stderr = '';
@@ -60,14 +62,18 @@ export class PlainClient {
     });
     child.stderr.setEncoding('utf8').on('data', (text) => { client.#stderr = (client.#stderr + text).slice(-STDERR_KEPT); });
     createInterface({ input: child.stdout }).on('line', (line) => {
+      if (client.ended) return; // the last line of a client that was closed can be cut short
       const { id, ...answer } = JSON.parse(line);
       client.#waiting.get(id)?.(answer);
       client.#waiting.delete(id);
+      // after whoever asked has read this answer: it may be the one that ends the client
+      setImmediate(() => client.#send());
     });
-    child.once('close', (code) => {
-      client.ended = `the plain client ended (exit ${code})${client.#stderr.trim() ? `: ${client.#stderr.trim().split('\n').at(-1)}` : ''}`;
-      for (const answer of client.#waiting.values()) answer({ failed: 'failed', why: client.ended });
-      client.#waiting.clear();
+    client.#gone = new Promise((gone) => {
+      child.once('close', (code) => {
+        client.#end(`the plain client ended (exit ${code})${client.#stderr.trim() ? `: ${client.#stderr.trim().split('\n').at(-1)}` : ''}`);
+        gone();
+      });
     });
     child.stdin.on('error', () => {}); // a client that has ended says so through `ended`
     child.stdin.write(`${JSON.stringify({ origin, headers, timeout: timeout / 1000, workers: AT_ONCE })}\n`);
@@ -77,24 +83,44 @@ export class PlainClient {
   /**
    * Ask `url` with `method`. Resolves, and never rejects, with the host's answer,
    * { status, reason, headers: [[name, value]], body } (the body in base64), or with
-   * { failed, why } when there was none.
+   * { failed, why } when there was none. A request whose `signal` is aborted before
+   * its turn comes is never sent.
    */
-  ask(method, url) {
+  ask(method, url, { signal } = {}) {
     this.asked++;
     if (this.ended) return Promise.resolve({ failed: 'failed', why: this.ended });
     return new Promise((answer) => {
-      const id = ++this.#next;
-      this.#waiting.set(id, answer);
-      this.#child.stdin.write(`${JSON.stringify({ id, method, url })}\n`);
+      this.#queue.push({ method, url, signal, answer });
+      this.#send();
     });
   }
 
-  /** End the client; what it was still asked is answered as failed. */
-  async close() {
-    if (this.ended) return;
-    const closed = new Promise((done) => { this.#child.once('close', done); });
-    this.#child.stdin.end();
-    await closed;
+  #send() {
+    while (this.#queue.length && this.#waiting.size < AT_ONCE) {
+      const { method, url, signal, answer } = this.#queue.shift();
+      if (signal?.aborted) { answer({ failed: 'failed', why: 'called off before it was sent' }); continue; }
+      const id = ++this.#next;
+      this.#waiting.set(id, answer);
+      this.#child.stdin.write(`${JSON.stringify({ id, method, url })}\n`);
+    }
+  }
+
+  #end(why) {
+    this.ended ??= why;
+    for (const answer of [...this.#waiting.values(), ...this.#queue.map((q) => q.answer)]) answer({ failed: 'failed', why: this.ended });
+    this.#waiting.clear();
+    this.#queue = [];
+  }
+
+  /**
+   * End the client, at once: from this call on it sends nothing more, and what it was
+   * still asked, on the way or not yet sent, is answered as failed. Resolves when its
+   * process is gone.
+   */
+  close() {
+    this.#end('the plain client was closed');
+    this.#child.kill();
+    return this.#gone;
   }
 }
 
@@ -113,8 +139,10 @@ export function answerFrom(answer) {
  *   answered({ method, url, id }, answer)  each request the client was given and what came of it;
  *                                          `id` is the browser's own id for the request
  *   withheld({ method, url })              each request that was not a read, and so was not sent
+ *   signal                                 aborted when the page is done with: what it asked and
+ *                                          is not yet sent is then never sent
  */
-export async function askThrough(page, { origin, client, answered = () => {}, withheld = () => {} }) {
+export async function askThrough(page, { origin, client, signal, answered = () => {}, withheld = () => {} }) {
   const cdp = await page.createCDPSession();
   // the page may be gone by the time its answer arrives: there is then nobody to tell
   const tell = (method, params) => cdp.send(method, params).catch(() => {});
@@ -126,7 +154,7 @@ export async function askThrough(page, { origin, client, answered = () => {}, wi
       await tell('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
       return;
     }
-    const answer = await client.ask(method, url);
+    const answer = await client.ask(method, url, { signal });
     answered({ method, url, id: networkId }, answer);
     if (answer.failed) { await tell('Fetch.failRequest', { requestId, errorReason: ERROR_REASONS[answer.failed] ?? 'Failed' }); return; }
     await cdp.send('Fetch.fulfillRequest', {

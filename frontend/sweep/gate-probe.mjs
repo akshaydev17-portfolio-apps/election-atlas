@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Which clients reach a host's sign-in gate from here, asked with no token?
+// Does the sweep's plain client reach a host's sign-in gate from here, asked with no token?
 //
 //   npm --prefix frontend run probe:gate -- https://preprod.akshayprabhakant.com
 //   npm --prefix frontend run probe:gate -- https://preprod.akshayprabhakant.com --more 1000 --summary "$GITHUB_STEP_SUMMARY"
@@ -8,44 +8,37 @@
 //
 //   <base>             the gated host's origin
 //   --summary <file>   append the result, as Markdown, to this file
-//   --more <n>         then ask the same page <n> more times as the plain client, as
-//                      fast as a sweep asks (8 requests at a time), and count the answers
-//   CHROME_PATH        a Chrome or Chromium binary (default: the usual install paths)
+//   --more <n>         then ask the same page <n> more times, as fast as a sweep asks
+//                      (8 requests at a time), and count the answers
 //
-// It needs no service token and is given none, so a pull request's job can run it:
-// it asks one page of the atlas (the first state page, the address the sweep opens
-// first) once as each of three clients and reads only the host's first answer.
-//
-//   1. the sweep's plain client (plain-client.py: Python's urllib, as backend/smoke.py
-//      and tools/check_provenance.py ask), which asks the host for every page of a
-//      deploy's sweep;
-//   2. the contrast: a plain request by Node's fetch under the same name, which was
-//      challenged from a GitHub runner on 2026-12-29 (README, "The MP page sweep");
-//   3. the browser asking the host itself, as the sweep does with --direct.
+// It needs no service token and is given none, so a pull request's job can run it, and
+// it needs no browser. It asks one page of the atlas (the first state page, the
+// address the sweep opens first) once, as the plain client that asks the host for
+// every page of a deploy's sweep (plain-client.py: Python's urllib, as
+// backend/smoke.py and tools/check_provenance.py ask).
 //
 // A host behind Cloudflare Access redirects a request with no token to its sign-in
 // page, so a client that gets the redirect reached the gate. A 401 or 403 that is not
-// Access's own, or a challenge page, was given before it. For each client it prints
-// the verdict and the answer's status and headers, and what the body says unless the
-// client reached the gate; then what the plain client's answer means for a deploy's
-// sweep (CLOSING below).
+// Access's own, or a challenge page, was given before it. It prints the verdict and
+// the answer's status and headers, and what the body says unless the client reached
+// the gate; then what that means for a deploy's sweep (CLOSING below).
 //
 // One request let through says little about the eleven thousand of a whole sweep.
-// With --more the plain client asks again that many times at a sweep's pace, still
-// with no token, so each request ends at the gate's redirect and none reaches the
-// Worker; the probe prints how many reached the gate and the first answer that did
-// not. The verdict is then "refused" if any was.
+// With --more the client asks again that many times at a sweep's pace, still with no
+// token, so each request ends at the gate's redirect and none reaches the Worker; the
+// probe prints how many reached the gate and the first answer that did not. The
+// verdict is then "refused" if any was.
 //
 // It is informational: it exits 0 whatever the answers were, and 2 when it could not
-// run (bad arguments, no browser, no Python). It cannot show what the gate makes of
-// the service token, nor what the host answers the pages a sweep asks for behind
-// the gate: only a pre-prod deploy has the token.
+// run (bad arguments, no Python). It cannot show what the gate makes of the service
+// token, nor what the host answers the pages a sweep asks for behind the gate: only a
+// pre-prod deploy has the token.
 // It sends GET requests to the base URL's own origin only: the redirect to the
 // sign-in page is read and not followed.
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ATLAS, CannotRun, REFUSED, USER_AGENT, answerLines, answerOf, cannotRunText, expectedStates, fenced, launch, leadsTo, prepare } from './mp-pages.mjs';
+import { ATLAS, CannotRun, REFUSED, USER_AGENT, answerLines, cannotRunText, expectedStates, fenced, leadsTo } from './mp-pages.mjs';
 import { AT_ONCE, PlainClient, answerFrom } from './plain-client.mjs';
 
 const VERDICTS = {
@@ -88,67 +81,18 @@ async function askedByPlainClient(url, timeout, more) {
   }
 }
 
-/* One GET of `url` by Node's fetch, following no redirect: the answer, or status 0 and why there was none. */
-async function askedByFetch(url, timeout) {
-  try {
-    const res = await fetch(url, { headers: { 'user-agent': USER_AGENT }, redirect: 'manual', signal: AbortSignal.timeout(timeout) });
-    return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() };
-  } catch (e) {
-    return { status: 0, headers: {}, body: String(e?.cause?.message ?? e?.message ?? e) };
-  }
-}
-
-/*
- * The host's first answer to `url` asked by a page of `browser`, made ready as the
- * sweep makes one with --direct, and the user agent the page asked with. A request
- * to any other origin, the sign-in page a redirect leads to included, is not sent.
- * The first answer is the host's because the page names itself: under Chrome's own
- * user agent Chrome can ask an address twice (an answer carrying `critical-ch`), and
- * the first thing reported is then Chrome's own restart, a 307, not the host's answer.
- */
-async function askedByBrowser(browser, url, timeout) {
-  const origin = new URL(url).origin;
-  const context = await browser.createBrowserContext();
-  try {
-    const page = await context.newPage();
-    await prepare(page, { origin });
-    const agent = await page.evaluate(() => navigator.userAgent);
-    await page.setRequestInterception(true);
-    page.on('request', (req) => {
-      let same = false;
-      try { same = new URL(req.url()).origin === origin; } catch { /* not a URL of the host's */ }
-      (same ? req.continue() : req.abort()).catch(() => {});
-    });
-    const answered = new Promise((done) => { page.on('response', (r) => { if (r.url() === url) done(r); }); });
-    // the navigation ends in an error when the redirect's next hop is not sent: the answer wanted has arrived by then
-    const went = page.goto(url, { waitUntil: 'domcontentloaded', timeout }).then(() => null, (e) => e);
-    const res = await Promise.race([answered, went.then((e) => new Promise((done) => { setTimeout(() => done(e ?? new Error('no answer to the page\'s own address')), 500); }))]);
-    if (res instanceof Error) return { agent, answer: { status: 0, headers: {}, body: String(res.message).split('\n')[0] } };
-    const redirect = res.status() >= 300 && res.status() < 400;
-    return { agent, answer: redirect ? { status: res.status(), headers: res.headers(), body: '' } : await answerOf(res, page) };
-  } finally {
-    await context.close().catch(() => {});
-  }
-}
-
 /**
- * Ask the first state page of the atlas at `base` as each client, with no token,
- * and then `more` times again as the plain client.
- * Returns { url, clients: [{ key, name, agent, answer, verdict }], again, found }:
- * `again` is what the further requests were answered (askedByPlainClient), and
- * `found` the plain client's verdict, the one a deploy's sweep depends on:
- * "refused" when any of its requests was refused before the gate.
+ * Ask the first state page of the atlas at `base` as the sweep's plain client, with
+ * no token, and then `more` times again.
+ * Returns { url, agent, answer, verdict, again, found }: `again` is what the further
+ * requests were answered (askedByPlainClient), and `found` the verdict over all of
+ * them: "refused" when any was refused before the gate.
  */
-export async function probe({ base, browser, timeout = 30000, more = 0, dataDir }) {
-  const origin = new URL(base).origin;
-  const url = `${origin}${ATLAS}state/?${new URLSearchParams({ s: expectedStates(dataDir)[0].S })}`;
+export async function probe({ base, timeout = 30000, more = 0, dataDir }) {
+  const url = `${new URL(base).origin}${ATLAS}state/?${new URLSearchParams({ s: expectedStates(dataDir)[0].S })}`;
   const { answer, again } = await askedByPlainClient(url, timeout, more);
-  const clients = [
-    { key: 'plain', name: 'the sweep\'s plain client (Python\'s urllib)', agent: USER_AGENT, answer },
-    { key: 'fetch', name: 'a plain request by Node\'s fetch', agent: USER_AGENT, answer: await askedByFetch(url, timeout) },
-    { key: 'browser', name: 'the browser asking the host itself (--direct)', ...await askedByBrowser(browser, url, timeout) },
-  ].map((c) => ({ ...c, verdict: passage(c.answer) }));
-  return { url, clients, again, found: again?.verdicts.refused ? 'refused' : clients[0].verdict };
+  const verdict = passage(answer);
+  return { url, agent: USER_AGENT, answer, verdict, again, found: again?.verdicts.refused ? 'refused' : verdict };
 }
 
 const CLOSING = {
@@ -166,15 +110,15 @@ const againLines = ({ asked, ms, verdicts, first }) => [
 ];
 
 const blocks = (result) => [
-  ...result.clients.map((c) => [
-    `${c.name} (user-agent "${c.agent}")`,
-    `  ${'verdict'.padEnd(14)} ${VERDICTS[c.verdict]}`,
-    ...answerLines(c.answer).filter((l) => c.verdict !== 'gate' || l.startsWith('answered')).map((l) => `  ${l}`),
-  ]),
+  [
+    `the sweep's plain client (Python's urllib) (user-agent "${result.agent}")`,
+    `  ${'verdict'.padEnd(14)} ${VERDICTS[result.verdict]}`,
+    ...answerLines(result.answer).filter((l) => result.verdict !== 'gate' || l.startsWith('answered')).map((l) => `  ${l}`),
+  ],
   ...(result.again ? [againLines(result.again)] : []),
 ];
 
-/** The printed result: each client's verdict and answer, then what the plain client's means. */
+/** The printed result: the verdict and the answer, what the further requests were answered, then what it means. */
 export function report(result) {
   return [`gate probe: ${result.url}, asked with no service token`, '', ...blocks(result).flatMap((b) => [...b, '']), CLOSING[result.found]].join('\n');
 }
@@ -214,15 +158,10 @@ export function parseArgs(argv) {
 
 async function main(argv, env) {
   const opts = parseArgs(argv);
-  const browser = await launch(env);
-  try {
-    const result = await probe({ base: opts.base, browser, more: opts.more });
-    // under `npm --prefix frontend run`, the directory the command was typed in is INIT_CWD
-    if (opts.summary) appendFileSync(resolve(env.INIT_CWD ?? process.cwd(), opts.summary), summary(result));
-    console.log(report(result));
-  } finally {
-    await browser.close();
-  }
+  const result = await probe({ base: opts.base, more: opts.more });
+  // under `npm --prefix frontend run`, the directory the command was typed in is INIT_CWD
+  if (opts.summary) appendFileSync(resolve(env.INIT_CWD ?? process.cwd(), opts.summary), summary(result));
+  console.log(report(result));
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
