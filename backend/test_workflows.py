@@ -23,6 +23,7 @@ Cloudflare, only a real run shows: see
 docs/adr/0001-pre-prod-twin-on-the-shared-pre-prod-host.md and
 docs/adr/0002-a-merge-deploys-to-pre-prod-only-a-release-promotes-the-commit.md.
 """
+import fnmatch
 import json
 import os
 import re
@@ -166,9 +167,12 @@ def named(name, step_name):
 
 
 def run_step(job, step, env, cwd):
-    """Runs a step's script the way a runner does (`bash -e`), with `env` for its variables."""
+    """Runs a step's script the way a runner does (`bash -e`), with `env` for its variables.
+
+    It is given no input. Left with the test's own, bash reads `~/.bashrc` whenever that input is
+    a socket (it takes itself for a remote shell), and a PATH set there goes in front of a test's stubs."""
     base = {'PATH': os.environ['PATH'], 'HOME': os.environ.get('HOME', '')}
-    return subprocess.run(['bash', '-e', '-c', step['run']], env={**base, **env}, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(['bash', '-e', '-c', step['run']], env={**base, **env}, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
 
 
 def workdir(job, step):
@@ -412,13 +416,54 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
         access = jobs('deploy.yml')['deploy']['steps'][at('check-access')]
         self.assertEqual((access['if'], access['with']['env']), ("env.ENVIRONMENT == 'preprod'", 'preprod'))
 
-    def test_the_tools_actions_are_taken_at_v1(self):
+    def test_the_tools_actions_are_taken_at_one_exact_version(self):
+        self.assertEqual(sorted(path.name for path in WORKFLOWS.iterdir()), sorted(ALL), 'a workflow this test does not read')
+        versions = []
         for name in ALL:
             for _, _, step in steps(name):
                 uses = step.get('uses', '')
                 if uses.startswith('akshaydev17-portfolio-apps/'):
+                    versions.append(uses.rpartition('@')[2])
                     with self.subTest(workflow=name, uses=uses):
-                        self.assertRegex(uses, '^' + re.escape(TOOL) + r'(release-gate|check-env|check-access|seed|migrate|verify-deploy)@v1$')
+                        # Three numbers: a moving tag (`v1`), a branch and a bare sha are all refused.
+                        self.assertRegex(uses, '^' + re.escape(TOOL) + r'(release-gate|check-env|check-access|seed|migrate|verify-deploy)@v\d+\.\d+\.\d+$')
+        self.assertEqual(len(versions), 11)
+        self.assertEqual(len(set(versions)), 1, 'every line names the same version')
+
+    def test_dependabot_watches_the_actions_the_workflows_use(self):
+        config = yaml.safe_load((REPO / '.github' / 'dependabot.yml').read_text(encoding='utf-8'))
+        self.assertEqual(config['version'], 2)
+        # one block: a second for the same ecosystem and directory is not a configuration Dependabot takes
+        (block,) = config['updates']
+        self.assertEqual((block['package-ecosystem'], block['directory'], block['schedule']), ('github-actions', '/', {'interval': 'daily'}))
+        self.assertNotIn('ignore', block)
+        self.assertNotIn('allow', block)
+        (group,) = block['groups'].values()
+        self.assertEqual(sorted(group), ['exclude-patterns', 'patterns'], 'the group takes every kind of upgrade')
+
+        def grouped(name):
+            # Dependabot's rule: in the group when a pattern matches, unless an exclude-pattern does; `*` is any text
+            matches = lambda patterns: any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)
+            return matches(group['patterns']) and not matches(group['exclude-patterns'])
+        used = {step['uses'].rpartition('@')[0] for name in ALL for _, _, step in steps(name) if 'uses' in step and not step['uses'].startswith('./')}
+        tools = {uses for uses in used if uses.startswith(TOOL)}
+        self.assertEqual(len(tools), 6)
+        self.assertGreaterEqual(len(used - tools), 3)
+        cooldown = block['cooldown']
+        self.assertEqual(sorted(cooldown), ['default-days', 'exclude'])
+        # written out: a cooldown block without it was seen to leave no action any wait at all
+        self.assertEqual(cooldown['default-days'], 3)
+
+        def waits(name):
+            return not any(fnmatch.fnmatchcase(name, pattern) for pattern in cooldown['exclude'])
+        for uses in sorted(used):
+            owner, repo, *path = uses.split('/')
+            with self.subTest(uses):
+                self.assertEqual(waits(f'{owner}/{repo}'), uses not in tools, 'a new version of the tool, and of nothing else, is offered without the wait')
+            # Dependabot names an action by its repository; the name with the directory is held to the same answer
+            for name in (f'{owner}/{repo}', uses):
+                with self.subTest(name):
+                    self.assertEqual(grouped(name), uses not in tools, 'the tool alone stays out of the group, for a pull request of its own')
 
     def test_the_deploy_builds_tags_and_confirms_the_one_commit_it_was_given(self):
         job = jobs('deploy.yml')['deploy']

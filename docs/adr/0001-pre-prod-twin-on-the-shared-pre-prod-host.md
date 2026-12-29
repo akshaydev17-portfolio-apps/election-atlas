@@ -2,7 +2,9 @@
 
 Status: Accepted. Decision 6, the manual `production` run of `deploy.yml`, and the table "Which
 job touches which database" are superseded by [ADR 0002](0002-a-merge-deploys-to-pre-prod-only-a-release-promotes-the-commit.md)
-(2026-12-29): a merge now deploys to pre-prod only, and a release promotes the commit.
+(2026-12-29): a merge now deploys to pre-prod only, and a release promotes the commit. The tool's
+actions are no longer taken at the moving tag `v1`: [ADR 0003](0003-the-tools-actions-are-pinned-to-one-exact-version.md)
+(2026-12-29) pins them to one exact version.
 Date: 2026-12-28
 
 ## Context
@@ -18,7 +20,8 @@ on 2026-12-28:
 - each app's pre-prod Worker, database and bucket are the live names plus `-preprod`;
 - the shared parts (the names, the config check, the access check, the migration step) live in
   the `portfolio-app` tool in `akshaydev17-portfolio-apps/my-skills-package` and reach a workflow
-  as actions at `@v1`.
+  as actions. They were taken at the moving tag `v1` when this was written; ADR 0003
+  replaced that with one exact version.
 
 `site-themes` went first (its ADR 0001): the Worker `site-shell-preprod` holds the pre-prod
 hostname as a Custom Domain and composes every app's pre-prod pages, with a PRE-PROD ribbon.
@@ -202,7 +205,7 @@ such a check, not this one.
     once for its own export.
   - When a migration is pending the database is copied twice in one run, about 242,000 rows
     written (the same estimate, doubled), on every pre-prod deploy until the live database has
-    the migration. At `v1` the tool's `migrate`, for pre-prod, always copies the live database
+    the migration. At `v1.0.0` the tool's `migrate`, for pre-prod, always copies the live database
     first when a migration is pending (`migrateConfig` in
     `packages/portfolio-app/skills/portfolio-app/scripts/lib/data.mjs`), and the action has no
     input to turn that off, so it cannot reuse the copy `seed` just made. Both steps stay.
@@ -274,7 +277,7 @@ deployed.
 
 **Shown by tests that run in CI:**
 
-- `check-env` at `v1` accepts the config and refuses 18 variants of it, each with one thing
+- `check-env` at `v1.0.0` accepts the config and refuses 18 variants of it, each with one thing
   wrong: a top-level route; pre-prod routes left out, on the live host, site-wide, on another
   app's path, as a Custom Domain, or missing the old address; `workers_dev`, `preview_urls` or
   `triggers` left out or on; the live database id, database name, bucket or site-shell; a
