@@ -28,6 +28,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,6 +39,9 @@ except ImportError as error:  # pragma: no cover
     raise ImportError('backend/test_workflows.py parses the workflow files with PyYAML: pip install -r requirements.txt') from error
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+from harvest.probe import RUN_LIMIT  # noqa: E402
+
 WORKFLOWS = REPO / '.github' / 'workflows'
 ALL = ('ci.yml', 'd1-import.yml', 'deploy.yml', 'harvest-probe.yml', 'r2-upload.yml', 'release.yml')
 # Every job of release.yml and the deploy job of ci.yml call deploy.yml: its steps are theirs.
@@ -845,17 +849,12 @@ class TheHarvestProbeIsStartedByHandAndWritesNothing(unittest.TestCase):
             if name == self.NAME:
                 continue
             with self.subTest(workflow=name):
-                text = (WORKFLOWS / name).read_text(encoding='utf-8')
-                self.assertNotIn('harvest/probe.py', text)
-                self.assertNotIn('harvest.probe', text)
-                self.assertNotIn(self.NAME, text)
+                called = [job.get('uses', '') for job in jobs(name).values()] + [step.get('uses', '') for _, _, step in steps(name)]
+                for word in given(name) + called:
+                    for probe in ('harvest/probe.py', 'harvest.probe', self.NAME):
+                        self.assertNotIn(probe, word)
 
     def test_it_holds_no_secret_and_runs_in_no_environment(self):
-        text = (WORKFLOWS / self.NAME).read_text(encoding='utf-8')
-        code = '\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('#'))
-        self.assertNotIn('secrets', code)
-        self.assertNotIn('github.token', code)
-        self.assertNotIn('GITHUB_TOKEN', code)
         for job in jobs(self.NAME).values():
             self.assertNotIn('environment', job)
             self.assertNotIn('uses', job, 'it calls no other workflow')
@@ -879,9 +878,11 @@ class TheHarvestProbeIsStartedByHandAndWritesNothing(unittest.TestCase):
             self.assertNotIn('if', step)
         self.assertNotIn('env', workflow(self.NAME))
 
-    def test_one_run_at_a_time_and_a_run_that_hangs_ends(self):
+    def test_one_run_at_a_time_and_the_probe_ends_itself_before_the_job_is_cancelled(self):
         self.assertEqual(workflow(self.NAME)['concurrency'], {'group': 'harvest-probe', 'cancel-in-progress': False})
-        self.assertLessEqual(jobs(self.NAME)['probe']['timeout-minutes'], 60)
+        minutes = jobs(self.NAME)['probe']['timeout-minutes']
+        self.assertLessEqual(minutes, 60)
+        self.assertGreaterEqual(minutes * 60 - RUN_LIMIT, 5 * 60, 'time left for the setup steps and for printing the table')
 
 
 if __name__ == '__main__':

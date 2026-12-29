@@ -11,7 +11,10 @@ import contextlib
 import datetime as dt
 import io
 import json
+import os
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -48,7 +51,7 @@ def answers():
         'total': [{'listOfQuestions': [QUESTION], 'totalRecordSize': 35970, '_metadata': None}],
         'member questions': [{'listOfQuestions': [QUESTION, QUESTION], 'totalRecordSize': 2, '_metadata': None}],
         '/api_ls/member/getMemberAttendanceDateWise': [{'mpsno': n, 'memberName': 'Madeup', 'attendanceStatus': mark, 'division': 1}
-                                                       for n, mark in ((31, 'S'), (40, 'NS'), (77, 'S'))],
+                                                       for n, mark in ((31, 'NR'), (40, 'S'), (77, 'S*'))],
         FUND + 'getStateData': [{'STATE_NAME': 'First State', 'STATE_ID': 35}, {'STATE_NAME': 'Second', 'STATE_ID': 2}],
         FUND + 'getConstituencyData': [{'ID': 1, 'CAPTION': 'FIRST SEAT'}, {'ID': 9, 'CAPTION': 'OTHER'}],
         FUND + 'getMpAndConstCombo': [{'ID': 3042276, 'CAPTION': 'MADE UP MEMBER'}],
@@ -110,8 +113,8 @@ class TheTwelveRequests(unittest.TestCase):
             ('GET', '/api_ls/member?lang=en&loksabha=18&page=1&size=600'),
             ('GET', '/api_rs/legislation/getBills?loksabha=18&billType=Private%20Member&page=1&size=500&locale=en&sortOn=billIntroducedDate&sortBy=desc'),
             ('GET', '/api_ls/question/qetFilteredQuestionsAns?loksabhaNo=18&pageNo=1&locale=en&pageSize=1'),
-            ('GET', '/api_ls/member/getMemberAttendanceDateWise?loksabha=18&session=9&dateOfAttendance=2026/12/24&locale=en'),
-            ('GET', '/api_ls/question/qetFilteredQuestionsAns?loksabhaNo=18&pageNo=1&locale=en&pageSize=500&memberCode=31&sessionNumber=9'),
+            ('GET', '/api_ls/member/getMemberAttendanceDateWise?loksabha=18&session=8&dateOfAttendance=2026/12/03&locale=en'),
+            ('GET', '/api_ls/question/qetFilteredQuestionsAns?loksabhaNo=18&pageNo=1&locale=en&pageSize=500&memberCode=40&sessionNumber=8'),
         ])
         self.assertEqual(fund, [
             ('POST', FUND + 'getStateData', '{}'),
@@ -152,15 +155,82 @@ class TheTwelveRequests(unittest.TestCase):
 
     def test_nothing_is_chosen_by_hand(self):
         rows = table(self.printed)
-        self.assertIn('Lok Sabha 18, 2 sessions, latest 9', rows[1][8])
-        self.assertIn('session 9, 2026-12-24: 3 rows (NS 1, S 2)', rows[5][8])     # the latest sitting day 3 days old
-        self.assertIn('member 31, session 9: 2 questions', rows[6][8])             # the lowest sitting number; 5 has died
-        self.assertIn('3 works, as the tile says', rows[12][8])
+        self.assertIn('Lok Sabha 18, 2 sessions, 2 begun; asking about session 8', rows[1][8])
+        self.assertIn('session 8, 2026-12-03: 3 rows (NR 1, S 1, S* 1)', rows[5][8])   # the last day of the session before the latest
+        self.assertIn('member 40, session 8: 2 rows, total 2', rows[6][8])             # the lowest that signed; 31 need not sign
+        self.assertIn('3 works, 3 different ids, the tile says 3', rows[12][8])
 
-    def test_the_register_day_may_lie_in_an_earlier_session(self):
-        passed, printed, requests = run(today=dt.date(2026, 12, 22))
+    def test_a_session_that_has_not_begun_is_not_counted_and_the_only_one_begun_is_used(self):
+        passed, printed, requests = run(today=dt.date(2026, 12, 21))
+        self.assertTrue(passed)
         self.assertIn('/api_ls/member/getMemberAttendanceDateWise?loksabha=18&session=8&dateOfAttendance=2026/12/03&locale=en', [r.path for r in requests])
-        self.assertIn('&memberCode=31&sessionNumber=9', requests[-1].path if requests[-1].host == '127.0.0.1' else [r.path for r in requests if 'memberCode' in r.path][0])
+
+    def test_without_a_register_the_lowest_sitting_number_is_asked_about(self):
+        passed, printed, requests = run(lambda bodies: bodies.update({'/api_ls/member/getMemberAttendanceDateWise': []}))
+        self.assertIn('memberCode=31&sessionNumber=8', [r.path for r in requests if 'memberCode' in r.path][0])
+
+    def test_it_leaves_no_file_behind(self):
+        before = os.getcwd()
+        with tempfile.TemporaryDirectory() as empty:
+            os.chdir(empty)
+            try:
+                run()
+                left = os.listdir(empty)
+            finally:
+                os.chdir(before)
+        self.assertEqual(left, [])
+
+
+class NothingPublishedYet(unittest.TestCase):
+    def test_an_empty_200_is_its_own_outcome_and_fails_nothing(self):
+        cases = (
+            ('/api_rs/legislation/getBills', {'records': []}, 3),
+            ('total', [], 4),
+            ('/api_ls/member/getMemberAttendanceDateWise', [], 5),
+            ('member questions', [], 6),
+            ('member questions', [{'listOfQuestions': [], 'totalRecordSize': 0}], 6),
+            (FUND + 'getTilesReportData', {'Total Works Recommended': json.dumps([{'Total_Amt': 0.0}])}, 12),
+        )
+        for path, body, number in cases:
+            with self.subTest(request=number, body=body):
+                passed, printed, requests = run(lambda bodies: bodies.update({path: body}))
+                row = table(printed)[number]
+                self.assertTrue(passed, printed)
+                self.assertEqual(len(requests), 12)
+                self.assertEqual((row[3], row[7]), ('200', 'none yet'))
+                self.assertIn('reached, nothing published for this yet', row[8])
+                self.assertIn('RESULT: PASSED. 11 of 12 answered 200 with the expected fields', printed)
+
+    def test_what_is_built_from_an_empty_answer_is_not_attempted_and_fails_nothing(self):
+        passed, printed, requests = run(lambda bodies: bodies.update({FUND + 'getConstituencyData': []}))
+        rows = table(printed)
+        self.assertTrue(passed, printed)
+        self.assertEqual([rows[n][3] for n in range(8, 13)], ['200'] + ['not attempted'] * 4)
+        self.assertIn('which had nothing published yet', rows[12][8])
+        self.assertIn('RESULT: PASSED. 7 of 12', printed)
+
+    def test_a_failure_beside_it_still_fails_the_run(self):
+        passed, printed, requests = run(lambda bodies: bodies.update({'total': [], FUND + 'getStateData': (403, {}, b'')}))
+        self.assertFalse(passed)
+        self.assertNotIn('request 4', printed.split('RESULT:')[1])
+
+
+class CountsAreNotes(unittest.TestCase):
+    def test_works_that_differ_from_the_tile_or_share_an_id_and_short_question_rows_pass(self):
+        def differ(bodies):
+            bodies[FUND + 'getTilesReportData'] = {'Total Works Recommended': json.dumps([WORK, WORK])}
+            bodies['member questions'][0]['totalRecordSize'] = 7
+        passed, printed, requests = run(differ)
+        self.assertTrue(passed, printed)
+        self.assertIn('2 works, 1 different ids, the tile says 3', table(printed)[12][8])
+        self.assertIn('2 rows, total 7', table(printed)[6][8])
+
+    def test_the_works_are_asked_for_when_the_tiles_failed(self):
+        passed, printed, requests = run(lambda bodies: bodies.update({FUND + 'getTilesData': (403, {}, b'')}))
+        rows = table(printed)
+        self.assertFalse(passed)
+        self.assertEqual((rows[10][3], rows[12][3], rows[12][7]), ('403', '200', 'yes'))
+        self.assertIn('no tile to compare', rows[12][8])
 
 
 class AHostThatDoesNotAnswerAsExpected(unittest.TestCase):
@@ -185,7 +255,7 @@ class AHostThatDoesNotAnswerAsExpected(unittest.TestCase):
     def test_requests_built_from_an_answer_that_did_not_come_are_not_sent_and_are_counted_as_failed(self):
         printed, requests, rows = self.failing(lambda bodies: bodies.update({'/api_ls/business/getAllLoksabhaAndSession': (403, {}, b'')}))
         self.assertEqual([r.path for r in requests if r.host == '127.0.0.1'], ['/api_ls/business/getAllLoksabhaAndSession?locale=en'])
-        self.assertEqual([rows[n][3] for n in range(2, 7)], ['not sent'] * 5)
+        self.assertEqual([rows[n][3] for n in range(2, 7)], ['not attempted'] * 5)
         self.assertIn('it is built from the answer to request 1', rows[2][8])
         self.assertIn('RESULT: FAILED. 6 of 12', printed)
 
@@ -210,19 +280,19 @@ class AHostThatDoesNotAnswerAsExpected(unittest.TestCase):
             bodies['/api_ls/business/getAllLoksabhaAndSession'] = answers()['/api_ls/business/getAllLoksabhaAndSession']
             bodies['/api_ls/member'] = answers()['/api_ls/member']
         printed, requests, rows = self.failing(refuse, failed_in_a_row=2)
-        self.assertEqual([rows[n][3] for n in range(1, 7)], ['200', '200', '404', '404', 'not sent', 'not sent'])
+        self.assertEqual([rows[n][3] for n in range(1, 7)], ['200', '200', '404', '404', 'not attempted', 'not attempted'])
         self.assertIn('2 requests in a row failed', rows[5][8])
         self.assertEqual(sum(1 for r in requests if r.host == '127.0.0.1'), 4)
 
     def test_a_200_without_the_fields_fails_and_names_the_field(self):
         cases = (
             ('/api_ls/member', lambda b: [row.pop('partyFname') for row in b['membersDtoList']], 2, 'members: a row lacks partyFname'),
-            ('/api_ls/member/getMemberAttendanceDateWise', lambda b: b.clear(), 5, 'an empty register for session 9, 2026-12-24'),
             ('total', lambda b: b[0].pop('totalRecordSize'), 4, 'no totalRecordSize'),
             (FUND + 'getTilesData', lambda b: b.pop('Works Sanctioned'), 10, 'no tile Works Sanctioned'),
             (FUND + 'getTilesData', lambda b: b.pop('Expenditure on Completed and On-going Works as on Date'), 10, 'no tile Expenditure…'),
             (FUND + 'getgraphdata', lambda b: b['drawPie1'].update(title='Other'), 11, 'no chart titled Development Fund'),
-            (FUND + 'getConstituencyData', lambda b: b.clear(), 8, 'seats: no rows'),
+            (FUND + 'getTilesReportData', lambda b: b.update({'Total Works Recommended': json.dumps([{'WORK_STAGE': 'x'}])}), 12,
+             'member row 3042276: works: a row lacks WORK_RECOMMENDATION_DTL_ID, WORK_DESCRIPTION'),
         )
         for path, damage, number, said in cases:
             printed, requests, rows = self.failing(lambda bodies: damage(bodies[path]))
@@ -230,21 +300,35 @@ class AHostThatDoesNotAnswerAsExpected(unittest.TestCase):
             self.assertIn(f'fields missing: {said}', rows[number][8])
             self.assertRegex(printed, rf'request {number} \([^)]+\): 200, fields NO - fields missing')
 
-    def test_works_that_do_not_match_the_tile_or_lack_a_field_fail(self):
-        def one_short(bodies):
-            bodies[FUND + 'getTilesReportData'] = {'Total Works Recommended': json.dumps([dict(WORK, WORK_RECOMMENDATION_DTL_ID=1)])}
-        self.assertIn('1 works where the tile says 3', self.failing(one_short)[2][12][8])
+    def test_a_host_that_asks_for_long_waits_does_not_keep_the_table_from_being_printed(self):
+        now = [0.0]
 
-        def no_id(bodies):
-            works = [{k: v for k, v in WORK.items() if k != 'WORK_RECOMMENDATION_DTL_ID'}] * 3
-            bodies[FUND + 'getTilesReportData'] = {'Total Works Recommended': json.dumps(works)}
-        self.assertIn('a row lacks WORK_RECOMMENDATION_DTL_ID', self.failing(no_id)[2][12][8])
+        def sleep(seconds):
+            now[0] += seconds
 
-    def test_a_member_with_no_works_passes_when_the_tile_says_none(self):
-        def none(bodies):
-            bodies[FUND + 'getTilesData']['Works Recommended'] = ['0', '0.00', '0.00 Crore']
-            bodies[FUND + 'getTilesReportData'] = {'Total Works Recommended': json.dumps([{'Total_Amt': 0.0}])}
-        self.assertTrue(run(none)[0])
+        def busy(bodies):
+            bodies['/api_ls/member'] = (503, {'Retry-After': '600'}, b'')
+        printed, requests, rows = self.failing(busy, sleep=sleep, clock=lambda: now[0], run_limit=probe.RUN_LIMIT)
+        self.assertLessEqual(now[0], probe.RUN_LIMIT)
+        self.assertEqual([rows[n][3] for n in range(1, 7)], ['200', '503'] + ['not attempted'] * 4)
+        self.assertIn("the run's limit of 2100 s leaves no time for it", rows[4][8])
+        self.assertRegex(printed.split('RESULT: FAILED.')[1], r'request 2 \(members\): 503')
+
+    def test_a_host_that_never_finishes_an_answer_does_not_either(self):
+        bodies, printed = answers(), []
+
+        def answer(request):
+            if request.path == '/cdn-cgi/trace':
+                return 200, {}, b'loc=US\n'
+            if request.host == 'localhost':
+                time.sleep(3)
+            return 200, {}, json.dumps(bodies[key(request)]).encode('latin-1')
+        with StandIn(answer) as host:
+            passed = probe.Probe(PoliteFetcher(gap=0, run_limit=1.5), sansad=host.url('', host='127.0.0.1'), fund=host.url('', host='localhost'),
+                                 trace=host.url('/cdn-cgi/trace'), today=TODAY, out=lambda line='': printed.append(line)).run()
+        rows = table('\n'.join(printed))
+        self.assertFalse(passed)
+        self.assertEqual([rows[n][3] for n in range(1, 13)], ['200'] * 6 + ['no answer'] + ['not attempted'] * 5)
 
     def test_a_page_where_json_is_expected_fails_and_shows_how_it_begins(self):
         printed, requests, rows = self.failing(lambda bodies: bodies.update({FUND + 'getStateData': (200, {'Content-Type': 'text/html'}, b'<html>Request Rejected</html>')}))
@@ -267,11 +351,6 @@ class TheCommand(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as said:
             self.assertEqual(probe.main(['--anything']), 2)
         self.assertIn('python3 harvest/probe.py', said.getvalue())
-
-    def test_it_opens_no_file_for_writing(self):
-        source = (REPO / 'harvest' / 'probe.py').read_text(encoding='utf-8')
-        for writer in ('open(', 'write_text', 'write_bytes', 'subprocess', 'os.environ', 'GITHUB_'):
-            self.assertNotIn(writer, source, writer)
 
 
 if __name__ == '__main__':

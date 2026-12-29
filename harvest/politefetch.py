@@ -12,13 +12,16 @@ The rules, which every request made through a fetcher keeps:
     for each other. A host is the name in the address, whatever the port.
   * Every request names the client honestly. The string is the one value
     `client_string` of harvest/config.json and is written nowhere else.
-  * A failed request is retried 3 times, 30, 60 and 120 seconds after the
-    failures, or later if the host sent `Retry-After`. Nothing else is sent to
-    that host while it waits. A request that still fails raises FetchFailed.
-  * Five requests in a row that fail this way stop the run for that host:
-    every later request to it raises HostStopped and nothing is sent. The same
-    happens at once when the host asks, with `Retry-After`, for a longer wait
-    than `longest_wait` seconds.
+  * A request that got no complete answer, or 408, 429 or 5xx, is retried 3
+    times, 30, 60 and 120 seconds after the failures, or later if the host sent
+    `Retry-After`. Nothing else is sent to that host while it waits. A request
+    that still fails raises FetchFailed.
+  * Five failed requests in a row stop the run for that host: every later
+    request to it raises HostStopped and nothing is sent.
+  * With a `run_limit`, the whole run ends that many seconds after the fetcher
+    was made. An answer still on its way then is given up, a retry that would
+    come later is not waited for (FetchFailed, with the status the host gave),
+    and a request that could only be sent later is not sent (HostStopped).
 
 What counts as failed: no complete answer (refused, timed out, cut short, a
 certificate this machine does not trust, a body over `max_bytes`), or a status
@@ -42,6 +45,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as NotInTime
 from pathlib import Path
 
 CONFIG = Path(__file__).resolve().parent / 'config.json'
@@ -49,9 +54,8 @@ CONFIG = Path(__file__).resolve().parent / 'config.json'
 GAP = 1.5
 RETRY_WAITS = (30, 60, 120)
 FAILED_IN_A_ROW = 5
-LONGEST_WAIT = 600
 TIMEOUT = 90
-MAX_BYTES = 64 * 1024 * 1024
+MAX_BYTES = 64 * 1024 * 1024   # a guard against an unexpectedly huge body
 RETRIED_STATUSES = (408, 429)
 
 
@@ -115,7 +119,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 class _Host:
     def __init__(self):
         self.lock = threading.Lock()
-        self.next_at = None
+        self.next_at = float('-inf')
         self.failed_in_a_row = 0
         self.stopped = None
 
@@ -138,31 +142,25 @@ def _retry_after(value, now):
 
 class PoliteFetcher:
     def __init__(self, client=None, gap=GAP, retry_waits=RETRY_WAITS, failed_in_a_row=FAILED_IN_A_ROW,
-                 longest_wait=LONGEST_WAIT, timeout=TIMEOUT, max_bytes=MAX_BYTES,
+                 run_limit=None, timeout=TIMEOUT, max_bytes=MAX_BYTES,
                  sleep=time.sleep, clock=time.monotonic, wall=time.time, log=None):
         self.client = client_string() if client is None else client
         self.gap = gap
         self.retry_waits = tuple(retry_waits)
         self.failed_in_a_row = failed_in_a_row
-        self.longest_wait = longest_wait
         self.timeout = timeout
         self.max_bytes = max_bytes
         self._sleep = sleep
         self._clock = clock
         self._wall = wall
         self._log = log or (lambda line: None)
+        self._limit = f'the run\'s limit of {run_limit} s'
+        self._ends = float('inf') if run_limit is None else clock() + run_limit
         self._hosts = {}
         self._hosts_lock = threading.Lock()
         self._opener = urllib.request.build_opener(_NoRedirect)
 
-    def stopped(self, url_or_host):
-        """Why the run has stopped for this host, or None while it has not."""
-        host = urllib.parse.urlsplit(url_or_host).hostname or url_or_host
-        with self._hosts_lock:
-            state = self._hosts.get(host.lower())
-        return state.stopped if state else None
-
-    def fetch(self, url, body=None, headers=None, method=None):
+    def fetch(self, url, body=None, headers=None):
         """One request, GET or, with a body, POST. Returns the 2xx Answer.
 
         Raises FetchFailed when the request failed, HostStopped when the run has
@@ -176,40 +174,58 @@ class PoliteFetcher:
         with state.lock:
             if state.stopped:
                 raise HostStopped(host, state.stopped)
-            failure = None
+            if max(state.next_at, self._clock()) >= self._ends:
+                raise HostStopped(host, f'{self._limit} leaves no time for it')
             for attempt in range(1, len(self.retry_waits) + 2):
-                if state.next_at is not None:
-                    wait = state.next_at - self._clock()
-                    if wait > 0:
-                        self._sleep(wait)
-                answer, reason, retry, seconds = self._once(url, body, headers, method, attempt)
-                state.next_at = self._clock() + self.gap
+                wait = state.next_at - self._clock()
+                if wait > 0:
+                    self._sleep(wait)
+                answer, reason, retry, seconds = self._once_in_time(url, body, headers, attempt)
+                now = self._clock()
+                state.next_at = now + self.gap
                 if reason is None:
                     state.failed_in_a_row = 0
                     return answer
-                failure = FetchFailed(host, url, reason, status=answer.status if answer else None,
-                                      answer=answer, attempts=attempt, seconds=seconds)
-                asked = _retry_after(answer.header('retry-after'), self._wall()) if answer else None
-                if asked is not None and asked > self.longest_wait:
-                    state.stopped = f'it asked for {asked:.0f} s before the next request, more than the {self.longest_wait} s a run waits'
-                    self._log(f'{host}: {reason}; {state.stopped}')
-                    raise failure
                 # What the host asked for is kept even when this request is not tried again.
-                state.next_at = max(state.next_at, self._clock() + (asked or 0))
+                asked = (_retry_after(answer.header('retry-after'), self._wall()) if answer else None) or 0
+                state.next_at = max(state.next_at, now + asked)
                 if not retry or attempt > len(self.retry_waits):
                     break
-                wait = max(self.retry_waits[attempt - 1], asked or 0)
-                self._log(f'{host}: {reason}; attempt {attempt + 1} of {len(self.retry_waits) + 1} in {wait:.0f} s')
-                state.next_at = max(state.next_at, self._clock() + wait)
+                again_at = max(state.next_at, now + self.retry_waits[attempt - 1])
+                if again_at >= self._ends:
+                    reason += f', and {self._limit} leaves no time to try again'
+                    break
+                state.next_at = again_at
+                self._log(f'{host}: {reason}; attempt {attempt + 1} of {len(self.retry_waits) + 1} in {again_at - now:.0f} s')
             state.failed_in_a_row += 1
             if state.failed_in_a_row >= self.failed_in_a_row:
-                state.stopped = f'{state.failed_in_a_row} requests in a row failed, the last with {failure.reason}'
+                state.stopped = f'{state.failed_in_a_row} requests in a row failed, the last with {reason}'
                 self._log(f'{host}: stopped for this run: {state.stopped}')
-            raise failure
+            raise FetchFailed(host, url, reason, status=answer.status if answer else None,
+                              answer=answer, attempts=attempt, seconds=seconds)
 
-    def _once(self, url, body, headers, method, attempt):
+    def _once_in_time(self, url, body, headers, attempt):
+        """`_once`, given up when the run ends: the socket's timeout starts again with every
+        byte, so on its own it does not bound a host that answers slowly."""
+        if self._ends == float('inf'):
+            return self._once(url, body, headers, attempt)
+        outcome = Future()
+
+        def work():
+            try:
+                outcome.set_result(self._once(url, body, headers, attempt))
+            except Exception as error:  # noqa: BLE001
+                outcome.set_exception(error)
+        started = self._clock()
+        threading.Thread(target=work, daemon=True).start()
+        try:
+            return outcome.result(timeout=max(0, self._ends - started))
+        except NotInTime:
+            return None, f'no complete answer within {self._limit}', False, self._clock() - started
+
+    def _once(self, url, body, headers, attempt):
         """One attempt: (answer or None, the failure in words or None, whether a second try may cure it, seconds taken)."""
-        request = urllib.request.Request(url, data=body, method=method or ('GET' if body is None else 'POST'))
+        request = urllib.request.Request(url, data=body, method='GET' if body is None else 'POST')
         for name, value in (headers or {}).items():
             request.add_header(name, value)
         request.add_header('User-Agent', self.client)

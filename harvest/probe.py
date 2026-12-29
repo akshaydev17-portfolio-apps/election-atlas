@@ -15,17 +15,27 @@ apart, named honestly), six to each host:
 For each it prints the status, the size, the time taken and whether the fields a
 Harvester reads are there; then one table of all twelve, the same rows in the
 same order on every run, so that runs on different days can be laid side by
-side. It exits 1 unless all twelve answered 200 with their fields, and says
-which host and which status. Before the twelve it asks Cloudflare's trace page
-which country the requests leave from; that thirteenth request decides nothing.
+side. A 200 with an empty list is shown as "reached, nothing published for this
+yet": it is an answer, and no failure. Fields are judged only where there are
+rows to judge, and counts are printed and decide nothing. It exits 1 when any
+of the twelve failed, answered without its fields or could not be sent because
+of such a failure, and says which host and which status. Before the twelve it
+asks Cloudflare's trace page which country the requests leave from; that
+thirteenth request decides nothing.
+
+The whole run ends within RUN_LIMIT seconds, whatever the hosts do: what could
+not be asked by then is "not attempted", the run fails, and the table is still
+printed before the job's own time limit.
 
 It reads only. It writes no file and keeps no answer. It prints counts and
 ids, never a member's name or any other field of a member's row.
 
-Nothing is chosen by hand: the Lok Sabha is the highest listed and the session
-its last; the sitting day is the latest one at least REGISTER_AGE_DAYS before
-today in India (a day's register is not out the same evening); the member is
-the sitting member with the lowest number; on the fund portal it is the first
+Nothing is chosen by hand: the Lok Sabha is the highest listed; the session is
+the one before the latest that has begun, so that its records have had time to
+appear (the latest, while there is only one), and the sitting day its last; the
+member is the lowest number that signed that day's register, since those who
+need not sign it are mostly ministers, who ask no questions (the lowest sitting
+number, when there is no register to read). On the fund portal it is the first
 state listed, its first seat and that seat's first member row. Three values the
 Harvester will read from the portal's own lists are written here instead,
 because those lists are not among the twelve: HOUSE, TERM and CHART.
@@ -52,8 +62,8 @@ FUND_CONTENT_TYPE = 'application/json; charset=utf-8'   # the portal answers 415
 HOUSE = 2                    # the portal's number for the Lok Sabha
 TERM = 7                     # the portal's id for the 18th Lok Sabha (its getTenureData)
 CHART = 'Development Fund'   # the first of the portal's four chart names (its getPieChartLabels)
-REGISTER_AGE_DAYS = 3
 TIMEOUT = 60
+RUN_LIMIT = 35 * 60          # seconds; harvest-probe.yml's timeout-minutes is longer
 INDIA = dt.timezone(dt.timedelta(hours=5, minutes=30))
 
 MEMBER_FIELDS = ('mpsno', 'firstName', 'lastName', 'partySname', 'partyFname', 'stateName', 'constName', 'status')
@@ -78,14 +88,20 @@ class Missing(Exception):
     """The answer is not shaped the way a Harvester reads it."""
 
 
+class NothingYet(Exception):
+    """The answer is a 200 with nothing in it: reached, and nothing published for this yet."""
+
+
 def need(condition, what):
     if not condition:
         raise Missing(what)
 
 
 def rows_with(rows, fields, what):
-    """`rows` is a list with at least one row, every row a dict with every one of `fields`."""
-    need(isinstance(rows, list) and rows, f'{what}: no rows')
+    """`rows` is a list, every row a dict with every one of `fields`. An empty list raises NothingYet."""
+    need(isinstance(rows, list), f'{what}: not a list')
+    if not rows:
+        raise NothingYet(f'{what}: no rows')
     for row in rows:
         need(isinstance(row, dict), f'{what}: a row is not an object')
         absent = [f for f in fields if f not in row]
@@ -112,19 +128,17 @@ def read_sessions(doc, today):
     sessions = rows_with(latest['sessions'], ('sessionNo', 'sessionPeriod', 'dates'), 'sessions')
     for session in sessions:
         need(whole(session['sessionNo']) is not None and isinstance(session['dates'], list), 'a session without a number or dates')
-    last = sessions[-1]
-    need(last['dates'], 'the latest session lists no dates')
     try:
-        sittings = [(day(d), whole(s['sessionNo'])) for s in sessions for d in s['dates']]
+        sat = [(sorted(d for d in map(day, s['dates']) if d < today), whole(s['sessionNo'])) for s in sessions]
     except (ValueError, AttributeError, TypeError) as error:
         raise Missing(f'a date that is not dd/mm/yyyy ({error})') from error
-    old_enough = [x for x in sittings if x[0] <= today - dt.timedelta(days=REGISTER_AGE_DAYS)]
-    need(old_enough, f'no sitting day {REGISTER_AGE_DAYS} days old in this Lok Sabha')
-    register_day, register_session = max(old_enough)
-    found = {'loksabha': whole(latest['loksabha']), 'session': whole(last['sessionNo']),
-             'register_day': register_day, 'register_session': register_session}
-    return (f'Lok Sabha {found["loksabha"]}, {len(sessions)} sessions, latest {found["session"]} '
-            f'({last["dates"][0]} to {last["dates"][-1]})'), found
+    begun = sorted(x for x in sat if x[0])
+    if not begun:
+        raise NothingYet(f'Lok Sabha {latest["loksabha"]} has not sat')
+    days, session = begun[-2:][0]
+    found = {'loksabha': whole(latest['loksabha']), 'session': session, 'register_day': days[-1]}
+    return (f'Lok Sabha {found["loksabha"]}, {len(sessions)} sessions, {len(begun)} begun; '
+            f'asking about session {session} and its sitting of {days[-1]:%Y-%m-%d}'), found
 
 
 def read_members(doc):
@@ -132,7 +146,7 @@ def read_members(doc):
     rows = rows_with(doc['membersDtoList'], MEMBER_FIELDS, 'members')
     sitting = [whole(row['mpsno']) for row in rows if row['status'] == 'Sitting']
     need(sitting and None not in sitting, 'no sitting member with a number')
-    return f'{len(rows)} rows, {len(sitting)} sitting', {'member': min(sitting)}
+    return f'{len(rows)} rows, {len(sitting)} sitting, the lowest number {min(sitting)}', {'member': min(sitting)}
 
 
 def read_bills(doc):
@@ -150,42 +164,40 @@ def questions(doc):
 
 def read_question_total(doc):
     total, rows = questions(doc)
-    need(total > 0, 'a total of 0')
-    rows_with(rows, QUESTION_FIELDS, 'questions')
+    rows_with(rows, QUESTION_FIELDS, f'a total of {total}')
     return f'total {total}', {}
 
 
 def read_register(doc, asked):
-    need(isinstance(doc, list), 'not a list')
-    need(doc, f'an empty register for {asked}')
-    rows = rows_with(doc, REGISTER_FIELDS, 'register')
+    rows = rows_with(doc, REGISTER_FIELDS, f'register, {asked}')
     marks = {}
     for row in rows:
         marks[row['attendanceStatus']] = marks.get(row['attendanceStatus'], 0) + 1
-    return f'{asked}: {len(rows)} rows ({", ".join(f"{k} {v}" for k, v in sorted(marks.items(), key=str))})', {}
+    signed = [whole(row['mpsno']) for row in rows if str(row['attendanceStatus']).startswith('S') and whole(row['mpsno']) is not None]
+    return (f'{asked}: {len(rows)} rows ({", ".join(f"{k} {v}" for k, v in sorted(marks.items(), key=str))})'
+            f'{f", the lowest number that signed {min(signed)}" if signed else ""}',
+            {'member': min(signed)} if signed else {})
 
 
 def read_member_questions(doc, asked):
     total, rows = questions(doc)
-    if rows:
-        rows_with(rows, QUESTION_FIELDS, 'questions')
-    need(len(rows) == min(total, 500), f'{len(rows)} rows for a total of {total}')
-    return f'{asked}: {total} questions', {}
+    rows_with(rows, QUESTION_FIELDS, f'{asked}: a total of {total}')
+    return f'{asked}: {len(rows)} rows, total {total}', {}
 
 
 def read_states(doc):
     rows = rows_with(doc, ('STATE_ID', 'STATE_NAME'), 'states')
-    return f'{len(rows)} states', {'state': rows[0]['STATE_ID']}
+    return f'{len(rows)} states, the first {rows[0]["STATE_ID"]}', {'state': rows[0]['STATE_ID']}
 
 
 def read_seats(doc, asked):
     rows = rows_with(doc, ('ID', 'CAPTION'), 'seats')
-    return f'{asked}: {len(rows)} seats', {'seat': rows[0]['ID']}
+    return f'{asked}: {len(rows)} seats, the first {rows[0]["ID"]}', {'seat': rows[0]['ID']}
 
 
 def read_member_rows(doc, asked):
     rows = rows_with(doc, ('ID', 'CAPTION'), 'member rows')
-    return f'{asked}: {len(rows)} member rows', {'fund_member': rows[0]['ID']}
+    return f'{asked}: {len(rows)} member rows, the first {rows[0]["ID"]}', {'fund_member': rows[0]['ID']}
 
 
 def read_tiles(doc, asked):
@@ -217,13 +229,12 @@ def read_works(doc, asked, tile_count):
         except ValueError as error:
             raise Missing('the report is not JSON') from error
     need(isinstance(report, list), 'the report is not a list')
-    works = [row for row in report if isinstance(row, dict) and 'WORK_DESCRIPTION' in row]
-    if works:
-        rows_with(works, WORK_FIELDS, 'works')
-        ids = [row['WORK_RECOMMENDATION_DTL_ID'] for row in works]
-        need(len(set(ids)) == len(ids), 'two works share an id')
-    need(len(works) == tile_count, f'{len(works)} works where the tile says {tile_count}')
-    return f'{asked}: {len(works)} works, as the tile says', {}
+    # the report's last row is no work: it holds the total amount alone
+    works = [row for row in report if not (isinstance(row, dict) and 'Total_Amt' in row and 'WORK_DESCRIPTION' not in row)]
+    rows_with(works, WORK_FIELDS, f'{asked}: works')
+    ids = {str(row['WORK_RECOMMENDATION_DTL_ID']) for row in works}
+    tile = 'no tile to compare' if tile_count is None else f'the tile says {tile_count}'
+    return f'{asked}: {len(works)} works, {len(ids)} different ids, {tile}', {}
 
 
 # ---- the run ----
@@ -233,7 +244,8 @@ class Result:
         self.number, self.host, self.what = number, host, what
         self.status = self.size = self.seconds = self.attempts = None
         self.sent = False
-        self.fields = None      # True, False, or None when there was no 200 answer to look in
+        self.fields = None      # True, False, or None when there were no rows to look in
+        self.nothing_yet = False    # reached and empty, or built from an answer that was
         self.note = ''
 
     @property
@@ -260,45 +272,51 @@ class Probe:
         return self.base[host].split('://', 1)[-1]
 
     def ask(self, number, path, read, body=None, needs=()):
-        """Request `number`: send it, look for its fields, print its line. True when it answered as expected."""
+        """Request `number`: send it, look for its fields, print its line."""
         result = self.results[number]
         lacking = [n for n in needs if not self.results[n].ok]
         if lacking:
-            result.note = f'not sent: it is built from the answer to request {", ".join(map(str, lacking))}'
+            result.nothing_yet = all(self.results[n].nothing_yet for n in lacking)
+            result.note = (f'it is built from the answer to request {", ".join(map(str, lacking))}'
+                           f'{", which had nothing published yet" if result.nothing_yet else ""}')
             self.line(result)
-            return False
+            return
         url = self.base[result.host] + (FUND_PATH + path if result.host == 'fund' else path)
         headers = {'Content-Type': FUND_CONTENT_TYPE} if result.host == 'fund' else {'Accept': 'application/json'}
         try:
             answer = self.fetcher.fetch(url, body=None if body is None else body.encode('utf-8'), headers=headers)
         except HostStopped as stopped:
-            result.note = f'not sent: {stopped.why}'
+            result.note = stopped.why
             self.line(result)
-            return False
+            return
         except FetchFailed as failed:
             result.sent, result.status, result.seconds, result.attempts = True, failed.status, failed.seconds, failed.attempts
             result.size = len(failed.answer.body) if failed.answer else None
             result.note = failed.reason + (f'; the answer begins {failed.answer.body[:80]!r}' if failed.answer and failed.answer.body else '')
             self.line(result)
-            return False
+            return
         result.sent, result.status, result.size = True, answer.status, len(answer.body)
         result.seconds, result.attempts = answer.seconds, answer.attempts
         if answer.status != 200:
             result.note = f'status {answer.status} where 200 is expected'
             self.line(result)
-            return False
+            return
         try:
             # sansad.in answers in UTF-8; the portal says ISO-8859-1 and means it
             doc = json.loads(answer.body.decode('utf-8' if result.host == 'sansad' else 'iso-8859-1'))
+            if doc == []:
+                raise NothingYet('an empty list')
             result.note, found = read(doc)
             result.fields = True
             self.found.update(found)
+        except NothingYet as empty:
+            result.nothing_yet = True
+            result.note = f'reached, nothing published for this yet ({empty})'
         except (ValueError, Missing) as error:
             result.fields = False
             result.note = (f'fields missing: {error}' if isinstance(error, Missing)
                            else f'not JSON ({answer.header("content-type")}); the answer begins {answer.body[:80]!r}')
         self.line(result)
-        return result.ok
 
     def line(self, result):
         self.say(f'#{result.number:<2} {self.host_name(result.host)}  {result.what}: {cells(result)[3]}'
@@ -314,9 +332,9 @@ class Probe:
         self.ask(4, f'/api_ls/question/qetFilteredQuestionsAns?loksabhaNo={f.get("loksabha")}&pageNo=1&locale=en&pageSize=1',
                  read_question_total, needs=(1,))
         when = f.get('register_day')
-        self.ask(5, f'/api_ls/member/getMemberAttendanceDateWise?loksabha={f.get("loksabha")}&session={f.get("register_session")}'
+        self.ask(5, f'/api_ls/member/getMemberAttendanceDateWise?loksabha={f.get("loksabha")}&session={f.get("session")}'
                     f'&dateOfAttendance={when:%Y/%m/%d}&locale=en' if when else '',
-                 lambda doc: read_register(doc, f'session {f["register_session"]}, {when:%Y-%m-%d}'), needs=(1,))
+                 lambda doc: read_register(doc, f'session {f["session"]}, {when:%Y-%m-%d}'), needs=(1,))
         self.ask(6, f'/api_ls/question/qetFilteredQuestionsAns?loksabhaNo={f.get("loksabha")}&pageNo=1&locale=en&pageSize=500'
                     f'&memberCode={f.get("member")}&sessionNumber={f.get("session")}',
                  lambda doc: read_member_questions(doc, f'member {f["member"]}, session {f["session"]}'), needs=(1, 2))
@@ -333,8 +351,8 @@ class Probe:
         self.ask(10, 'getTilesData', lambda doc: read_tiles(doc, who),
                  body=json.dumps({'uname': combo}, separators=(',', ':')), needs=(9,))
         self.ask(11, 'getgraphdata', lambda doc: read_chart(doc, who), body=f'{combo},{CHART}', needs=(9,))   # bare text, not JSON
-        self.ask(12, 'getTilesReportData', lambda doc: read_works(doc, who, f['works']),
-                 body=json.dumps({'combo': combo, 'key': 'Works Recommended'}, separators=(',', ':')), needs=(9, 10))
+        self.ask(12, 'getTilesReportData', lambda doc: read_works(doc, who, f.get('works')),
+                 body=json.dumps({'combo': combo, 'key': 'Works Recommended'}, separators=(',', ':')), needs=(9,))
 
     def country(self):
         """Where the requests leave from, as Cloudflare's trace page sees it: 'US (colo IAD)', or why it is unknown."""
@@ -345,7 +363,7 @@ class Probe:
         return f'{lines.get("loc", "unknown")} (Cloudflare colo {lines.get("colo", "unknown")})'
 
     def run(self):
-        """Make the requests and print the lines and the table. True when all twelve answered as expected."""
+        """Make the requests and print the lines and the table. True when none of the twelve failed."""
         started = dt.datetime.now(dt.timezone.utc)
         self.say(f'Probe started {started:%Y-%m-%d %H:%M:%S} UTC, {self.today:%Y-%m-%d} in India')
         self.say(f'Client string: {self.fetcher.client}')
@@ -370,26 +388,30 @@ class Probe:
             if n == 0:
                 self.say('|' + '|'.join('-' * (width + 2) for width in widths) + '|---|')
         self.say()
-        bad = [r for r in results if not r.ok]
-        if not bad:
-            self.say('RESULT: 12 of 12 answered 200 with the expected fields.')
-            return True
-        self.say(f'RESULT: FAILED. {12 - len(bad)} of 12 answered 200 with the expected fields.')
+        rest = [r for r in results if not r.ok]
+        bad = [r for r in rest if not r.nothing_yet]
+        count = f'{12 - len(rest)} of 12 answered 200 with the expected fields'
+        if not rest:
+            self.say(f'RESULT: {count}.')
+        elif not bad:
+            self.say(f'RESULT: PASSED. {count}; for the others nothing is published yet:')
+        else:
+            self.say(f'RESULT: FAILED. {count}. What failed:')
         for host in ('sansad', 'fund'):
-            for r in (r for r in bad if r.host == host):
+            for r in (r for r in bad or rest if r.host == host):
                 self.say(f'  {self.host_name(host)}: request {r.number} ({r.what}): {cells(r)[3]}'
                          f'{", fields " + cells(r)[7] if r.status == 200 else ""}{" - " + r.note if r.note else ""}')
-        return False
+        return not bad
 
 
 def cells(result):
     """A result as the table's cells, without the note: #, host, request, status, bytes, seconds, tries, fields."""
-    status = 'not sent' if not result.sent else 'no answer' if result.status is None else str(result.status)
+    status = 'not attempted' if not result.sent else 'no answer' if result.status is None else str(result.status)
     blank = lambda value, text: '-' if value is None else text   # noqa: E731
     host = {'sansad': 'sansad.in', 'fund': 'mplads'}[result.host]
     return (str(result.number), host, result.what, status, blank(result.size, str(result.size)),
             blank(result.seconds, f'{result.seconds or 0:.2f}'), blank(result.attempts, str(result.attempts)),
-            {True: 'yes', False: 'NO', None: '-'}[result.fields])
+            'none yet' if result.sent and result.nothing_yet else {True: 'yes', False: 'NO', None: '-'}[result.fields])
 
 
 def main(argv=None):
@@ -397,7 +419,7 @@ def main(argv=None):
         print(__doc__)
         return 2
     say = lambda line='': print(line, flush=True)   # noqa: E731
-    fetcher = PoliteFetcher(timeout=TIMEOUT, log=lambda line: say(f'   {line}'))
+    fetcher = PoliteFetcher(timeout=TIMEOUT, run_limit=RUN_LIMIT, log=lambda line: say(f'   {line}'))
     return 0 if Probe(fetcher, out=say).run() else 1
 
 

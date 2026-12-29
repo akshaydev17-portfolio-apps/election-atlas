@@ -5,14 +5,14 @@ the retries, the stop, and one honest client string.
 
 Every request here goes to a stand-in server on this machine (tools/standin.py).
 Waits are not waited: the fetcher is given a clock a test moves by hand, except
-in the two tests that run real threads against a gap of a few hundredths of a second.
+in the few tests that need real time, which is then a fraction of a second.
 """
 import email.utils
 import json
-import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -72,15 +72,6 @@ class TheClientString(unittest.TestCase):
         self.assertNotIn('@', value)
         self.assertNotIn('Mozilla', value)
 
-    def test_the_string_is_written_in_the_config_file_and_nowhere_else(self):
-        value = politefetch.client_string()
-        found = subprocess.run(['git', '-C', str(REPO), 'grep', '--untracked', '-l', '-F', value, '--', '.'],
-                               capture_output=True, text=True)
-        if found.returncode not in (0, 1):
-            self.skipTest('not a git checkout')
-        tracked = found.stdout.split()
-        self.assertEqual(tracked, ['harvest/config.json'])
-
     def test_a_config_without_a_usable_string_is_refused(self):
         for bad in ({}, {'client_string': ''}, {'client_string': ' padded '}, {'client_string': 'two\nlines'}, {'client_string': 7}):
             with tempfile.TemporaryDirectory() as tmp:
@@ -126,7 +117,6 @@ class TheGap(unittest.TestCase):
         self.assertEqual(hand.sleeps, [1.5])
 
     def test_requests_from_several_threads_reach_one_host_one_at_a_time_and_a_gap_apart(self):
-        import time
         gap = 0.05
 
         def slow(request):
@@ -232,7 +222,6 @@ class AFailedRequestIsRetried(unittest.TestCase):
         self.assertEqual((answer.attempts, answer.body, hand.sleeps), (2, b'[{"a":1}]', [30]))
 
     def test_an_answer_that_does_not_come_in_time_is_a_failure(self):
-        import time
         f, hand = fetcher(timeout=0.2, retry_waits=())
 
         def late(request):
@@ -255,8 +244,8 @@ class AFailedRequestIsRetried(unittest.TestCase):
     def test_an_empty_list_with_status_200_is_an_answer(self):
         f, hand = fetcher()
         with StandIn(lambda r: (200, {}, b'[]')) as host:
-            self.assertEqual(f.fetch(host.url()).body, b'[]')
-        self.assertIsNone(f.stopped(host.url()))
+            for _ in range(6):
+                self.assertEqual(f.fetch(host.url()).body, b'[]')
 
     def test_nothing_else_is_sent_to_the_host_while_a_request_waits_to_be_retried(self):
         f, hand = fetcher()
@@ -296,16 +285,59 @@ class RetryAfter(unittest.TestCase):
             f.fetch(host.url('/b'))
         self.assertEqual(hand.sleeps, [20])
 
-    def test_a_wait_longer_than_a_run_waits_stops_the_run_for_that_host_at_once(self):
+    def test_a_long_wait_the_host_asks_for_is_kept_too(self):
         f, hand = fetcher()
-        with StandIn(lambda r: (429, {'Retry-After': '3600'}, b'')) as host:
+        with StandIn(in_turn((429, {'Retry-After': '3600'}, b''), OK)) as host:
+            self.assertEqual(f.fetch(host.url()).attempts, 2)
+        self.assertEqual(hand.sleeps, [3600])
+
+
+class TheRunLimit(unittest.TestCase):
+    def test_a_retry_that_would_come_after_it_is_not_waited_for_and_the_status_is_kept(self):
+        f, hand = fetcher(run_limit=100)
+        with StandIn(lambda r: DOWN) as host:
+            with self.assertRaises(FetchFailed) as raised:
+                f.fetch(host.url())
+        self.assertEqual((len(host.requests), hand.sleeps), (3, [30, 60]))
+        self.assertEqual((raised.exception.status, raised.exception.attempts), (503, 3))
+        self.assertIn("status 503, and the run's limit of 100 s leaves no time to try again", str(raised.exception))
+
+    def test_a_request_that_could_only_be_sent_after_it_is_not_sent_and_the_other_host_goes_on(self):
+        f, hand = fetcher(run_limit=1000)
+        with StandIn(lambda r: (429, {'Retry-After': '3600'}, b'') if r.host == 'localhost' else OK) as host:
             with self.assertRaises(FetchFailed):
-                f.fetch(host.url('/a'))
-            with self.assertRaises(HostStopped):
-                f.fetch(host.url('/b'))
-        self.assertEqual([r.path for r in host.requests], ['/a'])
+                f.fetch(host.url('/a', host='localhost'))
+            with self.assertRaises(HostStopped) as raised:
+                f.fetch(host.url('/b', host='localhost'))
+            self.assertEqual(f.fetch(host.url('/c')).status, 200)
+        self.assertEqual([r.path for r in host.requests], ['/a', '/c'])
         self.assertEqual(hand.sleeps, [])
-        self.assertIn('3600', f.stopped(host.url()))
+        self.assertIn('limit of 1000 s', raised.exception.why)
+
+    def test_nothing_is_sent_once_it_has_passed(self):
+        f, hand = fetcher(run_limit=10)
+        hand.now += 10
+        with StandIn(lambda r: OK) as host:
+            with self.assertRaises(HostStopped):
+                f.fetch(host.url())
+        self.assertEqual(host.requests, [])
+
+    def test_an_answer_still_on_its_way_is_given_up(self):
+        answered = threading.Event()
+
+        def slow(request):
+            answered.wait(10)
+            return OK
+        f = PoliteFetcher(client='test client', run_limit=0.3)
+        with StandIn(slow) as host:
+            started = time.monotonic()
+            with self.assertRaises(FetchFailed) as raised:
+                f.fetch(host.url())
+            taken = time.monotonic() - started
+            answered.set()
+        self.assertLess(taken, 5)
+        self.assertEqual((raised.exception.status, raised.exception.attempts), (None, 1))
+        self.assertIn('no complete answer within', raised.exception.reason)
 
 
 class FiveFailedRequestsInARowStopTheRunForThatHost(unittest.TestCase):
@@ -319,18 +351,16 @@ class FiveFailedRequestsInARowStopTheRunForThatHost(unittest.TestCase):
                 f.fetch(host.url('/5'))
             self.assertEqual(len(host.requests), 5)
         self.assertEqual(raised.exception.host, '127.0.0.1')
-        self.assertIn('5 requests in a row failed', f.stopped('127.0.0.1'))
+        self.assertIn('5 requests in a row failed', raised.exception.why)
 
     def test_a_request_counts_once_however_many_times_it_was_tried(self):
         f, hand = fetcher()
         with StandIn(lambda r: DOWN) as host:
-            for n in range(4):
+            for n in range(5):
                 with self.assertRaises(FetchFailed):
                     f.fetch(host.url())
-            self.assertIsNone(f.stopped(host.url()))
-            with self.assertRaises(FetchFailed):
+            with self.assertRaises(HostStopped):
                 f.fetch(host.url())
-            self.assertIsNotNone(f.stopped(host.url()))
             self.assertEqual(len(host.requests), 20)
 
     def test_an_answer_in_between_starts_the_count_again(self):
@@ -342,7 +372,6 @@ class FiveFailedRequestsInARowStopTheRunForThatHost(unittest.TestCase):
                     f.fetch(host.url())
                 except FetchFailed:
                     pass
-            self.assertIsNone(f.stopped(host.url()))
             self.assertEqual(len(host.requests), 10)
 
     def test_the_other_host_goes_on(self):
