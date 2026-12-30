@@ -1,6 +1,10 @@
 # 7. A release has a version, its notes are drawn as the tool's blocks, and its commit is tagged
 
-Status: Accepted
+Status: Accepted. That the tag job is the only job of any workflow that may write (decision 5) is
+superseded by
+[ADR 0008](0008-the-pre-prod-database-is-copied-only-when-needed-and-a-guard-on-rows-written.md)
+(2026-12-30): it is still the only one that may write the repository's contents, and `deploy.yml`'s
+alert job may write issues.
 Date: 2026-12-30
 
 ## Context
