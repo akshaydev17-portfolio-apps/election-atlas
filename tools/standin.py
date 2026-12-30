@@ -52,7 +52,14 @@ class StandIn:
                     standin.in_flight += 1
                     standin.most_in_flight = max(standin.most_in_flight, standin.in_flight)
                 try:
-                    status, headers, body = standin.answer(request)
+                    try:
+                        status, headers, body = standin.answer(request)
+                    finally:
+                        # Counted out before the response is written: the client may send its next request the
+                        # moment it has read this one.
+                        with standin._lock:
+                            standin.in_flight -= 1
+                            request.ended = time.monotonic()
                     cut = body is CUT_SHORT
                     body = b'x' * 10 if cut else body
                     self.send_response(status)
@@ -63,10 +70,6 @@ class StandIn:
                     self.wfile.write(body)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
-                finally:
-                    with standin._lock:
-                        standin.in_flight -= 1
-                        request.ended = time.monotonic()
 
             do_GET = do_POST = do_PUT = do_PATCH = do_CONNECT = handle_one
 
