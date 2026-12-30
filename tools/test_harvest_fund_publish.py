@@ -470,6 +470,26 @@ class RollingTheFundBack(Weeks):
                          (self.first[0], manifest['documents']['other'], {'other': {'days': ['2027-01-09']}}, '20270102T224300Z', ['fund']))
         self.assertEqual(self.index()[2], self.first[2])
 
+    def test_what_another_harvester_published_while_the_rollback_was_reading_is_kept(self):
+        stored, other = mpdocs.entry(mpdocs.document('other', dict(self.first[1]['source']), {'made': 'up'}))
+        self.bucket.objects[other['key']] = stored
+        held = {'other': {'days': ['2027-01-09']}}
+        real_get = self.bucket.get
+
+        def get(key):
+            if key == self.first[0]['key']:      # the other Harvester's publish lands while the rollback is checking its objects
+                manifest = self.bucket.manifest()
+                manifest['documents']['other'] = other
+                manifest['held'] = held
+                self.bucket.objects[mpdocs.MANIFEST_KEY] = mpdocs.encode(manifest)
+            return real_get(key)
+        self.bucket.get = get
+        status, report, said = self.publish(8, argv=['--rollback-to', '20270102T224300Z', '--only', 'fund'])
+        self.assertEqual(status, 0, said)
+        now = self.bucket.manifest()
+        self.assertEqual((now['documents'], now['held']), ({'fund': self.first[0], 'other': other}, held))
+        self.assertEqual((report['same'], report['documents']['other']), (['other'], {'before': other['content'], 'after': other['content']}))
+
     def test_a_kept_manifest_from_before_the_fund_takes_the_fund_out_and_leaves_the_other_kinds(self):
         # the manifest a roster's publish kept before any fund run: it names the other document and no fund
         stored, other = mpdocs.entry(mpdocs.document('other', dict(self.first[1]['source']), {'made': 'up'}))

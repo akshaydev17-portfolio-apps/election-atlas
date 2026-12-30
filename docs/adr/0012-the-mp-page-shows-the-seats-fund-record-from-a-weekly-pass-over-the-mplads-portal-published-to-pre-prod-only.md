@@ -109,9 +109,11 @@ What was known when this was built:
    (`harvest/publish.py --rollback-to … --only fund`) puts back the fund entry of a kept manifest
    and leaves the rest of the current one alone, so it does not undo a roster published since.
    A kept manifest from before the fund was first published names no fund document, and going
-   back to it takes the fund entry out. The rollback of `harvest-parliament.yml` likewise takes
-   only its own kinds (`--only roster --only seats --only sessions`), so it does not undo a fund
-   record published since.
+   back to it takes the fund entry out. A rollback of `harvest-parliament.yml` likewise takes
+   only its own kinds: the roster's (`--only roster --only seats --only sessions`, the default) or
+   the Parliament record's (`--only bills --only question-total --only attendance --only
+   questions`), so neither undoes a fund record published since. Like a publish, a rollback reads
+   the manifest just before writing it and takes the other kinds as they then are.
    A held document of another Harvester no longer fails this one's run.
 
 9. **`harvest-fund.yml` is `harvest-parliament.yml` but for what is the fund's.** The same four

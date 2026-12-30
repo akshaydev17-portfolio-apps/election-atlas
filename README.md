@@ -738,8 +738,8 @@ gh workflow run harvest-parliament.yml -f rollback_to=<the same> -f rollback_of=
 
 A rollback takes from the kept manifest the roster's three documents (`rollback_of=roster`, the
 default) or the Parliament record's (`rollback_of=record`), writes them into `manifest.json`
-beside every other entry as it is now (after checking that every object it names is still in the
-bucket and still has its hash), and asks sansad.in nothing. The fund record's entry is one of those left as they are, so a rollback here does not undo
+beside every other entry as it is now (after checking that every object it puts back is still in
+the bucket and still has its hash), and asks sansad.in nothing. The fund record's entry is one of those left as they are, so a rollback here does not undo
 a fund record published since. The next daily
 run would publish the newer documents again, so disable the workflow right after the rollback if it
 is to stay. No later run retries a rollback that failed; when the run could not tell whether it

@@ -98,15 +98,15 @@ what another Harvester published while this one was writing is not lost. Two
 publishes whose last writes fall within the same moment can still lose one:
 the next run of that Harvester finds its document differs and publishes again.
 
---rollback-to puts back the set a kept manifest names: every object it names
-must still be in the bucket with the bytes it names, and then that set is
+--rollback-to puts back the set a kept manifest names: every object it puts
+back must still be in the bucket with the bytes it names, and then that set is
 written as the current manifest. Nothing is fetched and no document is written.
 The next scheduled run publishes what the source says then, so a rollback
 holds only while the workflow is disabled or the fault is fixed. With --only
 <name> it puts back the documents of that name alone (`questions` is every
 seat's two question documents) and leaves the others as the current manifest has
-them, whichever Harvester wrote them. A document of that name the kept manifest
-does not have is taken out: that manifest is from before it was first published.
+them, whichever Harvester wrote them, as read just before the write. A document
+of that name the kept manifest does not have is taken out: that manifest is from before it was first published.
 Of a set it is the index that is checked; the parts it names are not read
 again, since nothing deletes them.
 
@@ -593,22 +593,22 @@ def rollback(stamp, bucket, now, say=print, only=None):
     old = read_manifest(bucket, key)
     if old is None:
         raise Stopped(f'the bucket holds no {key}')
+    theirs = lambda entries: {kind: entry for kind, entry in entries.items() if not only or group(kind) in only}       # noqa: E731
+    others = lambda entries: {kind: entry for kind, entry in entries.items() if only and group(kind) not in only}       # noqa: E731
+    for kind, found in sorted(theirs(old['documents']).items()):
+        there = bucket.get(found['key'])
+        problems = [f'{kind}: {found["key"]} is no longer in the bucket'] if there is None else mpdocs.check_entry(kind, found, there)
+        if problems:
+            raise Stopped('the set cannot be put back: ' + '; '.join(problems))
+    say(f'every object to be put back from {key} is in the bucket with the bytes it names')
     current = read_manifest(bucket)
     removed = []
     if only:
-        theirs = lambda entries: {kind: entry for kind, entry in entries.items() if group(kind) in only}       # noqa: E731
-        others = lambda entries: {kind: entry for kind, entry in entries.items() if group(kind) not in only}   # noqa: E731
         now_named = (current or {}).get('documents', {})
         removed = sorted({group(kind) for kind in theirs(now_named) if kind not in old['documents']})
         old = dict(old, documents={**others(now_named), **theirs(old['documents'])}, held=others((current or {}).get('held', {})))
         for name in removed:
             say(f'{key} is from before some {name} documents were published: the manifest will not name them')
-    for kind, found in sorted(old['documents'].items()):
-        there = bucket.get(found['key'])
-        problems = [f'{kind}: {found["key"]} is no longer in the bucket'] if there is None else mpdocs.check_entry(kind, found, there)
-        if problems:
-            raise Stopped('the set cannot be put back: ' + '; '.join(problems))
-    say(f'every object {key} names is in the bucket with the bytes it names')
     manifest = {'schema': mpdocs.SCHEMA, 'published_at': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'harvester': old.get('harvester'),
                 'documents': old['documents'], 'held': old.get('held', {}) if only else {}, 'rolled_back_to': stamp}
     if only:
