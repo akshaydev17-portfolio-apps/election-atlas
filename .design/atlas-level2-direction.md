@@ -170,7 +170,8 @@ A photograph of a state would be decoration on a page whose job is measurement.
   against its current assembly size, its MLA panel does not render a map.
 - **The nesting must be real.** The AC→PC mapping shown must come from the data,
   never inferred from proximity. A segment lights the seat it is *declared* to
-  belong to.
+  belong to. The one exception, Surat's segments, is recorded in
+  `docs/adr/0010-assembly-maps-for-every-legislature.md`.
 - **Published results only.** Assembly results are the Commission's own
   figures (`provenance: "published"`); a cycle not yet harvested shows that its
   data is not available yet, never placeholder numbers.
