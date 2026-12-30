@@ -25,6 +25,10 @@ shows: see
 docs/adr/0001-pre-prod-twin-on-the-shared-pre-prod-host.md,
 docs/adr/0002-a-merge-deploys-to-pre-prod-only-a-release-promotes-the-commit.md and
 docs/adr/0006-new-data-reaches-pre-prod-on-the-merge-and-the-live-database-inside-the-release.md.
+
+The steps that decide whether a pre-prod deploy copies the live database, the
+guard on rows written and its alert are run in backend/test_workflows_copy.py,
+with the helpers of this file.
 """
 import fnmatch
 import json
@@ -67,11 +71,21 @@ ON_MERGE = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
 RESOURCE = re.compile(r'(?<![\w/-])election-atlas(-docs)?(-preprod)?(?![\w/-])')
 WRITING_SQL = re.compile(r'\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|VACUUM)\b', re.I)
 SEPARATORS = ';&|()<>\n'
-# The three steps of the deploy job that can write a database, by name, in the order they run.
+# The four steps of the deploy job that can write a database, by name, in the order they run.
 SEED = 'Replace the pre-prod database with a copy of the live one (preprod)'
 MIGRATE = "Apply pending migrations to this environment's database"
 IMPORT = 'Import the documents this commit lists and the database lacks'
+RECORD = "Record what the pre-prod database holds, for the next deploy's decision (preprod)"
+# The two steps in front of them: whether a pre-prod deploy copies, and the guard on rows written.
+DECIDE = 'Decide whether the pre-prod database needs a new copy of the live one (preprod)'
+GUARD = "Stop a pre-prod copy that would take D1's rows written past the monthly threshold"
+ALERT = 'rows-guard-alert'
 PREPROD_ONLY = "env.ENVIRONMENT == 'preprod'"
+# An input, which no step can change (a step can change env).
+PREPROD_INPUT = "inputs.environment == 'preprod'"
+WHEN_A_COPY_IS_NEEDED = PREPROD_INPUT + " && steps.copy.outputs.copy == 'yes'"
+# The name the decision step gives the live database, which it alone reads from a pre-prod job.
+LIVE_NAME = '$LIVE_D1_DATABASE'
 LIVE_DATABASE, TWIN = 'election-atlas', 'election-atlas-preprod'
 
 
@@ -186,7 +200,8 @@ def runs_for(step, environment):
     condition = step.get('if')
     if condition is None:
         return True
-    known = {PREPROD_ONLY: 'preprod', "inputs.environment == 'preprod'": 'preprod', "inputs.environment == 'production'": 'production'}
+    known = {PREPROD_ONLY: 'preprod', PREPROD_INPUT: 'preprod', WHEN_A_COPY_IS_NEEDED: 'preprod',
+             "inputs.environment == 'production'": 'production'}
     assert condition in known, f"{step.get('name')}: a condition these tests cannot read: {condition}"
     return known[condition] == environment
 
@@ -249,13 +264,37 @@ class DatabaseNames(unittest.TestCase):
     """No step can run against one environment's database under the other's name."""
 
     def test_every_wrangler_d1_command_takes_its_database_and_environment_from_the_config(self):
-        seen = 0
+        seen, other = 0, []
         for name in ALL:
             for step, subcommand, args in d1(name):
                 seen += 1
+                if args[:1] == [LIVE_NAME]:
+                    other.append((name, step['name'], subcommand))
+                    continue
                 with self.subTest(workflow=name, step=step.get('name'), command=subcommand):
                     self.assertEqual(args[:2], ['$D1_DATABASE', '$WRANGLER_ENV'])
-        self.assertGreaterEqual(seen, 7, 'the D1 commands were not found: has the way they are written changed?')
+        self.assertGreaterEqual(seen, 12, 'the D1 commands were not found: has the way they are written changed?')
+        # One command, in one step, names the other environment's database: the pre-prod decision
+        # reads what the live database holds, to know whether it has changed since the copy.
+        self.assertEqual(other, [('deploy.yml', DECIDE, 'execute')])
+
+    def test_the_one_command_against_the_live_database_from_a_pre_prod_job_can_only_read(self):
+        _, step = named('deploy.yml', DECIDE)
+        self.assertEqual(step['if'], PREPROD_INPUT)
+        (args,) = [args for _, args in d1_of(step) if args[:1] == [LIVE_NAME]]
+        self.assertEqual(args[:4] + args[5:], [LIVE_NAME, '--remote', '--json', '--command'],
+                         'one SELECT on the command line, and no --env: the database of the config\'s top level')
+        self.assertTrue(reads_only('execute', args))
+        self.assertNotIn(';', args[4], 'one statement')
+        # the name is read from the config's top level in this step, and is given to no other step
+        self.assertIn(['python3', 'worker_config.py', 'production'], commands(step['run']))
+        self.assertEqual(step['run'].count('LIVE_D1_DATABASE='), 1)
+        self.assertNotIn('GITHUB_ENV', step['run'], 'the name does not outlive the step')
+        self.assertNotIn('GITHUB_OUTPUT', step['run'])
+        for name in ALL:
+            for _, _, other in steps(name):
+                if other.get('name') != DECIDE:
+                    self.assertNotIn('LIVE_D1_DATABASE', json.dumps(other), other.get('name'))
 
     def test_no_step_is_handed_a_database_bucket_or_worker_name(self):
         for name in ALL:
@@ -301,14 +340,15 @@ class DatabaseNames(unittest.TestCase):
 
 
 class WhichJobWritesWhichDatabase(unittest.TestCase):
-    """Three steps can write a database, all in the deploy job: the copy of the live database into
-    the twin, the migrations, and the import of the documents a commit lists and the database
-    lacks. A merge runs them for pre-prod, where they write the twin. Only a release, started by
-    hand, runs the last two for production, where they write the live database, after the release
-    gate. No other job of any workflow can write either."""
+    """Four steps can write a database, all in the deploy job: the copy of the live database into
+    the twin, the migrations, the import of the documents a commit lists and the database
+    lacks, and the record of what the twin holds, which the next deploy's decision reads. A merge
+    runs them for pre-prod, where they write the twin. Only a release, started by hand, runs the
+    migrations and the import for production, where they write the live database, after the
+    release gate. No other job of any workflow can write either."""
 
-    def test_the_steps_that_can_write_a_database_are_the_copy_the_migrations_and_the_import(self):
-        self.assertEqual(writing_steps('deploy.yml'), [SEED, MIGRATE, IMPORT])
+    def test_the_steps_that_can_write_a_database_are_the_copy_the_migrations_the_import_and_the_record(self):
+        self.assertEqual(writing_steps('deploy.yml'), [SEED, MIGRATE, IMPORT, RECORD])
         for name in ALL:
             if name != 'deploy.yml':
                 with self.subTest(workflow=name):
@@ -316,15 +356,15 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
                     self.assertEqual(d1(name), [], f'{name} runs a D1 command')
                     self.assertFalse({tool_action(step) for _, _, step in steps(name)} & {'migrate', 'seed'}, name)
 
-    def test_the_one_wrangler_command_that_writes_is_the_imports_and_every_other_only_reads(self):
+    def test_the_two_wrangler_commands_that_write_are_the_imports_and_the_records_and_every_other_only_reads(self):
         found = d1('deploy.yml')
         self.assertEqual(sorted({subcommand for _, subcommand, _ in found}), ['execute', 'export', 'info', 'time-travel info'])
         writing = [(step['name'], subcommand, args) for step, subcommand, args in found if not reads_only(subcommand, args)]
-        self.assertEqual([(name, subcommand) for name, subcommand, _ in writing], [(IMPORT, 'execute')])
-        args = writing[0][2]
-        self.assertEqual(args[:2], ['$D1_DATABASE', '$WRANGLER_ENV'])
-        self.assertEqual(args[args.index('--file') + 1], '$work/import.sql', 'the file backend/d1/ingest.py wrote in this step')
-        self.assertNotIn('--command', args)
+        self.assertEqual([(name, subcommand) for name, subcommand, _ in writing], [(IMPORT, 'execute'), (RECORD, 'execute')])
+        for (_, _, args), file in zip(writing, ('$work/import.sql', '$work/record.sql')):
+            self.assertEqual(args[:2], ['$D1_DATABASE', '$WRANGLER_ENV'])
+            self.assertEqual(args[args.index('--file') + 1], file, 'the file a script of the commit wrote in this step')
+            self.assertNotIn('--command', args)
         for step, subcommand, args in found:
             if subcommand == 'execute' and '--file' not in args:
                 with self.subTest(step=step.get('name')):
@@ -337,9 +377,24 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
         self.assertEqual([action for action, _ in actions], ['release-gate', 'check-env', 'check-access', 'seed', 'migrate', 'verify-deploy'])
         seed = dict(actions)['seed']
         self.assertEqual(seed['name'], SEED)
-        self.assertEqual(seed['if'], PREPROD_ONLY)
+        self.assertEqual(seed['if'], WHEN_A_COPY_IS_NEEDED, 'pre-prod, and only when the decision step said a copy is needed')
         self.assertEqual(sorted(seed['with']), ['cloudflare-account-id', 'cloudflare-api-token'], 'the action takes no environment')
         self.assertFalse(runs_for(seed, 'production'))
+        self.assertNotIn('continue-on-error', seed)
+
+    def test_the_record_is_written_into_the_twin_only_last_and_by_a_file_the_commits_script_wrote(self):
+        job, record = named('deploy.yml', RECORD)
+        self.assertEqual(job['steps'][-1]['name'], RECORD, 'the last step: it runs only when every step before it passed')
+        self.assertEqual(record['if'], PREPROD_INPUT, 'an input, which no step can change: never for a release')
+        self.assertFalse(runs_for(record, 'production'))
+        self.assertNotIn('continue-on-error', record)
+        self.assertEqual(record['env'], {'COPY': '${{ steps.copy.outputs.copy }}'}, 'handed what the decision step said, and nothing else')
+        (writes,) = [args for subcommand, args in d1_of(record) if not reads_only(subcommand, args)]
+        self.assertEqual(writes, ['$D1_DATABASE', '$WRANGLER_ENV', '--remote', '--file', '$work/record.sql', '--yes'])
+        (script,) = [words for words in commands(record['run']) if words[:3] == ['python3', 'd1/preprod_copy.py', 'record']]
+        self.assertEqual(script[script.index('--out') + 1], '$work/record.sql')
+        self.assertEqual(script[script.index('--copy') + 1], '$COPY')
+        self.assertEqual(script[script.index('--commit') + 1], '$SHA')
 
     def test_the_migrations_and_the_import_are_one_step_each_for_both_environments(self):
         job = jobs('deploy.yml')['deploy']
@@ -354,7 +409,11 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
                 self.assertNotIn('continue-on-error', step)
                 self.assertTrue(runs_for(step, 'preprod') and runs_for(step, 'production'))
         self.assertEqual(len([s for s in job['steps'] if tool_action(s) == 'migrate']), 1)
-        self.assertEqual(len([s for s in job['steps'] if 'd1/ingest.py' in s.get('run', '')]), 1, 'one import step, not one per environment')
+        importers = [s for s in job['steps'] if 'd1/ingest.py' in s.get('run', '') and can_write(s)]
+        self.assertEqual([s['name'] for s in importers], [IMPORT], 'one import step, not one per environment')
+        # the decision step asks ingest.py what the commit lists, and writes nothing with the answer
+        asking = [s['name'] for s in job['steps'] if 'd1/ingest.py' in s.get('run', '') and not can_write(s)]
+        self.assertEqual(asking, [DECIDE])
 
     def test_which_job_can_write_which_database_on_which_trigger(self):
         """Every job of every workflow, by name: what starts it, and the steps by which it can write each database."""
@@ -366,6 +425,10 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
             for job_name, job in jobs(name).items():
                 if job.get('uses') == DEPLOY:
                     found[(name, job_name)] = (sorted(triggers(name)), job.get('if'), writes(job['with']['environment']))
+                elif (name, job_name) == ('deploy.yml', ALERT):
+                    self.assertEqual([step['name'] for step in job['steps'] if can_write(step)], [])
+                    self.assertEqual([words for step in job['steps'] for words in wrangler_of(step)], [], 'it runs no wrangler command')
+                    found[(name, job_name)] = (sorted(triggers(name)), job.get('if'), {})
                 elif name == 'deploy.yml':
                     # started by hand it offers pre-prod alone; called, it is the caller's row above
                     offered = triggers(name)['workflow_dispatch']['inputs']['environment']['options']
@@ -378,11 +441,13 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
                     found[(name, job_name)] = (sorted(triggers(name)), job.get('if'), {})
         self.assertEqual(found, {
             ('ci.yml', 'test'): (['pull_request', 'push'], None, {}),
-            # a merge: the twin, by the copy, the migrations and the import, and nothing live
-            ('ci.yml', 'deploy-preprod'): (['pull_request', 'push'], ON_MERGE, {TWIN: [SEED, MIGRATE, IMPORT]}),
+            # a merge: the twin, by the copy, the migrations, the import and the record, and nothing live
+            ('ci.yml', 'deploy-preprod'): (['pull_request', 'push'], ON_MERGE, {TWIN: [SEED, MIGRATE, IMPORT, RECORD]}),
             # a manual pre-prod deploy of main: the same
-            ('deploy.yml', 'deploy'): (['workflow_call', 'workflow_dispatch'], None, {TWIN: [SEED, MIGRATE, IMPORT]}),
-            # a release, started by hand: the live database, by the migrations and the import, with no copy
+            ('deploy.yml', 'deploy'): (['workflow_call', 'workflow_dispatch'], None, {TWIN: [SEED, MIGRATE, IMPORT, RECORD]}),
+            # the alert of the guard on rows written: an issue in the repository, and no database
+            ('deploy.yml', ALERT): (['workflow_call', 'workflow_dispatch'], "always() && needs.deploy.outputs.copy_refused == 'yes'", {}),
+            # a release, started by hand: the live database, by the migrations and the import, with no copy and no record
             ('release.yml', 'production'): (['workflow_dispatch'], None, {LIVE_DATABASE: [MIGRATE, IMPORT]}),
             ('release.yml', 'tag'): (['workflow_dispatch'], None, {}),
             ('r2-upload.yml', 'upload'): (['workflow_dispatch'], None, {}),
@@ -532,13 +597,19 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
         assembles = runs('python3', 'backend/build_site.py')
         deploys = runs('$WRANGLER', 'deploy')
         smokes = index('deploy.yml', 'deploy', lambda step: any('backend/smoke.py' in w for w in commands(step.get('run', ''))))
-        order = [at('release-gate'), at('check-env'), at('check-access'), at('seed'), at('migrate'), imports, exports, compares, assembles,
-                 deploys, at('verify-deploy'), smokes]
+        decides = index('deploy.yml', 'deploy', lambda step: step.get('name') == DECIDE)
+        guards = index('deploy.yml', 'deploy', lambda step: step.get('name') == GUARD)
+        records = index('deploy.yml', 'deploy', lambda step: step.get('name') == RECORD)
+        order = [at('release-gate'), at('check-env'), at('check-access'), decides, guards, at('seed'), at('migrate'), imports, exports,
+                 compares, assembles, deploys, at('verify-deploy'), smokes, records]
         self.assertEqual(order, sorted(order))
+        self.assertEqual([decides, guards, at('seed'), at('migrate')], list(range(decides, decides + 4)),
+                         'the decision, the guard on rows written, the copy and the migrations, with nothing between them')
         self.assertEqual(imports, at('migrate') + 1, 'the import follows the migrations directly: it writes rows for the commit\'s schema')
-        first_d1 = min(i for i, step in enumerate(jobs('deploy.yml')['deploy']['steps'])
-                       if any(word == 'd1' for words in commands(step.get('run', '')) for word in words[1:2] if words[0] == '$WRANGLER'))
-        self.assertEqual(first_d1, imports, 'the database is copied (pre-prod) and migrated before it is first read, and it is first read by the import')
+        d1_steps = [i for i, step in enumerate(jobs('deploy.yml')['deploy']['steps'])
+                    if any(word == 'd1' for words in commands(step.get('run', '')) for word in words[1:2] if words[0] == '$WRANGLER')]
+        self.assertEqual(d1_steps[:2], [decides, imports], 'a database is first asked by the decision step, which only reads and comes before '
+                         'the copy; after the copy and the migrations it is first read by the import')
         compare = [w for w in commands(jobs('deploy.yml')['deploy']['steps'][compares]['run']) if 'backend/d1/export.py' in w][0]
         self.assertEqual(compare[compare.index('--compare') + 1], 'atlas-source/work/election-atlas/data', 'the comparison after the import is against the same data the import read')
         self.assertNotIn('if', jobs('deploy.yml')['deploy']['steps'][compares])
@@ -638,11 +709,16 @@ class TheLiveSiteMovesOnlyByARelease(unittest.TestCase):
 
     def test_a_manual_run_of_the_deploy_offers_pre_prod_only(self):
         manual = triggers('deploy.yml')['workflow_dispatch']['inputs']
-        self.assertEqual(sorted(manual), ['environment', 'pending_ok'])
+        self.assertEqual(sorted(manual), ['copy_live', 'environment', 'pending_ok'])
+        self.assertEqual((manual['copy_live']['type'], manual['copy_live']['default']), ('boolean', False),
+                         'a person may ask for the copy; by default the job decides')
         self.assertEqual((manual['environment']['type'], manual['environment']['options'], manual['environment']['default']),
                          ('choice', ['preprod'], 'preprod'))
         called = triggers('deploy.yml')['workflow_call']['inputs']
-        self.assertEqual(sorted(called), ['environment', 'pending_ok', 'sha', 'version'])
+        self.assertEqual(sorted(called), ['copy_live', 'environment', 'pending_ok', 'sha', 'version'])
+        self.assertEqual((called['copy_live']['type'], called['copy_live']['default']), ('boolean', False))
+        for name, job_name in (('ci.yml', 'deploy-preprod'), ('release.yml', 'production')):
+            self.assertNotIn('copy_live', jobs(name)[job_name]['with'], 'no caller asks for the copy: a merge\'s deploy decides for itself')
         self.assertEqual((called['sha']['type'], called['sha']['required']), ('string', True))
         # a pre-prod deploy has no version; a production one is refused without it (the Guard)
         self.assertEqual((called['version']['type'], called['version']['default']), ('string', ''))
@@ -686,17 +762,36 @@ class TheLiveSiteMovesOnlyByARelease(unittest.TestCase):
 
     def test_every_job_that_asks_the_gate_may_read_the_deployment_records(self):
         self.assertEqual(jobs('deploy.yml')['deploy']['permissions'], GATE_READS)
-        # A called workflow gets no more than its caller grants, so each caller grants the same.
+        # A called workflow gets no more than its caller grants, so each caller grants what the
+        # jobs of deploy.yml ask for between them: the deploy job's two reads, and the alert job's
+        # one write.
+        asked = {}
+        for job in jobs('deploy.yml').values():
+            asked.update(job['permissions'])
+        self.assertEqual(asked, {**GATE_READS, 'issues': 'write'})
         for name, job_name in (('ci.yml', 'deploy-preprod'), ('release.yml', 'production')):
             with self.subTest(workflow=name):
-                self.assertEqual(jobs(name)[job_name]['permissions'], GATE_READS)
+                self.assertEqual(jobs(name)[job_name]['permissions'], asked)
         for name in ALL:
             self.assertEqual(workflow(name)['permissions'], {'contents': 'read'}, f'{name}: no job gets more by default')
+
+    def test_the_two_tokens_that_may_write_are_the_alert_jobs_for_issues_and_the_tag_jobs_for_contents(self):
+        """Every job of every workflow reads only, but two: the job that opens the one issue of the guard
+        on rows written, and the job that tags a release (AReleaseIsTaggedWithItsVersion). The two jobs that call deploy.yml are granted that write for it and run no
+        step of their own."""
+        writers = {}
+        for name in ALL:
             for job_name, job in jobs(name).items():
-                if (name, job_name) == ('release.yml', 'tag'):
-                    continue  # the one job whose token may write: AReleaseIsTaggedWithItsVersion
-                for scope, level in job.get('permissions', {}).items():
-                    self.assertEqual(level, 'read', f'{name} {job_name}: {scope} is not read-only')
+                wrote = {scope: level for scope, level in job.get('permissions', {}).items() if level != 'read'}
+                if wrote:
+                    writers[(name, job_name)] = (wrote, 'steps' in job)
+        self.assertEqual(writers, {
+            ('deploy.yml', ALERT): ({'issues': 'write'}, True),
+            ('release.yml', 'tag'): ({'contents': 'write'}, True),
+            ('ci.yml', 'deploy-preprod'): ({'issues': 'write'}, False),
+            ('release.yml', 'production'): ({'issues': 'write'}, False),
+        })
+        self.assertEqual(jobs('deploy.yml')[ALERT]['permissions'], {'issues': 'write'}, 'not even the repository\'s contents')
 
 
 class AReleaseIsTaggedWithItsVersion(unittest.TestCase):
@@ -707,7 +802,7 @@ class AReleaseIsTaggedWithItsVersion(unittest.TestCase):
     Which versions the gate refuses is the tool's rule, tested there; what is held here is that
     the version a release is started with reaches the gate unchanged, that a release cannot be
     started with none, and that the gate is asked before every other step that reaches Cloudflare.
-    The tag job is the only job of any workflow whose token may write. What the step then does
+    The tag job is the only job of any workflow whose token may write contents. What the step then does
     with it (one annotated tag, one ref pushed without force, never a move) is the tool's too;
     what GitHub lets that token do, only the first release shows
     (docs/adr/0007-a-release-has-a-version-its-notes-are-drawn-as-the-tools-blocks-and-its-commit-is-tagged.md)."""
@@ -786,10 +881,16 @@ class AReleaseIsTaggedWithItsVersion(unittest.TestCase):
         # the commit tagged is the commit deployed
         self.assertEqual(tag['with']['sha'], jobs('release.yml')['production']['with']['sha'])
 
-    def test_only_the_tag_job_may_write_and_only_the_repositorys_contents(self):
+    def test_only_the_tag_job_may_write_the_repositorys_contents_and_it_may_write_nothing_else(self):
         writers = {(name, job_name): job['permissions'] for name in ALL for job_name, job in jobs(name).items()
                    if any(level != 'read' for level in job.get('permissions', {}).values())}
-        self.assertEqual(writers, {('release.yml', 'tag'): {'contents': 'write'}})
+        self.assertEqual(writers, {
+            ('release.yml', 'tag'): {'contents': 'write'},
+            # the alert of the guard on rows written, and the two calls of deploy.yml that grant it that
+            ('deploy.yml', ALERT): {'issues': 'write'},
+            ('ci.yml', 'deploy-preprod'): {**GATE_READS, 'issues': 'write'},
+            ('release.yml', 'production'): {**GATE_READS, 'issues': 'write'},
+        })
         for name in ALL:
             self.assertNotIn('write', values(workflow(name)['permissions']), f'{name}: a default that writes')
             for _, _, step in steps(name):
@@ -819,7 +920,7 @@ class TheLiveDatabaseIsWrittenOnlyBehindTheReleaseGate(unittest.TestCase):
         self.assertEqual(job_steps[gate]['if'], "inputs.environment == 'production'")
         self.assertNotIn('continue-on-error', job_steps[gate])
         writes = [i for i, step in enumerate(job_steps) if can_write(step)]
-        self.assertEqual([job_steps[i]['name'] for i in writes], [SEED, MIGRATE, IMPORT])
+        self.assertEqual([job_steps[i]['name'] for i in writes], [SEED, MIGRATE, IMPORT, RECORD])
         self.assertLess(gate, min(writes))
         for step in job_steps[gate + 1:min(writes)]:
             self.assertNotIn('continue-on-error', step, step.get('name'))
@@ -880,8 +981,11 @@ def wrangler_stand_in(path):
     `execute --file` runs the whole file or none of it (wrangler's own note on a file import: "if the
     execution fails to complete, your DB will return to its original state") and prints D1's rows
     read and written; `time-travel info` prints a bookmark. STUB_ANSWER replaces the answer to a
-    SELECT, STUB_EXIT its exit code; STUB_IMPORT_FAILS makes a file import fail with nothing
-    written; STUB_BOOKMARK_FAILS makes the bookmark unreadable."""
+    SELECT, STUB_EXIT its exit code (with STUB_ONLY, only for a command that has that text among
+    its words); STUB_IMPORT_FAILS makes a file import fail with nothing written;
+    STUB_BOOKMARK_FAILS makes the bookmark unreadable. A SELECT's rows are answered under their
+    column names, and one SQLite refuses as wrangler answers it with --json: an `error` object
+    and exit 1."""
     path.write_text(r"""#!/usr/bin/env python3
 import json, os, sqlite3, sys
 from pathlib import Path
@@ -917,10 +1021,15 @@ if '--file' in words:
         sys.exit(1)
     print('Executed 9 queries in 1.00ms (4321 rows read, 8765 rows written)')
     sys.exit(0)
-if 'STUB_ANSWER' in os.environ:
+if 'STUB_ANSWER' in os.environ and os.environ.get('STUB_ONLY', '') in ' '.join(words):
     print(os.environ['STUB_ANSWER'])
     sys.exit(int(os.environ.get('STUB_EXIT', '0')))
-rows = [{'path': row[0]} for row in sqlite3.connect(database).execute(words[words.index('--command') + 1])]
+try:
+    cursor = sqlite3.connect(database).execute(words[words.index('--command') + 1])
+    rows = [dict(zip([column[0] for column in cursor.description], row)) for row in cursor]
+except sqlite3.Error as error:
+    print(json.dumps({'error': {'text': str(error)}}))
+    sys.exit(1)
 print(json.dumps([{'results': rows, 'success': True, 'meta': {'rows_read': len(rows), 'rows_written': 0}}]))
 """, encoding='utf-8')
     path.chmod(0o755)
@@ -1521,7 +1630,12 @@ class TheSweepDecidesWhetherAPreProdDeploySucceeded(unittest.TestCase):
         job, at, step = self.sweep()
         self.assertNotIn('continue-on-error', step)
         self.assertNotIn('continue-on-error', job)
-        self.assertEqual(at, len(job['steps']) - 1, 'the last step: nothing after it could run on its failure and end the job another way')
+        after = job['steps'][at + 1:]
+        self.assertEqual([other['name'] for other in after], [RECORD], 'one step follows it: the record of what the pre-prod database holds')
+        for other in after:
+            # with no status function in its condition a step runs only when every step before it passed
+            self.assertNotRegex(other.get('if', ''), r'always\(|failure\(|cancelled\(|success\(', 'nothing runs on its failure and ends the job another way')
+            self.assertNotIn('continue-on-error', other)
         self.assertIn('timeout-minutes', step, 'a sweep that hangs ends as a failure, not as a deploy queue held for six hours')
         self.assertEqual(len(commands(step['run'])), 1, 'one command, so its exit code is the step\'s: piped or chained, a failure could be lost')
 

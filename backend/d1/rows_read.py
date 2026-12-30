@@ -7,8 +7,8 @@
 Two kinds of figure, both from D1:
 
   * each --query LABEL=FILE is the JSON `wrangler d1 execute --remote --json`
-    printed for one query: `meta.rows_read` and `meta.rows_written` are the
-    response metadata D1 returned with that query's result;
+    printed for one query: `meta.rows_read` is the response metadata D1 returned
+    with that query's result;
   * --before and --after are `wrangler d1 info <database> --json`, taken before the
     deploy's export and at its end: `rows_read_24h` is D1's analytics for the
     database over the last 24 hours, the only figure that covers
@@ -23,6 +23,10 @@ A query file without `meta.rows_read` fails the run: the figure is printed as D1
 gave it or not at all. Analytics that D1 did not return are reported as missing,
 with a warning, and do not fail a deploy.
 
+Rows written are not printed, for a query or from the analytics. What the account
+has written is what backend/d1/rows_guard.py checks against the plan's included
+amount, and it prints no figure: this repository's logs are public.
+
 The same lines go to the job summary when GITHUB_STEP_SUMMARY is set.
 """
 import argparse
@@ -35,20 +39,19 @@ FREE_ROWS_READ_A_DAY = 5_000_000
 
 
 def query_meta(path):
-    """(rows read, rows written) from one `wrangler d1 execute --json` result file:
-    the sum over its statements. Raises ValueError when D1's metadata is not there."""
+    """The rows read, from one `wrangler d1 execute --json` result file: the sum over its
+    statements. Raises ValueError when D1's metadata is not there."""
     doc = json.loads(Path(path).read_text(encoding='utf-8'))
     results = doc if isinstance(doc, list) else [doc]
     if not results:
         raise ValueError('no result')
-    read = written = 0
+    read = 0
     for r in results:
         meta = r.get('meta') if isinstance(r, dict) else None
         if not isinstance(meta, dict) or not isinstance(meta.get('rows_read'), int):
             raise ValueError('no meta.rows_read')
         read += meta['rows_read']
-        written += meta.get('rows_written') or 0
-    return read, written
+    return read
 
 
 def analytics(path):
@@ -59,7 +62,7 @@ def analytics(path):
         return None
     if not isinstance(doc, dict) or not isinstance(doc.get('rows_read_24h'), int):
         return None
-    return {k: doc.get(k) for k in ('rows_read_24h', 'rows_written_24h', 'read_queries_24h', 'write_queries_24h')}
+    return {k: doc.get(k) for k in ('rows_read_24h', 'read_queries_24h')}
 
 
 def report(queries, before=None, after=None):
@@ -67,11 +70,11 @@ def report(queries, before=None, after=None):
     lines, warnings, errors = ['D1 rows read, as D1 reports them:'], [], []
     for label, path in queries:
         try:
-            read, written = query_meta(path)
+            read = query_meta(path)
         except (OSError, ValueError) as e:
             errors.append(f'query "{label}" ({path}): {e}: D1 returned no rows-read metadata for it')
             continue
-        lines.append(f'  query "{label}": {read:,} rows read, {written:,} written (response metadata)')
+        lines.append(f'  query "{label}": {read:,} rows read (response metadata)')
     a, b = (analytics(p) if p else None for p in (before, after))
     for when, path, figures in (('before the export', before, a), ('at the end of this deploy', after, b)):
         if not path:
@@ -80,7 +83,7 @@ def report(queries, before=None, after=None):
             warnings.append(f'D1 analytics {when} are missing ({path} has no rows_read_24h)')
             continue
         lines.append(f'  D1 analytics, last 24 hours, {when}: {figures["rows_read_24h"]:,} rows read, '
-                     f'{figures["rows_written_24h"]:,} written, {figures["read_queries_24h"]:,} read queries')
+                     f'{figures["read_queries_24h"]:,} read queries')
     if a and b:
         lines.append(f'  difference between the two readings: {b["rows_read_24h"] - a["rows_read_24h"]:,} rows read '
                      '(rough: the analytics trail by a minute or two and the window slides)')

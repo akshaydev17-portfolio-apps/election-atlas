@@ -9,7 +9,12 @@ actions are no longer taken at the moving tag `v1`: [ADR 0003](0003-the-tools-ac
 migration reaching the live database by hand) is superseded by
 [ADR 0006](0006-new-data-reaches-pre-prod-on-the-merge-and-the-live-database-inside-the-release.md)
 (2026-12-30): that workflow is gone, a pre-prod deploy imports into the twin, and only a release
-writes the live database.
+writes the live database. That `seed` copies the live database "on every run" (decision 5), and
+what follows from it below (the copy's cost on every merge, two copies whenever a migration is
+pending, "Every pre-prod deploy replaces it"), is superseded by
+[ADR 0008](0008-the-pre-prod-database-is-copied-only-when-needed-and-a-guard-on-rows-written.md)
+(2026-12-30): a pre-prod deploy copies only when it has to, and not at all once the account's
+rows written are near what its plan includes.
 Date: 2026-12-28
 
 ## Context
