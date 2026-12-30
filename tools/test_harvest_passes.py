@@ -27,7 +27,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / 'tools'))
 from harvest import mpdocs, parliament, publish, record  # noqa: E402
-from mp_standin import BILLS_PATH, DAILY, FULL_DAY, MEMBERS_PATH, QUESTIONS_PATH, QUIET_DAY, REGISTER_PATH, SITTING_DAY, MemberList  # noqa: E402
+from mp_standin import BILLS_PATH, DAILY, FULL_DAY, QUESTIONS_PATH, QUIET_DAY, REGISTER_PATH, SITTING_DAY, MemberList  # noqa: E402
 from standin import StandIn  # noqa: E402
 from test_harvest_parliament import run  # noqa: E402
 from test_harvest_publish import KEY, PREPROD, Published, day  # noqa: E402
