@@ -538,7 +538,7 @@ class TheRecordOfAPass(unittest.TestCase):
         self.assertIn('**questions.open** of 12 seat(s) (S01_1, S01_10,', issue)
         self.assertIn("**no seat's document was published from it**", issue)
 
-    def test_a_session_on_with_the_question_total_ahead_for_three_days_alerts_though_every_job_succeeded(self):
+    def test_a_session_on_with_the_question_total_ahead_for_three_days_and_not_handed_on_alerts_though_every_job_succeeded(self):
         lists = MemberList()
         published = lists.published(at='2026-12-26T21:20:00Z')
         published['documents']['question-total']['covers'] = f'18:{lists.total() - 40}'
@@ -551,6 +551,12 @@ class TheRecordOfAPass(unittest.TestCase):
         self.assertIsNone(parliament.stale(QUIET_DAY, 18, sessions, published, lists.total()))
         self.assertIsNone(parliament.stale(SITTING_DAY, 18, sessions, None, lists.total()))
         ok, docs, index, report, said, requests, files = run(lists, today=SITTING_DAY, published=published)
+        self.assertIn('question-total', docs)
+        self.assertNotIn('stale', report, 'this run read every member, so the record is not behind')
+        behind = next(iter(sitting(lists).values()))
+        lists.refuse = lambda path, query: HTML if path == QUESTIONS_PATH and int(query.get('memberCode', 0)) == behind else None
+        ok, docs, index, report, said, requests, files = run(lists, today=SITTING_DAY, published=published)
+        self.assertNotIn('question-total', docs)
         self.assertEqual(report['stale'], late)
         self.assertIn('STALE: a session is on and the question total has been ahead of the published one for 3 days or more', said)
         self.assertNotIn(str(lists.total()), said)

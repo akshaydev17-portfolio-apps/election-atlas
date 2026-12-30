@@ -41,7 +41,8 @@ Sabha and about 36,000 questions.
    fails and the alert says why. More than 11 seats failing in one run hands on no seat's
    questions. A document with fewer questions in a session, or fewer rows on a sitting date,
    than the one published is held until it has been built on three different days. A session on
-   with the question total ahead of the published one for 3 days raises the alert.
+   with the question total ahead of the published one for 3 days, in a run that does not hand on the
+   new total, raises the alert.
 
 5. **Only a runner asks the real host**, by ADR 0011's guard in `harvest/politefetch.py`, which
    the passes use unchanged.

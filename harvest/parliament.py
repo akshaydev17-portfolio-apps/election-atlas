@@ -635,10 +635,6 @@ class Check:
         self.say(f'   the latest session is {latest["number"]}: {"; ".join(latest["periods"]) or "no period given"}, as sansad.in lists it. '
                  f'Today in India is {today.isoformat()}')
         plan = decide(today, loksabha, sessions, sitting, self.published, total, self.full)
-        late = stale(today, loksabha, sessions, self.published, total)
-        if late:
-            self.said['stale'] = late
-            self.say(f'   STALE: a session is on and the question total has been ahead of the published one for {STALE_DAYS} days or more')
         whole_list = sum(1 for how in plan['members'].values() if how == 'whole')
         self.said['pass'] = {'today': today.isoformat(), 'session': latest['number'], 'why': plan['why'], 'registers': plan['registers'],
                              'members_whole': whole_list, 'members_session': len(plan['members']) - whole_list}
@@ -661,6 +657,10 @@ class Check:
             self.add(mpdocs.document(TOTAL, self._total_source, {'loksabha': loksabha, 'total': total}), covers=f'{loksabha}:{total}')
         elif total is not None:
             self.say(f'   the {TOTAL} document is not handed on: it says how far every member\'s questions were read, and some were not')
+            late = stale(today, loksabha, sessions, self.published, total)
+            if late:
+                self.said['stale'] = late
+                self.say(f'   STALE: a session is on and the question total has been ahead of the published one for {STALE_DAYS} days or more')
         self.said['pass'].update(requests=dict(self.asked), seats_built=len(asked), seats_failed=dict(self.seats_failed))
 
     def registers(self, part, loksabha, sessions):

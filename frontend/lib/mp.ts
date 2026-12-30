@@ -559,27 +559,32 @@ const SIGNED = ['S', 'S*', 'S#'];
 /* A member's attendance from the two register documents (either may be absent).
    null when neither has a row for the member. */
 export function attendanceModel(docs: readonly { doc: unknown; kind: string }[], mpsno: number): AttendanceModel | null {
-  let signed = 0, days = 0, notRequired = 0, pending = 0, read = 0;
+  let signed = 0, days = 0, notRequired = 0, read = 0;
   const sessions: number[] = [];
+  const counted = new Set<unknown>(), out = new Set<unknown>(), pending = new Set<unknown>();
   for (const { doc, kind } of docs) {
     const data = dataOf(doc, kind);
     if (!data || !Array.isArray(data.marks) || !isObject(data.members) || !Array.isArray(data.sessions)) continue;
     const marks = data.marks as unknown[];
+    const dates = data.sessions.flatMap(x => (isObject(x) && Array.isArray(x.dates) ? x.dates : []));
+    for (const date of dates) out.add(date);
+    for (const date of Array.isArray(data.pending) ? data.pending : []) pending.add(date);
     const row = Object.hasOwn(data.members, String(mpsno)) ? data.members[String(mpsno)] : null;
     if (typeof row !== 'string') continue;
     read++;
-    for (const ch of row) {
+    [...row].forEach((ch, i) => {
       const mark = ch === '-' ? null : marks[Number(ch)];
-      if (typeof mark !== 'string') continue;      // no row for the member on that date
+      if (typeof mark !== 'string' || counted.has(dates[i])) return;      // no row for the member on that date, or counted already
+      counted.add(dates[i]);
       if (mark === 'NR') notRequired++;
       else { days++; if (SIGNED.includes(mark)) signed++; }
-    }
-    pending += Array.isArray(data.pending) ? data.pending.length : 0;
+    });
     sessions.push(...data.sessions.flatMap(x => (isObject(x) && isWhole(x.number) && Array.isArray(x.dates) && x.dates.length ? [x.number] : [])));
   }
   if (!read) return null;
   const pct = days ? 100 * signed / days : 0;
-  return { signed, days, notRequired, pct, good: pct >= GOOD_ATTENDANCE, pending, sessions: [...new Set(sessions)].sort((a, b) => a - b) };
+  const notOut = [...pending].filter(date => !out.has(date)).length;
+  return { signed, days, notRequired, pct, good: pct >= GOOD_ATTENDANCE, pending: notOut, sessions: [...new Set(sessions)].sort((a, b) => a - b) };
 }
 
 /* What the page says of a member's attendance, counted from the registers. */

@@ -589,6 +589,12 @@ test('attendance: signed days of the days the register asked for, counted from t
   assert.deepEqual([partly.signed, partly.days], [2, 2], 'a date with no row for the member is no day of theirs');
   assert.equal(attendanceLine({ ...a, notRequired: 2 }), 'Signed the register on 3 of 5 sitting days · not required on 2 more');
   assert.equal(attendanceLine({ ...a, days: 1, signed: 1 }), 'Signed the register on 1 of 1 sitting day');
+  const rebuilt = registers('attendance.past', [{ number: 8, dates: ['2026-08-11', '2026-08-12'] }, { number: 9, dates: ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-30'] }],
+    { 9001: '120340' });
+  const twice = attendanceModel([open, rebuilt], 9001)!;
+  assert.deepEqual([twice.signed, twice.days, twice.pending, twice.sessions], [4, 6, 0, [8, 9]], 'a sitting date both documents have counts once');
+  const unopened = registers('attendance.open', [{ number: 10, dates: [] }], {}, ['2027-02-01', '2027-02-02']);
+  assert.equal(attendanceModel([unopened, past], 9001)!.pending, 2, 'a session none of whose registers is out');
   assert.equal(attendanceModel([open, past], 9009), null, 'a member neither register has');
   assert.equal(attendanceModel([{ doc: null, kind: 'attendance.open' }], 9001), null);
   assert.equal(attendanceModel([{ doc: open.doc, kind: 'attendance.past' }], 9001), null);
