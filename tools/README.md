@@ -27,9 +27,9 @@ checks the registry's shape and that both gates read it.
 
 ## The two gates
 
-- `harvest/validate.py`: the per-record gate every harvester runs before writing
-  `backend/d1/ingest.py` and
-  `backend/d1/ingest_national.py` run before any SQL is written.
+- `harvest/validate.py`: the per-record gate every harvester runs before writing,
+  and that `backend/d1/ingest.py` and `backend/d1/ingest_national.py` run before any SQL
+  is written.
   `python3 harvest/validate.py [--cache DIR] <files or dirs>` exits non-zero and
   lists every record that is not published, names a publisher or host the
   registry does not hold, has a sha256 that does not match the cached source, or

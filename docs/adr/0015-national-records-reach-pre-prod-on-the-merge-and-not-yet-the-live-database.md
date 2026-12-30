@@ -6,7 +6,7 @@ a second import that only pre-prod runs, and therefore an exception to its decis
 both environments, by one step"). Adds, to
 [ADR 0008](0008-the-pre-prod-database-is-copied-only-when-needed-and-a-guard-on-rows-written.md),
 the national manifests to the data pin, the national import's files to the recipe, and one case in
-which a deploy that copied leaves no record. Numbers 11 to 14 are taken by changes not yet merged.
+which a deploy that copied leaves no record.
 Date: 2026-12-30
 
 ## Context
