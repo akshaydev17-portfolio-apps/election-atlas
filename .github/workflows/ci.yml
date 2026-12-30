@@ -266,9 +266,9 @@ jobs:
       # The release-notes page as a reader sees it, in Chrome, through the same
       # local workerd and site-shell: pre-prod's local store filled with the
       # document the tool writes for a first versioned release (v1.0.0
-      # and the lines from before versions), and the page read from the screen:
+      # and the lines from before versions), and what the page says:
       # the two blocks, their headings and each line, on a wide screen and at a
-      # phone's width; a store with nothing recorded; and the live Worker, which
+      # phone's width, with no sideways scroll; a store with nothing recorded; and the live Worker, which
       # shows what its own store holds and nothing of pre-prod's.
       - name: Frontend — the release-notes page with a version's notes, in a browser
         working-directory: frontend

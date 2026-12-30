@@ -17,7 +17,7 @@ The same requests against either deployment. Each line is one of them:
   5. the country list links the release notes, and that page answers 200 with one
      place for its notes: the notes themselves, or the line that says there are none
      (which ones is the switch store's to say, not this check's);
-  6. the six pages are composed by site-shell (the x-site-shell header), and by the
+  6. the six pages come through site-shell (the x-site-shell header), and through the
      right one: with --shell preprod every page carries the PRE-PROD ribbon
      site-shell-preprod adds, with --shell live none does;
   7. the picker script a page links under /_site/ answers on --site (default: the
