@@ -31,7 +31,9 @@ What the record says of each row, and where the source is normalized:
              nominated is `GB:Ind` (Independent) or, standing as the Commons
              Speaker, `GB:Spk` (Speaker), the abbreviations the file's own result
              summaries use ("Ind gain from Lab", "Spk hold").
-  candidate  given name, then family name, joined with one space.
+  candidate  given name, then family name, joined with one space. A name the
+             file carries UTF-8 encoded twice is repaired (`repaired`), and the
+             record's note says how many were.
   adjunct    a joint candidacy (Labour and Co-operative) keeps its main party as its
              party and names the adjunct party in the candidacy's `extra`.
   region     the file's four countries, by their ISO 3166-2 code (REGIONS).
@@ -63,6 +65,7 @@ NOTE = ('Published result of the general election to the House of Commons, as th
         'compiled and verified it from each returning officer\'s result notice. Normalized by the Election Atlas: '
         'candidate names are joined (given name, family name), parties are keyed by the file\'s abbreviations, '
         'and the file\'s four countries carry their ISO 3166-2 codes.')
+REPAIR_NOTE = 'Candidate names the file carries UTF-8 encoded twice are repaired; {} in this election.'
 
 
 def rows_of(body: bytes, columns, what):
@@ -79,6 +82,22 @@ def rows_of(body: bytes, columns, what):
     if not rows:
         raise SourceShapeError(f'{what}: no rows')
     return rows
+
+
+def repaired(text):
+    """`text` with a second UTF-8 encoding undone, when its characters, taken as
+    bytes, are themselves UTF-8 (so encoding the result again gives `text` back);
+    anything else as it is."""
+    try:
+        return text.encode('latin-1').decode('utf-8')
+    except UnicodeError:
+        return text
+
+
+def name_part(value):
+    """A given or a family name: repaired first, as the second byte of a doubly
+    encoded letter can be a character that splitting on whitespace would drop."""
+    return ' '.join(repaired(value).split())
 
 
 def count(row, column, what):
@@ -147,7 +166,7 @@ class Parties:
 def read_seats(body):
     """(rows, parties, contests in file order, polling date): every constituency in
     the file, each checked on its own. Each contest is the record's, plus `_party`
-    entries kept for the cross-checks. Whether the constituencies are the whole
+    entries kept for the cross-checks and `_repaired`, its count of repaired names. Whether the constituencies are the whole
     election is `read_candidacies`'s question, not this function's."""
     rows = rows_of(body, CANDIDACY_COLUMNS, 'candidacies')
     for column, want in (('General election is notional', 'false'), ('Election is by-election', 'false'),
@@ -186,12 +205,14 @@ def read_seats(body):
         group = sorted(group, key=lambda r: count(r, 'Candidate result position', what))
         if [count(r, 'Candidate result position', what) for r in group] != list(range(1, len(group) + 1)):
             raise SourceShapeError(f'{what}: result positions are not 1 to {len(group)}')
-        candidacies, entries = [], []
+        candidacies, entries, mended = [], [], 0
         for r in group:
             entry = parties.of(r['Main party abbreviation'], r['Main party name'],
                                flag(r, 'Candidate is standing as Commons Speaker', what),
                                flag(r, 'Candidate is standing as independent', what), what)
-            given, family = ' '.join(r['Candidate given name'].split()), ' '.join(r['Candidate family name'].split())
+            printed = (r['Candidate given name'], r['Candidate family name'])
+            given, family = map(name_part, printed)
+            mended += any(repaired(v) != v for v in printed)
             if not given or not family:
                 raise SourceShapeError(f'{what}: a candidate without a given or a family name')
             k = OrderedDict(party=entry['code'], candidate=f'{given} {family}', votes=count(r, 'Candidate vote count', what))
@@ -216,7 +237,8 @@ def read_seats(body):
                               majority=majority, summary=group[0]['Election result summary']),
             candidacies=candidacies,
             elected=[OrderedDict(member=candidacies[0]['candidate'], party=candidacies[0]['party'])],
-            _party=entries))
+            _party=entries,
+            _repaired=mended))
     return rows, parties, contests, polled
 
 
@@ -291,7 +313,8 @@ def check_seat_winners(parties, contests, body):
         entry = parties.of(row['Winning main party abbreviation'], row['Winning main party name'],
                            flag(row, 'Winning candidate standing as Commons Speaker', what),
                            flag(row, 'Winning candidate standing as independent', what), what)
-        member = ' '.join(f'{row["Winning candidate given name"]} {row["Winning candidate family name"]}'.split())
+        member = ' '.join(filter(None, (name_part(row['Winning candidate given name']),
+                                        name_part(row['Winning candidate family name']))))
         said[row['Constituency geographic code']] = (
             row['Constituency name'], member, entry['code'], row['Winning adjunct party abbreviation'],
             count(row, 'Majority', what), count(row, 'Valid vote count', what))
@@ -340,7 +363,7 @@ def build(election, got):
         house=OrderedDict(HOUSE),
         election=OrderedDict(year=election['year'], label=None, held_from=polled, held_to=polled, status=election['status']),
         path='',
-        note=NOTE,
+        note=f"{NOTE} {REPAIR_NOTE.format(sum(c['_repaired'] for c in contests))}",
         licence=OrderedDict(national.licence_block(election['publisher_entry'])),
         source=OrderedDict(national.source_block(publisher, got[election['source_url']])),
         sources=[OrderedDict(national.source_block(publisher, got[t['url']])) for t in election['second_tables']],
@@ -350,7 +373,7 @@ def build(election, got):
         parties=sorted((e for e in parties.entries.values() if e['code'] in used), key=lambda e: e['code']),
         seat_defaults=OrderedDict(tier='district', magnitude=1, delimitation=delimitation),
         totals=OrderedDict(totals, seats=len(contests), candidacies=sum(len(c['candidacies']) for c in contests)),
-        contests=[OrderedDict((k, v) for k, v in c.items() if k != '_party') for c in contests],
+        contests=[OrderedDict((k, v) for k, v in c.items() if not k.startswith('_')) for c in contests],
     )
     record['path'] = path_of(record)
     return record

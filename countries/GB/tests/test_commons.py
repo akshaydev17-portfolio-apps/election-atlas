@@ -64,7 +64,30 @@ def contests_of(body=CANDIDACIES):
 
 
 def record_contests(contests):
-    return [OrderedDict((k, v) for k, v in c.items() if k != '_party') for c in contests]
+    return [OrderedDict((k, v) for k, v in c.items() if not k.startswith('_')) for c in contests]
+
+
+def party_table_of(contests):
+    """The real party rows, their three figures replaced by these contests' own."""
+    rows = list(csv.reader(io.StringIO(PARTIES.decode('utf-8-sig'))))
+    head = rows[0]
+    name, abbreviation = head.index('Party name'), head.index('Party abbreviation')
+    figures = {}
+    for c in contests:
+        for entry, k in zip(c['_party'], c['candidacies']):
+            f = figures.setdefault((entry.get('abbreviation'), entry['name']), [0, 0, 0])
+            f[1] += k['votes']
+            f[2] += 1
+        first = c['_party'][0]
+        figures[(first.get('abbreviation'), first['name'])][0] += 1
+    for row in rows[1:]:
+        won, votes, contested = figures[(row[abbreviation], row[name])]
+        row[head.index('Constituencies won')] = str(won)
+        row[head.index('Votes')] = str(votes)
+        row[head.index('Constituencies contested')] = str(contested)
+    out = io.StringIO()
+    csv.writer(out, lineterminator='\n').writerows(rows)
+    return out.getvalue().encode()
 
 
 class TheFixturesAreWhatTheySay(unittest.TestCase):
@@ -167,6 +190,52 @@ class ReadingTheCandidacies(unittest.TestCase):
             commons.read_seats(CANDIDACIES.replace(b'Candidate vote count', b'Votes', 1))
 
 
+class DoubleEncodedNames(unittest.TestCase):
+    """The Library's file carries one of the seven seats' names UTF-8 encoded twice."""
+
+    def printed(self):
+        rows = csv.DictReader(io.StringIO(CANDIDACIES.decode('utf-8-sig'), newline=''))
+        return [(r['Constituency name'], f"{r['Candidate given name']} {r['Candidate family name']}") for r in rows]
+
+    def test_it_is_repaired_and_every_other_name_is_left_as_published(self):
+        _parties, contests = contests_of()
+        read = {(c['seat']['name'], k['candidate']) for c in contests for k in c['candidacies']}
+        printed = set(self.printed())
+        self.assertEqual(printed - read, {('Belfast South and Mid Down', '\u00c3\u0081ine Groogan')})
+        self.assertEqual(read - printed, {('Belfast South and Mid Down', '\u00c1ine Groogan')})
+        self.assertEqual(sum(c['_repaired'] for c in contests), 1)
+
+    def test_text_that_cannot_be_proved_doubly_encoded_is_not_changed(self):
+        for text in ('Si\u00e2n', 'Sh\u00e2o-Lan', '\u00c1ine', 'Ynys M\u00f4n', 'Jo\u00e3o', '\u00c3 and \u00e9', 'O\u2019Neill'):
+            self.assertEqual(commons.repaired(text), text)
+
+    def test_a_letter_whose_second_byte_reads_as_a_space_is_repaired_whole(self):
+        for name in ('\u00c5sa', 'Voil\u00e0'):
+            self.assertEqual(commons.name_part(name.encode('utf-8').decode('latin-1')), name)
+
+    def test_the_winners_table_is_read_the_same_way(self):
+        parties, contests = contests_of()
+        doubled = 'Si\u00e2n'.encode('utf-8').decode('latin-1')
+        for c in contests:
+            if c['seat']['name'] == 'Chorley':
+                c['candidacies'][0]['candidate'] = 'Si\u00e2n Hoyle'
+        winners = planted(WINNERS, b'"Lindsay"', f'"{doubled}"'.encode())
+        _detail, differences = commons.check_seat_winners(parties, contests, winners)
+        self.assertEqual(differences, [])
+
+    def test_the_record_s_note_says_how_many_were_repaired(self):
+        _rows, parties, contests, polled = commons.read_seats(CANDIDACIES)
+        whole = commons.read_candidacies
+        commons.read_candidacies = lambda body: (parties, contests, OrderedDict(electorate=0, valid_votes=0, invalid_votes=0), polled, 2024)
+        try:
+            record = commons.build(ELECTION, got(parties=party_table_of(contests)))
+        finally:
+            commons.read_candidacies = whole
+        self.assertTrue(record['note'].endswith('are repaired; 1 in this election.'), record['note'])
+        self.assertEqual(record['note'], EXCERPT['note'])
+        self.assertEqual(record['contests'], record_contests(contests))
+
+
 class TheWinnersTable(unittest.TestCase):
     """seat-winners: majority.csv against the candidacies, a row a constituency."""
 
@@ -230,25 +299,7 @@ class ThePartyTable(unittest.TestCase):
         """The comparison itself, on the real party rows with their three figures
         replaced by the seven seats' own: no difference left."""
         parties, contests = contests_of()
-        rows = list(csv.reader(io.StringIO(PARTIES.decode('utf-8-sig'))))
-        head = rows[0]
-        name, abbreviation = head.index('Party name'), head.index('Party abbreviation')
-        figures = {}
-        for c in contests:
-            for entry, k in zip(c['_party'], c['candidacies']):
-                f = figures.setdefault((entry.get('abbreviation'), entry['name']), [0, 0, 0])
-                f[1] += k['votes']
-                f[2] += 1
-            first = c['_party'][0]
-            figures[(first.get('abbreviation'), first['name'])][0] += 1
-        for row in rows[1:]:
-            won, votes, contested = figures[(row[abbreviation], row[name])]
-            row[head.index('Constituencies won')] = str(won)
-            row[head.index('Votes')] = str(votes)
-            row[head.index('Constituencies contested')] = str(contested)
-        out = io.StringIO()
-        csv.writer(out, lineterminator='\n').writerows(rows)
-        detail, differences = commons.check_seats_by_party(parties, contests, out.getvalue().encode())
+        detail, differences = commons.check_seats_by_party(parties, contests, party_table_of(contests))
         self.assertEqual(differences, [])
         self.assertIn('it accounts for 5 of the 7 seats, and not for the 2 that independents and the Speaker won', detail)
 

@@ -21,8 +21,8 @@ record is kept in R2 and named by countries/GB/inputs/manifest.json.
 
 The seats were chosen for what the harvester has to get right: a seat in each of
 the four countries, the Speaker's seat, a seat an independent won, a joint
-Labour and Co-operative candidacy, a name outside ASCII, and all three parties
-the file abbreviates `Green`.
+Labour and Co-operative candidacy, a name outside ASCII, a name the file carries
+UTF-8 encoded twice, and all three parties the file abbreviates `Green`.
 """
 import argparse
 import json

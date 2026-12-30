@@ -5,29 +5,29 @@
   {
    "election": "commons-2024",
    "path": "national/GB/commons/2024.json",
-   "key": "national-records/5b631cab463e0ec377891bcd09b53983a0575a479dd16981f055c085f14785b7.json",
-   "sha256": "5b631cab463e0ec377891bcd09b53983a0575a479dd16981f055c085f14785b7",
-   "size": 12283,
+   "key": "national-records/da9b13f54d3fdc0ffdcbc311083db237fd4a8e9a5fc0d7e662a3a458ad9f7b8c.json",
+   "sha256": "da9b13f54d3fdc0ffdcbc311083db237fd4a8e9a5fc0d7e662a3a458ad9f7b8c",
+   "size": 12368,
    "sources": [
     {
      "publisher": "gb-parliament",
      "url": "https://electionresults.parliament.uk/general-elections/6/candidacies.csv",
      "sha256": "ad3b5a0a9970f54742bcaf771f2c2770cdcb55b67801a9e85ac44f7dae5188ad",
-     "fetched_at": "2026-12-28T13:21:28Z",
+     "fetched_at": "2026-12-30T10:57:21Z",
      "size": 3537368
     },
     {
      "publisher": "gb-parliament",
      "url": "https://electionresults.parliament.uk/general-elections/6/political-parties.csv",
      "sha256": "47c2414ba9cc0ba18833bb88957869975f0dc270a5f4be2d25311dac11a32711",
-     "fetched_at": "2026-12-28T13:21:28Z",
+     "fetched_at": "2026-12-30T10:57:23Z",
      "size": 30341
     },
     {
      "publisher": "gb-parliament",
      "url": "https://electionresults.parliament.uk/general-elections/6/majority.csv",
      "sha256": "be1e661c74b40bf43d83a99ea68ef83a0b20cc9718198d1a3fc64bd96df99733",
-     "fetched_at": "2026-12-28T13:21:28Z",
+     "fetched_at": "2026-12-30T10:57:24Z",
      "size": 185834
     }
    ]
