@@ -15,17 +15,19 @@ scheduled run on pre-prod shows those. A changed shape fails the seat it is
 found in, by the name of the field, which these tests do show.
 """
 import json
+import os
 import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / 'tools'))
 from harvest import fund, mpdocs, publish, seatmatch, sets  # noqa: E402
-from harvest.politefetch import client_string  # noqa: E402
+from harvest.politefetch import FetchFailed, client_string  # noqa: E402
 from harvest.validate import validate  # noqa: E402
 from fund_standin import HEADERS, PATH, SMALL, SMALL_THEIR_SEATS, Portal, small_map  # noqa: E402
 
@@ -555,6 +557,98 @@ class WhatIsWrittenAndSaid(Small):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / 'x').write_text('')
             self.assertEqual(fund.main(['--out', tmp]), 2)
+
+
+class NeverAsked(Exception):
+    pass
+
+
+class Asked:
+    """A fetcher that sends nothing: it notes what it was asked to fetch, and fails the request."""
+    client = 'a test'
+
+    def __init__(self):
+        self.urls = []
+
+    def fetch(self, url, body=None, headers=None):
+        self.urls.append(url)
+        raise FetchFailed('a host', url, 'not sent by this test')
+
+
+WORKFLOW_ENV = {**ENV, 'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
+                'GITHUB_WORKFLOW_REF': 'o/r/.github/workflows/harvest-fund.yml@refs/heads/main'}
+
+
+class OnlyTheWorkflowsJobAsksThePortal(unittest.TestCase):
+    """No request of these tests leaves the machine: the fetcher they hand over sends nothing."""
+
+    def run_with(self, env, base=fund.FUND, **more):
+        fetcher, said = Asked(), []
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / 'report.json'
+            ok = fund.harvest(Path(tmp) / 'out', report=report, fetcher=fetcher, base=base, say=said.append, env=env, **more)
+            return ok, fetcher.urls, '\n'.join(said), json.loads(report.read_text()), (Path(tmp) / 'out').exists()
+
+    def test_the_portal_is_the_host_the_pass_asks_unless_it_is_given_another(self):
+        self.assertEqual((fund.FUND, fund.WORKFLOW), ('https://mplads.mospi.gov.in', 'harvest-fund.yml'))
+        self.assertTrue((REPO / '.github' / 'workflows' / fund.WORKFLOW).is_file())
+
+    def test_run_anywhere_else_it_asks_the_portal_nothing_and_says_why(self):
+        for env, lacks in (
+                ({}, 'GITHUB_ACTIONS is not "true"; RUNNER_ENVIRONMENT is not "github-hosted"; GITHUB_WORKFLOW_REF does not name harvest-fund.yml'),
+                (ENV, 'GITHUB_ACTIONS is not "true"'),
+                ({**WORKFLOW_ENV, 'GITHUB_ACTIONS': 'false'}, 'GITHUB_ACTIONS is not "true"'),
+                ({**WORKFLOW_ENV, 'RUNNER_ENVIRONMENT': 'self-hosted'}, 'RUNNER_ENVIRONMENT is not "github-hosted"'),
+                # another workflow of this repository, a pull request's check among them
+                ({**WORKFLOW_ENV, 'GITHUB_WORKFLOW_REF': 'o/r/.github/workflows/ci.yml@refs/pull/9/merge'}, 'GITHUB_WORKFLOW_REF does not name harvest-fund.yml'),
+                ({**WORKFLOW_ENV, 'GITHUB_WORKFLOW_REF': 'o/r/.github/workflows/harvest-parliament.yml@refs/heads/main'}, 'GITHUB_WORKFLOW_REF does not name harvest-fund.yml'),
+                ({**WORKFLOW_ENV, 'GITHUB_WORKFLOW_REF': 'o/r/.github/workflows/not-harvest-fund.yml@refs/heads/main'}, 'GITHUB_WORKFLOW_REF does not name harvest-fund.yml')):
+            with self.subTest(lacks=lacks, env=sorted(env)):
+                ok, asked, log, report, wrote = self.run_with(env)
+                self.assertEqual((ok, asked, wrote), (False, [], False))
+                self.assertEqual(report['failure']['what'], 'the guard on who may ask the host')
+                self.assertIn(f'may ask mplads.mospi.gov.in, and this is not it: {lacks}', report['failure']['reason'])
+                self.assertIn('REFUSED: only the job of harvest-fund.yml on a GitHub-hosted runner may ask mplads.mospi.gov.in', log)
+                self.assertIn('Nothing was asked and nothing was built.', log)
+                self.assertEqual(report['requests_sent'], {})
+
+    def test_the_guard_is_before_the_fetcher_is_made(self):
+        # the command as a person or a check would run it: no fetcher handed over, so a real one would be made
+        with mock.patch.object(fund, 'PoliteFetcher', side_effect=NeverAsked('a fetcher was made')), tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {}, clear=True), mock.patch('builtins.print') as printed:
+            self.assertEqual(fund.main(['--out', str(Path(tmp) / 'out'), '--report', str(Path(tmp) / 'report.json')]), 1)
+            self.assertIn('REFUSED', printed.call_args.args[0])
+            self.assertFalse((Path(tmp) / 'out').exists())
+
+    def test_the_fetcher_it_makes_names_the_same_workflow_so_the_shared_guard_lets_that_job_ask(self):
+        made = []
+
+        class Noted(Asked):
+            def __init__(self, **kwargs):
+                super().__init__()
+                made.append(kwargs.get('workflow'))
+
+        with mock.patch.object(fund, 'PoliteFetcher', Noted), tempfile.TemporaryDirectory() as tmp:
+            fund.harvest(Path(tmp) / 'out', say=lambda line: None, env=WORKFLOW_ENV)
+        self.assertEqual(made, ['.github/workflows/harvest-fund.yml'])
+
+    def test_any_host_that_is_not_this_machine_is_refused_the_same_way(self):
+        for base in ('https://sansad.in', 'https://example.org', 'http://10.0.0.7:8080', 'https://mplads.mospi.gov.in.example.org'):
+            ok, asked, log, report, _ = self.run_with(ENV, base=base)
+            self.assertEqual((ok, asked), (False, []), base)
+
+    def test_the_workflows_own_job_on_a_github_runner_may_ask(self):
+        ok, asked, log, report, _ = self.run_with(WORKFLOW_ENV)
+        # it got as far as asking: the first request is the portal's list of states, which this test's fetcher did not send
+        self.assertEqual(asked, ['https://mplads.mospi.gov.in/rest/PreLoginDashboardData/getStateData'])
+        self.assertEqual((ok, report['failure']['what']), (False, 'states'))
+        self.assertNotIn('REFUSED', log)
+
+    def test_a_stand_in_on_this_machine_is_asked_whoever_runs_it(self):
+        self.assertIsNone(fund.may_not_ask('http://127.0.0.1:8123/', {}))
+        self.assertIsNone(fund.may_not_ask('http://localhost:8123/', {}))
+        self.assertIsNone(fund.may_not_ask('http://[::1]:8123/', {}))
+        self.assertIsNotNone(fund.may_not_ask('http://127.0.0.1.example.org/', {}))
 
 
 if __name__ == '__main__':

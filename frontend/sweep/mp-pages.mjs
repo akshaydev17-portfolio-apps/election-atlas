@@ -67,6 +67,15 @@
 //     seat nobody sits for fails, and so does a seat with a sitting member whose
 //     page shows no record at all when other pages name their documents (a page
 //     that still shows the record collected by hand names none and is no failure).
+//     A page that names a fund index (the one the fund Harvester published to this
+//     host: harvest/sets.py) is held to it the same way: the index is read from the
+//     host a few times in a run, and each such page must show what the index has for
+//     its own seat. A seat with an entry shows the document the entry names, with as
+//     many works as the entry says, as a record under a name or as the portal having
+//     no record for the term; a seat with no entry shows the record committed for it
+//     or says its record has not been added. A page that could not read what the index names is a failure, and so is
+//     a page that names no index beside pages that do. A host with no fund record
+//     published is no failure, and the run says that is what it found.
 //  4. For each state one address that names no seat is opened (and, for West Bengal,
 //     ?c=krishnagar, which the map spells Krishnanagar). The page must say there is no
 //     such seat in that state, list the state's seats as the same links the state page
@@ -139,7 +148,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
-import { RENAMED_SEATS, attendanceModel, billsModel, partyLabelOf, questionsModel } from '../lib/mp.ts';
+import { MPLADS_MISSING, NO_FUND_RECORD, RENAMED_SEATS, attendanceModel, billsModel, partyLabelOf, questionsModel } from '../lib/mp.ts';
 import { PlainClient, answerFrom, askThrough } from './plain-client.mjs';
 
 export const ATLAS = '/elections/india/';
@@ -225,19 +234,23 @@ const readStatePage = () => ({
   })),
 });
 
-/* The MP page, section by section. `have` is the documents the sweep has read already (the roster, the house's registers
-   and bills): a page that names another reads it from the host, as the page itself did, and hands it back in `docs`. A
-   seat's own questions are in nobody else's reach, so its page always reads them. With no `have` nothing more is read:
-   the page is not held to anything. */
+/* The MP page, section by section. `have` is the documents and fund indexes the sweep has read already (the roster, the
+   house's registers and bills): a page that names another reads it from the host, as the page itself did, and hands it
+   back. A seat's own questions are in nobody else's reach, so its page always reads them. With no `have` nothing more is
+   read: the page is not held to anything. */
 const readSeatPage = async ({ clip, have, atlas }) => {
   const root = document.querySelector('.page');
+  const read = (key) => (key && have && !have.includes(key)
+    ? fetch(new URL(key, new URL(atlas, location.href))).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null);
   const roster = root?.getAttribute('data-roster') ?? null;
+  const fundIndex = root?.getAttribute('data-fund-index') ?? null;
   const record = (root?.getAttribute('data-record') ?? '').split(' ').filter(Boolean);
   const docs = {};
   for (const key of have ? [roster, ...record].filter((k) => k && !have.includes(k)) : []) {
     docs[key] = await fetch(new URL(key, new URL(atlas, location.href))).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   }
   const rosterDoc = roster ? docs[roster] ?? null : null;
+  const fundIndexDoc = await read(fundIndex);
   const el = (sel) => document.querySelector(sel);
   const flat = (node) => (node?.innerText ?? '').replace(/\s+/g, ' ').trim();
   const rows = (node) => (node?.innerText ?? '').split('\n').map((s) => s.trim()).filter(Boolean);
@@ -272,6 +285,12 @@ const readSeatPage = async ({ clip, have, atlas }) => {
     figures: {
       questions: el('#q-body')?.getAttribute('data-count') ?? null, bills: el('#bills-body')?.getAttribute('data-count') ?? null,
       signed: el('#att-body')?.getAttribute('data-signed') ?? null, days: el('#att-body')?.getAttribute('data-days') ?? null,
+    },
+    // what the fund section says it shows, and the fund index it says that is from
+    fundIndex, fundIndexDoc,
+    fundShown: {
+      state: root?.getAttribute('data-fund-state') ?? null, key: root?.getAttribute('data-fund') ?? null, works: root?.getAttribute('data-fund-works') ?? null,
+      label: flat(el('#fund-label')), none: flat(el('#fund-none')), steps: document.querySelectorAll('#fund .fstep').length,
     },
     // the page for an address that names no seat
     message: flat(el('#no-seat')),
@@ -345,6 +364,39 @@ export function againstRecord(entry, named, figures, loksabha) {
   hold('private members\' bills', figures.bills, bills?.rows.length);
   hold('sitting dates signed', figures.signed, attendance?.signed);
   hold('sitting dates the register asked for', figures.days, attendance?.days);
+  return wrong;
+}
+
+/* ── a page against the fund index it names ───────────────────────────── */
+
+/**
+ * What is wrong with a seat page's fund section, given the fund index's entry for that seat (undefined: the index has
+ * none): [] when nothing is. `shown` is { state, key, works, label, none, steps } as the page gives them: the state it is
+ * in, the document it drew and how many works that holds (the page's own attributes), the line that says whose record it
+ * is, what it says when it draws no record, and how many figures it draws.
+ */
+export function againstFund(entry, shown) {
+  if (shown.state === 'unread') return [`the page could not read ${entry?.key ? `the fund record the index names for this seat: ${entry.key}` : 'this seat\'s entry in the fund index'}`];
+  if (entry === undefined) {
+    // the record committed to the repository, shown until one is published for the seat
+    if (shown.state === 'committed') return shown.steps ? [] : ['the page has a committed fund record and draws none of its figures'];
+    const wrong = [];
+    if (shown.state !== 'absent') wrong.push(`the fund index has no entry for this seat and the page's fund section is in the state "${shown.state}"`);
+    if (shown.none !== MPLADS_MISSING || shown.steps) wrong.push('the fund index has no entry for this seat and the page does not say its record has not been added');
+    return wrong;
+  }
+  if (!entry || typeof entry !== 'object' || typeof entry.key !== 'string') return ['the fund index\'s entry for this seat names no document'];
+  if (shown.state === 'committed') return [`the page shows the committed fund record in place of the one the fund index names for this seat: ${entry.key}`];
+  if (shown.state !== 'record' && shown.state !== 'none') return [`the fund index names ${entry.key} for this seat and the page shows no record of it`];
+  const wrong = [];
+  if (shown.key !== entry.key) wrong.push(`the page shows the fund record ${shown.key}; the fund index names ${entry.key}`);
+  if (shown.works !== String(entry.works)) wrong.push(`the page's fund record holds ${shown.works} works; the fund index says ${entry.works}`);
+  if (shown.state === 'record') {
+    if (!shown.steps) wrong.push('the page has a fund record and draws none of its figures');
+    if (!/^Fund record of \S/.test(shown.label)) wrong.push('the page has a fund record and does not say whose it is');
+  } else if (shown.none !== NO_FUND_RECORD || shown.steps) {
+    wrong.push('the fund record has no account for this seat and the page does not say the portal has none for this term');
+  }
   return wrong;
 }
 
@@ -694,23 +746,25 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
     }));
     log(`seat links: ${linked.length}`);
     let done = 0;
-    // the rosters the pages name, by key, as read from the host; and what each page showed, to hold it to its roster once all are read
+    // the rosters and the fund indexes the pages name, by key, as read from the host; and what each page showed, to hold it to them once all are read
     const rosters = new Map();
     // the registers and the bills, which every page with a record names: read as the roster is, a few times in a run
     const house = new Map();
+    const funds = new Map();
     const shownBy = new Map();
     const seats = await pool(run, linked, concurrency, async ({ e, s, href }) => {
-      const seen = await visit(run, href, '.page[data-loaded]', readSeatPage, { arg: { clip: CLIP, have: [...rosters.keys(), ...house.keys()], atlas: ATLAS } });
+      const seen = await visit(run, href, '.page[data-loaded]', readSeatPage, { arg: { clip: CLIP, have: [...rosters.keys(), ...house.keys(), ...funds.keys()], atlas: ATLAS } });
       const c = new URL(href).searchParams.get('c') ?? '';
       const where = `seat ${e.S} ${s.name} (${href.slice(origin.length)})`;
       if (seen.roster && seen.rosterDoc) rosters.set(seen.roster, seen.rosterDoc);
+      if (seen.fundIndex && seen.fundIndexDoc) funds.set(seen.fundIndex, seen.fundIndexDoc);
       const own = {};
       for (const [key, doc] of Object.entries(seen.docs ?? {})) {
         if (key === seen.roster) continue;
         if (isSeatsOwn(key)) own[key] = doc;
         else if (doc) house.set(key, doc);
       }
-      shownBy.set(s.uid, { where, shown: seen.shown, record: seen.record ?? [], own, figures: seen.figures });
+      shownBy.set(s.uid, { where, shown: seen.shown, record: seen.record ?? [], own, figures: seen.figures, fundShown: seen.fundShown });
       const opened = seen.ready && seen.loaded === 'seat' && seen.seat === s.uid;
       if (!seen.ready) fail(where, `the page did not draw${seen.error ? ` (${seen.error})` : ''}`);
       else if (seen.loaded !== 'seat') fail(where, `the page drew no seat: ${seen.message || seen.title}`);
@@ -723,7 +777,7 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
         head: seen.head ?? '', hero: seen.hero ?? '', fund: seen.fund ?? '', rec: seen.rec ?? '', ac: seen.ac ?? '', news: seen.news ?? '',
         mlaLinks: seen.mlaLinks ?? 0, len: seen.len ?? 0,
         named: !!seen.named, hasParty: !!seen.hasParty, hasFund: !!seen.hasFund, hasRec: !!seen.hasRec, hasNews: !!seen.hasNews,
-        roster: seen.roster ?? null, record: seen.record ?? [],
+        roster: seen.roster ?? null, record: seen.record ?? [], fundIndex: seen.fundIndex ?? null,
       };
     });
     // each page that names a roster against that roster's entry for its seat; and no page without one beside pages with one
@@ -756,6 +810,21 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
         + `${withRecord.length} do: ${bare.slice(0, 5).map((r) => `${r.S} ${r.name}`).join(', ')}${bare.length > 5 ? ', …' : ''}`);
     }
     const record = { pages: withRecord.length, documents: [...house.keys()].sort() };
+    // the same for the fund: each page that names a fund index against that index's entry for its seat
+    const indexes = [...new Set(drawn.map((r) => r.fundIndex).filter(Boolean))];
+    for (const r of drawn.filter((x) => x.fundIndex)) {
+      const { where, fundShown } = shownBy.get(r.uid);
+      const doc = funds.get(r.fundIndex);
+      const entries = doc?.data?.seats;
+      if (!entries || typeof entries !== 'object') fail(where, `the fund index the page names could not be read from the host: ${r.fundIndex}`);
+      else for (const wrong of againstFund(Object.hasOwn(entries, r.uid) ? entries[r.uid] : undefined, fundShown)) fail(where, wrong);
+    }
+    const unindexed = indexes.length ? drawn.filter((r) => !r.fundIndex) : [];
+    if (unindexed.length) {
+      fail('fund', `${unindexed.length} seat page${unindexed.length === 1 ? ' names' : 's name'} no fund index though the host publishes ${indexes.join(', ')}: `
+        + `${unindexed.slice(0, 5).map((r) => `${r.S} ${r.name}`).join(', ')}${unindexed.length > 5 ? ', …' : ''}`);
+    }
+    const fundRecord = { published: indexes };
 
     // 4. an address that names no seat, in each state
     const probes = [
@@ -819,7 +888,7 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
       asked: client ? 'plain client' : 'browser',
       withheld: [...run.withheld].map(([request, count]) => ({ request, count })),
     };
-    return { base: origin, at: new Date().toISOString(), states: stateRows, seats, unknown, renamed, roster, record, totals, run: cost, failures };
+    return { base: origin, at: new Date().toISOString(), states: stateRows, seats, unknown, renamed, roster, record, fund: fundRecord, totals, run: cost, failures };
   } catch (e) {
     // a sweep that is stopped says what it withheld until then, as one that ends does
     if (e instanceof CannotRun && client) e.details.push(row('withheld', withheldText([...run.withheld].map(([request, count]) => ({ request, count })))));
@@ -863,6 +932,15 @@ function recordLine(result) {
     + (wrong ? 'and not every one shows what its documents give (the failures below say which)' : 'each counted again from the documents it names');
 }
 
+/* Whose word the pages' fund sections are: the published fund index's, held to it page by page, or nobody's yet. */
+function fundLine(result) {
+  const published = result.fund?.published ?? [];
+  if (!published.length) return 'no fund record is published at this host: each seat page shows the committed record or says its record has not been added';
+  const wrong = result.failures.some((f) => /fund/.test(f));
+  return wrong ? `fund index ${published.join(', ')}: not every seat page shows what it has for the seat (the failures below say which)`
+    : `fund index ${published.join(', ')}: every seat page shows what it has for the seat, a record or that the portal has none, and where it has no entry the committed record or that none has been added`;
+}
+
 /* What the whole run found and cost, a line each. */
 function closing(result) {
   const t = result.totals, cost = result.run;
@@ -874,6 +952,7 @@ function closing(result) {
     `${reopened} of ${result.renamed.length} renamed addresses open the seat they were renamed to`,
     rosterLine(result),
     recordLine(result),
+    fundLine(result),
     `${cost.pages} pages in ${(cost.ms / 1000).toFixed(1)} s, at most ${cost.concurrency} at a time; `
       + `${cost.requests.sent} requests reached the host and ${cost.requests.cached} more were answered from the browser's cache`,
     asking(cost),

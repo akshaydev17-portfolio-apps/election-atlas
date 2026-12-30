@@ -30,10 +30,10 @@ import { gzipSync } from 'node:zlib';
 import puppeteer from 'puppeteer-core';
 import { parseArgs as probeArgs, passage, probe, report as probeReport, summary as probeSummary } from './gate-probe.mjs';
 import {
-  CannotRun, NO_SITTING_MEMBER, NO_SUCH_SEAT, USER_AGENT, accessHeaders, againstRecord, againstRoster, answerLines, cannotRunSummary, cannotRunText, expectedStates,
+  CannotRun, NO_SITTING_MEMBER, NO_SUCH_SEAT, USER_AGENT, accessHeaders, againstFund, againstRecord, againstRoster, answerLines, cannotRunSummary, cannotRunText, expectedStates,
   headersFor, parseArgs, prepare, report, summary, sweep, unmet,
 } from './mp-pages.mjs';
-import { NO_SITTING_MEMBER as PAGE_SAYS, vacantLine } from '../lib/mp.ts';
+import { MPLADS_MISSING, NO_FUND_RECORD, NO_SITTING_MEMBER as PAGE_SAYS, vacantLine } from '../lib/mp.ts';
 import { AT_ONCE, PlainClient } from './plain-client.mjs';
 import { MP_MANIFEST, otherHost, standIn } from './stand-in.mjs';
 
@@ -52,6 +52,8 @@ const found = ({ base, at, run, ...rest }) => rest;
 /* The same without the length of a page that draws the fund's two dials: each counts its percentage up from "0.0%"
    ("16.8%", "100.0%") once the page is ready, so that length is the one of the frame it was read in. */
 const settled = ({ seats, ...rest }) => ({ ...rest, seats: seats.map(({ len, ...seat }) => (seat.hasFund ? seat : { ...seat, len })) });
+/* A section's text as a record keeps it: its first 90 characters (mp-pages.mjs CLIP). */
+const kept = (text) => text.slice(0, 90);
 /* How far the two dials can move it: two characters each. */
 const DIALS_DRIFT = 4;
 
@@ -98,8 +100,8 @@ test('the whole sweep over the assembled site, through the plain client: 36 stat
     states: 36, stateSeats: 543, links: 543, opened: 543,
     // every seat but Surat, whose 2024 result (returned unopposed) the data does not hold yet
     named: 542, party: 542,
-    // the fund records collected by hand so far: Uttar Pradesh's 80 seats and Gurdaspur and Bathinda in Punjab.
-    // and the two Parliament records collected by hand (Gorakhpur, Bathinda): this stand-in publishes none
+    // the fund records collected by hand so far: Uttar Pradesh's 80 seats and Gurdaspur and Bathinda in Punjab; and the two
+    // Parliament records collected by hand (Gorakhpur, Bathinda). The stand-in publishes neither (below, "a fund record published")
     fund: 82, record: 2,
     // every seat of the 31 legislatures: all but the six seats of the union territories with no assembly
     assembly: 537,
@@ -113,18 +115,22 @@ test('the whole sweep over the assembled site, through the plain client: 36 stat
   assert.equal(result.seats.length, 543);
   const seat = (S, c) => result.seats.find((r) => r.S === S && r.c === c);
   assert.deepEqual(Object.keys(seat('IN-WB', 'krishnanagar')),
-    ['S', 'c', 'uid', 'name', 'ready', 'opened', 'head', 'hero', 'fund', 'rec', 'ac', 'news', 'mlaLinks', 'len', 'named', 'hasParty', 'hasFund', 'hasRec', 'hasNews', 'roster', 'record']);
+    ['S', 'c', 'uid', 'name', 'ready', 'opened', 'head', 'hero', 'fund', 'rec', 'ac', 'news', 'mlaLinks', 'len', 'named', 'hasParty', 'hasFund', 'hasRec', 'hasNews', 'roster', 'record', 'fundIndex']);
   // the stand-in publishes no roster, as an environment no Harvester has published to: every page names the 2024 winner, and nothing failed
   assert.deepEqual(result.roster, { published: [] });
   assert.ok(result.seats.every((r) => r.roster === null));
   assert.match(report(result), /\nno roster is published at this host: each seat page names the 2024 winner, and says so\n/);
   assert.ok(site.seen.some((r) => r.path === MP_MANIFEST), 'each page asks which roster is published');
+  // nor a fund record: every page shows the committed one or says the seat's has not been added, and that is no failure
+  assert.deepEqual(result.fund, { published: [] });
+  assert.ok(result.seats.every((r) => r.fundIndex === null && (r.hasFund || r.fund === kept(MPLADS_MISSING))));
+  assert.match(report(result), /\nno fund record is published at this host: each seat page shows the committed record or says its record has not been added\n/);
   assert.equal(seat('IN-WB', 'krishnanagar').hero,
     'MM | View official photo on sansad.in ↗ | ALL INDIA TRINAMOOL CONGRESS | Mahua Moitra | WON THE SEAT · 2024 GENERAL ELECTION');
   // a seat with nothing collected says so in both sections
   const ahmednagar = seat('IN-MH', 'ahmednagar');
   assert.match(ahmednagar.hero, /Nilesh Dnyandev Lanke/);
-  assert.match(ahmednagar.fund, /^Not available yet — this member’s MPLADS record has not been added from/);
+  assert.match(ahmednagar.fund, /^Not available yet — this seat’s MPLADS record has not been added from/);
   assert.match(ahmednagar.rec, /^Not available yet — this member’s Sansad record has not been added from/);
   // and still lists its six assembly seats, which Maharashtra's assembly map gives it
   assert.deepEqual([ahmednagar.named, ahmednagar.hasParty, ahmednagar.hasFund, ahmednagar.hasRec, ahmednagar.mlaLinks], [true, true, false, false, 6]);
@@ -207,16 +213,60 @@ const GOA = ['IN-GA'];
 const SYMBOLS = '/elections/india/data/photos/parties/';
 const goaMap = () => JSON.parse(JSON.stringify(expectedStates().find((s) => s.S === 'IN-GA')));
 
-/* Punjab with one file broken, that only Gurdaspur's page reads, on that page's
-   visits up to `visits`: with one page open at a time, the page last asked for is
-   the one asking for the file. */
+/* ── a fund record published at the host ──────────────────────────────────
+   The stand-in then answers the manifest's address, the fund index's and each
+   seat's document's as the Worker answers them from the bucket
+   (backend/src/mpdocs.js), in the shape the fund Harvester publishes
+   (harvest/fund.py, harvest/sets.py). The accounts, works and amounts are made up. */
+const FUND = 'data/mp/v1/fund.0123456789ab.json';
+const FUND_PATH = `/elections/india/${FUND}`;
+const FUND_READ = '2027-01-02T20:43:10Z';
+const partKey = (uid, mark = 'a') => `data/mp/v1/fund/${uid}.${mark.repeat(12)}.json`;
+const partPath = (uid, mark) => `/elections/india/${partKey(uid, mark)}`;
+const account = (id, name, works) => ({
+  id, name, name_on_works: name, tenure: { start: '2024-06-04', end: '2029-06-03' },
+  tiles: { allocated: 98000000, expenditure: 24500000, recommended: { works, rupees: works * 500000 }, sanctioned: { works, rupees: works * 200000 },
+    completed: { works: 0, rupees: 0 }, calamity: { count: 0, rupees: 0 } },
+  charts: { 'Location wise Development Work Recommendation': { Rural: works * 500000, Urban: 0 } },
+  works: Array.from({ length: works }, (_, i) => ({
+    id: id * 100 + i, category: 'Normal/Others', activity: 'made-up activity', description: `made-up work ${i + 1}`, agency: 'MADE UP AGENCY', letter_no: `LN/${i + 1}`,
+    stage: 'Pending for Sanction', recommended_amount: 500000, recommended_date: '02-Dec-2025', sanctioned_amount: null, sanctioned_date: null,
+  })),
+});
+const FUND_SOURCE = { publisher: 'mospi-mplads', url: 'https://mplads.mospi.gov.in/rest/PreLoginDashboardData/getMpAndConstCombo', sha256: 'a'.repeat(64),
+  fetched_at: FUND_READ, request: { method: 'POST', body: '{}' } };
+/* The document of the seat `uid`: one account of `works` works, or none (`works` null: the portal has no account for the seat). */
+const partBody = (uid, works) => JSON.stringify({
+  schema: 'mp/v1', kind: 'fund-seat', provenance: 'published', source: FUND_SOURCE, sources: [],
+  data: { seat: uid, state: 'IN-XX', loksabha: 18, term: '18th Lok Sabha', portal: {}, accounts: works === null ? [] : [account(7000, `MEMBER OF ${uid}`, works)], empty: [] },
+});
+/* The index over `seats`, { uid: works } (null: no account), each named under `mark`. */
+const indexBody = (seats, mark) => JSON.stringify({
+  schema: 'mp/v1', kind: 'fund', provenance: 'published', source: FUND_SOURCE, sources: [],
+  data: { loksabha: 18, term: '18th Lok Sabha',
+    seats: Object.fromEntries(Object.entries(seats).map(([uid, works]) => [uid, { key: partKey(uid, mark), content: 'e'.repeat(64), works: works ?? 0 }])) },
+});
+const FUND_MANIFEST = { status: 200, body: JSON.stringify({ schema: 'mp/v1', published_at: '2027-01-02T22:43:00Z', held: {},
+  documents: { fund: { key: FUND, fetched_at: FUND_READ } } }) };
+/* `index(n)` is the answer to the n-th read of the fund index (from 1): a page's own read, or the sweep's. `parts` are the
+   seats' documents by path, and `manifest(n)` the answer to the n-th read of the manifest (null: nothing is published). */
+const fundPublishing = (index, parts = {}, manifest = () => FUND_MANIFEST) => {
+  let reads = 0, asked = 0;
+  return (path) => (path === MP_MANIFEST ? manifest(++asked) : path === FUND_PATH ? index(++reads) : Object.hasOwn(parts, path) ? parts[path] : null);
+};
+
+/* Punjab with a fund record published for Gurdaspur alone, whose document only
+   Gurdaspur's page reads, and that document broken on that page's visits up to
+   `visits`: with one page open at a time, the page last asked for is the one
+   asking for the file. */
 async function gurdaspurBroken(answer, visits, direct) {
-  const file = '/elections/india/data/mplads/IN-PB/gurdaspur.json';
+  const file = partPath('S19_1');
+  const published = fundPublishing(() => ({ status: 200, body: indexBody({ S19_1: 3 }) }), { [file]: { status: 200, body: partBody('S19_1', 3) } });
   let opened = 0;
   const site = await serving(standIn(DIST, {
     replace: (path) => {
       if (path === '/elections/india/mp/') opened = site.seen.filter((r) => r.path === '/elections/india/mp/?s=IN-PB&c=gurdaspur').length;
-      return path === file && opened <= visits ? answer : null;
+      return path === file && opened <= visits ? answer : published(path);
     },
   }));
   const result = await sweep({ base: site.origin, browser, direct, states: ['IN-PB'], concurrency: 1, timeout: 8000 });
@@ -348,15 +398,20 @@ for (const { how: mode, direct } of MODES) {
       assert.equal(opened, 2);
       assert.equal(result.totals.opened, 13);
       assert.equal(result.seats.find((r) => r.c === 'gurdaspur').hasFund, true, 'what is recorded is the second visit');
+      // Gurdaspur's published record, and Bathinda's committed one, which no published document replaces here
+      assert.deepEqual([result.fund, result.totals.fund], [{ published: [FUND] }, 2]);
     });
 
     test(`a file that ${how} on both visits is a failure, and the page is not opened a third time (${mode})`, async () => {
       const { result, opened } = await gurdaspurBroken(answer, 2, direct);
       assert.equal(opened, 2);
-      assert.equal(result.failures.length, 1, result.failures.join('\n'));
+      // the request that failed, and what the page then could not show
+      assert.equal(result.failures.length, 2, result.failures.join('\n'));
       const [, error] = result.failures[0].match(
-        /^seat IN-PB Gurdaspur \(\/elections\/india\/mp\/\?s=IN-PB&c=gurdaspur\): request failed: (\S+) \/elections\/india\/data\/mplads\/IN-PB\/gurdaspur\.json$/) ?? [];
+        /^seat IN-PB Gurdaspur \(\/elections\/india\/mp\/\?s=IN-PB&c=gurdaspur\): request failed: (\S+) \/elections\/india\/data\/mp\/v1\/fund\/S19_1\.a{12}\.json$/) ?? [];
       assert.match(error ?? '', said(direct), result.failures[0]);
+      assert.equal(result.failures[1], 'seat IN-PB Gurdaspur (/elections/india/mp/?s=IN-PB&c=gurdaspur): '
+        + `the page shows the committed fund record in place of the one the fund index names for this seat: ${partKey('S19_1')}`);
     });
   }
 
@@ -626,6 +681,113 @@ for (const { how: mode, direct } of MODES) {
     assert.ok(result.failures.includes(`seat IN-SK Sikkim (/elections/india/mp/?s=IN-SK&c=sikkim): the roster the page names could not be read from the host: ${ROSTER}`),
       result.failures.join('\n'));
     assert.ok(result.failures.some((f) => f.includes(`request failed: 404 ${ROSTER_PATH}`)), result.failures.join('\n'));
+  });
+}
+
+/* ── a fund record published at the host: each page against the index ─── */
+
+test('a page against the fund index\'s entry for its seat: the document the entry names, as many works, and a record, none on the portal, or none added', () => {
+  const entry = { key: partKey('S05_1'), content: 'e'.repeat(64), works: 3 };
+  const record = { state: 'record', key: partKey('S05_1'), works: '3', label: 'Fund record of MEMBER OF S05_1, as the eSAKSHI MPLADS portal names the member.', none: '', steps: 5 };
+  assert.deepEqual(againstFund(entry, record), []);
+  assert.deepEqual(againstFund(entry, { ...record, key: partKey('S05_1', 'b') }),
+    [`the page shows the fund record ${partKey('S05_1', 'b')}; the fund index names ${partKey('S05_1')}`]);
+  assert.deepEqual(againstFund(entry, { ...record, works: '4' }), ['the page\'s fund record holds 4 works; the fund index says 3']);
+  assert.deepEqual(againstFund(entry, { ...record, steps: 0 }), ['the page has a fund record and draws none of its figures']);
+  assert.deepEqual(againstFund(entry, { ...record, label: '' }), ['the page has a fund record and does not say whose it is']);
+  // the portal has no account for the seat: the page says so, and draws no figure
+  const empty = { key: partKey('S05_2'), content: 'e'.repeat(64), works: 0 };
+  const none = { state: 'none', key: partKey('S05_2'), works: '0', label: '', none: NO_FUND_RECORD, steps: 0 };
+  assert.deepEqual(againstFund(empty, none), []);
+  assert.deepEqual(againstFund(empty, { ...none, none: MPLADS_MISSING }), ['the fund record has no account for this seat and the page does not say the portal has none for this term']);
+  // an entry the page shows nothing of, or could not read
+  const absent = { state: 'absent', key: null, works: null, label: '', none: MPLADS_MISSING, steps: 0 };
+  assert.deepEqual(againstFund(entry, absent), [`the fund index names ${partKey('S05_1')} for this seat and the page shows no record of it`]);
+  assert.deepEqual(againstFund(entry, { ...absent, state: 'unread' }), [`the page could not read the fund record the index names for this seat: ${partKey('S05_1')}`]);
+  // the committed record in place of a published one is a failure; where there is no entry it is right
+  const committed = { state: 'committed', key: null, works: null, label: '', none: '', steps: 5 };
+  assert.deepEqual(againstFund(entry, committed), [`the page shows the committed fund record in place of the one the fund index names for this seat: ${partKey('S05_1')}`]);
+  assert.deepEqual(againstFund(undefined, committed), []);
+  assert.deepEqual(againstFund(undefined, { ...committed, steps: 0 }), ['the page has a committed fund record and draws none of its figures']);
+  // no entry and nothing committed: the page says the record has not been added, and nothing else
+  assert.deepEqual(againstFund(undefined, absent), []);
+  assert.deepEqual(againstFund(undefined, record), [
+    'the fund index has no entry for this seat and the page\'s fund section is in the state "record"',
+    'the fund index has no entry for this seat and the page does not say its record has not been added']);
+  assert.deepEqual(againstFund(undefined, { ...absent, state: 'unread' }), ['the page could not read this seat\'s entry in the fund index']);
+  for (const broken of [null, 'x', {}]) assert.deepEqual(againstFund(broken, record), ['the fund index\'s entry for this seat names no document']);
+});
+
+for (const { how: mode, direct } of MODES) {
+  test(`a fund record published: a seat with an account shows it, a seat the portal has none for says so, a seat with no entry says none has been added, and the index is read a few times, not once a page (${mode})`, async () => {
+    const states = ['IN-GA', 'IN-SK', 'IN-ML'];
+    const parts = { [partPath('S05_1')]: { status: 200, body: partBody('S05_1', 3) }, [partPath('S05_2')]: { status: 200, body: partBody('S05_2', null) } };
+    const site = await serving(standIn(DIST, { replace: fundPublishing(() => ({ status: 200, body: indexBody({ S05_1: 3, S05_2: null }) }), parts) }));
+    const result = await sweep({ base: site.origin, browser, direct, states });
+    assert.deepEqual(result.failures, []);
+    assert.deepEqual(result.fund, { published: [FUND] });
+    assert.equal(result.seats.length, 5);
+    assert.ok(result.seats.every((r) => r.fundIndex === FUND && r.roster === null));
+    const seat = (uid) => result.seats.find((r) => r.uid === uid);
+    assert.equal(seat('S05_1').fund, kept('Fund record of MEMBER OF S05_1, as the eSAKSHI MPLADS portal names the member. Source: eSAKSHI MPLADS portal ↗, read 3 Jan 2027'));
+    assert.equal(seat('S05_2').fund, kept(`${NO_FUND_RECORD} Source: eSAKSHI MPLADS portal ↗, read 3 Jan 2027`));
+    assert.ok(result.seats.filter((r) => !r.uid.startsWith('S05_')).every((r) => r.fund === kept(MPLADS_MISSING)));
+    assert.deepEqual([result.seats.map((r) => r.hasFund).filter(Boolean).length, seat('S05_1').hasFund, result.totals.fund], [1, true, 1]);
+    assert.match(report(result),
+      /\nfund index data\/mp\/v1\/fund\.0123456789ab\.json: every seat page shows what it has for the seat, a record or that the portal has none, and where it has no entry the committed record or that none has been added\n/);
+    assert.match(summary(result), /\n- fund index data\/mp\/v1\/fund\.0123456789ab\.json: every seat page shows what it has for the seat/);
+    // each page reads the index itself; the sweep's own reads are at most one for each page open when the first was read
+    const reads = site.seen.filter((r) => r.path === FUND_PATH).length;
+    assert.ok(reads >= 5 + 1 && reads <= 5 + 4, `${reads} reads of the fund index for 5 pages`);
+    // a seat's document is asked for by that seat's page alone
+    assert.deepEqual(site.seen.map((r) => r.path).filter((path) => path.startsWith('/elections/india/data/mp/v1/fund/')).sort(), [partPath('S05_1'), partPath('S05_2')]);
+  });
+
+  test(`a seat page that shows another fund record than the published index names is a failure (${mode})`, async () => {
+    // one page at a time: the first page reads an index, and what the host publishes when the sweep reads it is another
+    const parts = { [partPath('S05_1')]: { status: 200, body: partBody('S05_1', 3) }, [partPath('S05_1', 'b')]: { status: 200, body: partBody('S05_1', 5) } };
+    const index = (n) => ({ status: 200, body: n === 1 ? indexBody({ S05_1: 3 }) : indexBody({ S05_1: 5 }, 'b') });
+    const site = await serving(standIn(DIST, { replace: fundPublishing(index, parts) }));
+    const result = await sweep({ base: site.origin, browser, direct, states: GOA, concurrency: 1, timeout: 8000 });
+    const where = 'seat IN-GA North Goa (/elections/india/mp/?s=IN-GA&c=northgoa)';
+    assert.deepEqual(result.failures, [
+      `${where}: the page shows the fund record ${partKey('S05_1')}; the fund index names ${partKey('S05_1', 'b')}`,
+      `${where}: the page's fund record holds 3 works; the fund index says 5`,
+    ]);
+    assert.match(report(result), /\nfund index data\/mp\/v1\/fund\.0123456789ab\.json: not every seat page shows what it has for the seat \(the failures below say which\)\n/);
+  });
+
+  test(`a document the fund index names that is not that seat's fund record is a failure: the page says it could not read it, and draws none of it (${mode})`, async () => {
+    // South Goa's document under North Goa's name
+    const parts = { [partPath('S05_1')]: { status: 200, body: partBody('S05_2', 3) } };
+    const site = await serving(standIn(DIST, { replace: fundPublishing(() => ({ status: 200, body: indexBody({ S05_1: 3 }) }), parts) }));
+    const result = await sweep({ base: site.origin, browser, direct, states: GOA, timeout: 8000 });
+    assert.deepEqual(result.failures, ['seat IN-GA North Goa (/elections/india/mp/?s=IN-GA&c=northgoa): '
+      + `the page could not read the fund record the index names for this seat: ${partKey('S05_1')}`]);
+    const north = result.seats.find((r) => r.uid === 'S05_1');
+    assert.deepEqual([north.hasFund, north.fund], [false, 'This seat’s MPLADS record could not be read right now. Reload the page to try again.']);
+  });
+
+  test(`a seat page that names no fund index beside pages that read one is a failure (${mode})`, async () => {
+    // one page at a time: the manifest the first page reads names no fund record, and the one the next page reads does
+    const nothing = { status: 200, body: JSON.stringify({ schema: 'mp/v1', published_at: '2027-01-02T22:43:00Z', held: {}, documents: {} }) };
+    const parts = { [partPath('S05_2')]: { status: 200, body: partBody('S05_2', 3) } };
+    const site = await serving(standIn(DIST, {
+      replace: fundPublishing(() => ({ status: 200, body: indexBody({ S05_2: 3 }) }), parts, (n) => (n === 1 ? nothing : FUND_MANIFEST)),
+    }));
+    const result = await sweep({ base: site.origin, browser, direct, states: GOA, concurrency: 1, timeout: 8000 });
+    assert.deepEqual(result.failures, [`fund: 1 seat page names no fund index though the host publishes ${FUND}: IN-GA North Goa`]);
+    assert.deepEqual(result.seats.map((r) => [r.fundIndex, r.hasFund]), [[null, false], [FUND, true]]);
+  });
+
+  test(`a fund index a page names that the host then does not give the sweep is a failure (${mode})`, async () => {
+    // each page's own read is answered; the sweep's, which follows the first page's, is not
+    const index = (n) => (n % 2 ? { status: 200, body: indexBody({}) } : { status: 404, body: 'Not Found' });
+    const site = await serving(standIn(DIST, { replace: fundPublishing(index) }));
+    const result = await sweep({ base: site.origin, browser, direct, states: ['IN-SK'], concurrency: 1, timeout: 8000 });
+    assert.ok(result.failures.includes(`seat IN-SK Sikkim (/elections/india/mp/?s=IN-SK&c=sikkim): the fund index the page names could not be read from the host: ${FUND}`),
+      result.failures.join('\n'));
+    assert.ok(result.failures.some((f) => f.includes(`request failed: 404 ${FUND_PATH}`)), result.failures.join('\n'));
   });
 }
 

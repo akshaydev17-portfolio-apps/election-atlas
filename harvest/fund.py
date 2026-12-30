@@ -55,6 +55,14 @@ on the map, or when no seat's document could be built. After five failed
 requests in a row the fetcher sends nothing more to the host; every seat not
 yet built is then failed without a request.
 
+Only the workflow's own job may ask the portal. Unless the run is
+harvest-fund.yml's, on a GitHub-hosted runner (GITHUB_ACTIONS,
+RUNNER_ENVIRONMENT and GITHUB_WORKFLOW_REF, as GitHub sets them), the pass
+refuses any host that is not this machine before a request is made, exits 1 and
+says so: a test, a check of a pull request or a person at a terminal never
+reaches mplads.mospi.gov.in through this file. harvest/politefetch.py refuses it too, by the same workflow's name,
+before a connection is made.
+
 --report writes what happened as JSON, for the job that opens the alert issue:
 how many requests were sent and how long the run took, the requests that
 failed, the seats that failed and why, and what the run counted. It holds
@@ -74,6 +82,7 @@ import re
 import sys
 import tempfile
 import time
+import urllib.parse
 from pathlib import Path
 
 if __package__ in (None, ''):
@@ -92,6 +101,8 @@ WORKS_KEY = 'Works Recommended'     # the tile whose report is every work of a m
 RUN_LIMIT = 225 * 60                # seconds; harvest-fund.yml's timeout-minutes is longer
 TIMEOUT = 90
 FAILED_REQUESTS_KEPT = 40           # in the report; every one is counted
+WORKFLOW = 'harvest-fund.yml'       # the one workflow whose job may ask the portal
+LOCAL = ('127.0.0.1', 'localhost', '::1')
 
 TERM = re.compile(r'^(\d+)(?:st|nd|rd|th) Lok Sabha$')
 TILE_STARTS = {'allocated': 'Allocated Limit', 'expenditure': 'Expenditure'}      # one figure each: rupees
@@ -464,14 +475,41 @@ def run_url(env):
     return f'{env["GITHUB_SERVER_URL"]}/{env["GITHUB_REPOSITORY"]}/actions/runs/{env["GITHUB_RUN_ID"]}'
 
 
+def may_not_ask(base, env):
+    """Why this run may not ask the host of `base`, or None when it may.
+
+    A host that is this machine (a stand-in) may always be asked. Any other is asked only by the job of
+    harvest-fund.yml on a GitHub-hosted runner, told by three values GitHub sets for every job: no test, no check of a
+    pull request and nobody at a terminal sends the portal a request by running this file."""
+    host = urllib.parse.urlsplit(base).hostname or ''
+    if host in LOCAL:
+        return None
+    missing = [name for name, held in (
+        ('GITHUB_ACTIONS is not "true"', env.get('GITHUB_ACTIONS') == 'true'),
+        ('RUNNER_ENVIRONMENT is not "github-hosted"', env.get('RUNNER_ENVIRONMENT') == 'github-hosted'),
+        (f'GITHUB_WORKFLOW_REF does not name {WORKFLOW}', f'/.github/workflows/{WORKFLOW}@' in (env.get('GITHUB_WORKFLOW_REF') or '')),
+    ) if not held]
+    if not missing:
+        return None
+    return f'only the job of {WORKFLOW} on a GitHub-hosted runner may ask {host}, and this is not it: {"; ".join(missing)}'
+
+
 def harvest(out, report=None, fetcher=None, base=FUND, data=DATA, say=print, env=None, wall=None, clock=time.monotonic):
     """The whole pass. True when at least one seat's document was built and written."""
     env = os.environ if env is None else env
     wall = wall or (lambda: dt.datetime.now(dt.timezone.utc))
     built_at = wall().replace(microsecond=0).isoformat().replace('+00:00', 'Z')
-    fetcher = fetcher or PoliteFetcher(timeout=TIMEOUT, run_limit=RUN_LIMIT, log=lambda line: say(f'   {line}'))
     said = {'harvester': 'fund', 'at': built_at, 'ok': False, 'requests': [], 'requests_sent': {}, 'seconds': None, 'failure': None,
             'documents': {}, 'unbuilt': {}, 'sets': {}}
+    refused = may_not_ask(base, env)
+    if refused:
+        said['failure'] = {'what': 'the guard on who may ask the host', 'reason': refused, 'status': None}
+        say(f'REFUSED: {refused}. Nothing was asked and nothing was built.')
+        if report:
+            Path(report).parent.mkdir(parents=True, exist_ok=True)
+            Path(report).write_text(json.dumps(said, indent=1) + '\n', encoding='utf-8')
+        return False
+    fetcher = fetcher or PoliteFetcher(workflow=f'.github/workflows/{WORKFLOW}', timeout=TIMEOUT, run_limit=RUN_LIMIT, log=lambda line: say(f'   {line}'))
     say(f'Weekly pass started {built_at}; client string: {fetcher.client}')
     started = clock()
     with tempfile.TemporaryDirectory() as cache:
