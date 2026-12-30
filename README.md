@@ -693,7 +693,6 @@ copy of the live database into the pre-prod database: not needed: it holds what 
 | `needed, because this commit's data pin differs from the one the pre-prod database was built from` | the merge moved `backend/atlas-source.json`'s commit or changed a file under `countries/IN/inputs/` |
 | `needed, because this commit's migrations are not the ones the pre-prod database was built with` | a migration file was edited or removed with none pending |
 | `needed, because the steps that build the pre-prod database have changed since it was built …` | `deploy.yml`, `backend/d1/ingest.py` or a file it loads, `backend/d1/preprod_copy.py`, or a `countries/*/sources.json` changed. A new version of the tool's actions is a change to `deploy.yml` |
-| `needed, because the pre-prod database lacks a document this commit lists` | every check above passed and the import would still have something to write |
 | `not needed: …` | none of the above. No copy is made, the migrations step finds none pending, the import prints `none needed`, and the run writes no row to any database |
 
 How it knows. The last step of a green pre-prod deploy that copied writes a small table into the
@@ -768,11 +767,24 @@ already holds (`CLOUDFLARE_API_TOKEN`, which needs Account Analytics Read, and h
 reading the same data set for the rows-read report). If the token loses that permission the
 answer is `not known`, and a copy is refused rather than made blind.
 
-**No measured figure is printed anywhere public.** The log and the job summary say only `yes`,
-`no` or `not known` and name the constant; the issue is in a public repository, so it says only
-that the threshold was reached or that the figure could not be read. The figure itself is on
-Cloudflare's dashboard, under the account's D1 usage. The rows-read report at the end of a
-deploy no longer prints rows written either.
+**This is a public repository, and its workflow logs print no figure measured from a database or
+its usage.** The guard's log says only `yes`, `no` or `not known` and names the constant; the
+issue is public too, so it says only that the threshold was reached or that the figure could not
+be read. The rule is also why the end-of-job report (the step "D1 rows read by this deploy") no
+longer prints rows written: removing those figures was required by it, not incidental. The rows
+read that report still prints are older than this rule's use here and were left as they were.
+
+So that the saving can still be seen, the same report says in words, in the log and in the job
+summary, what the deploy did:
+
+```
+this deploy copied the live database into the pre-prod database: no
+this deploy imported documents: no
+```
+
+The first is `yes` when the copy step ran or the copy was left to the migrations step, and `no`
+otherwise, so always `no` for a release. The second is `yes` exactly when the import step wrote.
+The measured figure is read privately, on Cloudflare's dashboard, under the account's D1 usage.
 
 ## Releases
 

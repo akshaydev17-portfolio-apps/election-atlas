@@ -51,13 +51,12 @@ name: Deploy
 #        reads: one line in the log says a copy is needed and why, or that none
 #        is. None is needed when the twin carries the record the last step of a
 #        green deploy wrote (step 14), is still in the state that record names,
-#        the live database is still in the state it was copied in, the commit's
-#        data pin, migrations and build steps are the record's, and the twin
-#        lacks no document the commit lists. Then a copy, the migrations and the
-#        import would produce what the twin already holds. A person can ask for
-#        a copy (the manual run's copy_live). When a migration of the commit is
-#        pending on a twin that has its record, the copy is left to step 6,
-#        where the tool makes it itself.
+#        the live database is still in the state it was copied in, and the
+#        commit's data pin, migrations and build steps are the record's. Then a
+#        copy, the migrations and the import would produce what the twin already
+#        holds. A person can ask for a copy (the manual run's copy_live). When a
+#        migration of the commit is pending on a twin that has its record, the
+#        copy is left to step 6, where the tool makes it itself.
 #     b. both environments, the guard on rows written (backend/d1/rows_guard.py):
 #        D1's rows written by the whole account over the trailing 31 days, read
 #        from Cloudflare's analytics with the deploy token, plus what this run
@@ -123,7 +122,9 @@ name: Deploy
 #     token "preprod-checks".
 # 12. What the run read from this environment's database, in D1's own numbers
 #     (backend/d1/rows_read.py): rows read only. For preprod that is the twin:
-#     step 5's reads of the live database are not in it.
+#     step 5's reads of the live database are not in it. It also says, yes or no
+#     and with no figure, whether this deploy copied the live database into the
+#     twin and whether it imported documents.
 # 13. preprod only, the MP page sweep (frontend/sweep/mp-pages.mjs) of what was
 #     just deployed, in a browser, with the same service token: all 36 state
 #     pages, each of the 543 seat links they give, an address that names no
@@ -404,8 +405,6 @@ jobs:
       #    them with the record the last step of a green deploy wrote.
       # 2. With the record: the record, and what the database holds (its
       #    tables, views and indexes, the migrations applied, the documents).
-      #    Then backend/d1/ingest.py is asked, as the import step asks it,
-      #    whether the commit lists a document the database lacks.
       # 3. What the live database holds, the same question. This is the one D1
       #    command in any workflow that runs against the other environment's
       #    database, and it can only read: its name comes from the Worker
@@ -437,32 +436,16 @@ jobs:
             echo "::error title=Not deployed::wrangler could not read $2 (its message, if it gave one, is above). Nothing was written; run the job again."
             exit 1
           }
-          # listed <where ingest.py's plan goes> <its other arguments>
-          listed() {
-            plan="$1"
-            shift
-            if ! python3 d1/ingest.py --data ../atlas-source/work/election-atlas/data --day all "$@" > "$plan" 2> "$work/refused.txt"; then
-              cat "$work/refused.txt"
-              echo "::error title=Not deployed::backend/d1/ingest.py refused the commit's data (above). Nothing was written."
-              exit 1
-            fi
-          }
           # shellcheck disable=SC2086
           $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --json \
             --command "SELECT name FROM sqlite_master WHERE type = 'table'" > "$work/twin-tables.json" \
             || unread "$work/twin-tables.json" "the tables of $D1_DATABASE"
           kind=$(python3 d1/preprod_copy.py kind "$work/twin-tables.json") || { echo "$kind"; exit 1; }
-          missing=no
           if [ "$kind" = recorded ]; then
             # shellcheck disable=SC2086
             $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --json \
               --command "SELECT 'object' AS kind, type || ' ' || name AS name, sql AS detail FROM sqlite_master UNION ALL SELECT 'migration', name, NULL FROM d1_migrations UNION ALL SELECT 'document', path, NULL FROM document UNION ALL SELECT 'record', key, value FROM atlas_preprod_copy" > "$work/twin.json" \
               || unread "$work/twin.json" "what $D1_DATABASE holds"
-            python3 d1/preprod_copy.py paths "$work/twin.json" > "$work/twin-paths.txt" || { cat "$work/twin-paths.txt"; exit 1; }
-            listed "$work/missing-plan.txt" --skip-present "$work/twin-paths.txt" --out "$work/missing.sql"
-            if grep -q '^INSERT INTO document ' "$work/missing.sql"; then
-              missing=yes
-            fi
           fi
           LIVE_D1_DATABASE=$(python3 worker_config.py production | sed -n 's/^D1_DATABASE=//p')
           test -n "$LIVE_D1_DATABASE"
@@ -471,12 +454,17 @@ jobs:
             --command "SELECT 'object' AS kind, type || ' ' || name AS name, sql AS detail FROM sqlite_master UNION ALL SELECT 'migration', name, NULL FROM d1_migrations UNION ALL SELECT 'document', path, NULL FROM document" > "$work/live.json" \
             || unread "$work/live.json" "what the live database holds"
           python3 d1/preprod_copy.py decide --kind "$kind" --twin "$work/twin.json" --live "$work/live.json" \
-            --asked "$COPY_ASKED" --missing "$missing" --work "$work"
+            --asked "$COPY_ASKED" --work "$work"
           copies=$(cat "$work/copies")
           if [ "$copies" = 0 ]; then
             echo 0 > "$work/planned-rows"
           else
-            listed "$work/whole-plan.txt" --out "$work/whole.sql"
+            if ! python3 d1/ingest.py --data ../atlas-source/work/election-atlas/data --day all --out "$work/whole.sql" \
+                   > "$work/whole-plan.txt" 2> "$work/refused.txt"; then
+              cat "$work/refused.txt"
+              echo "::error title=Not deployed::backend/d1/ingest.py refused the commit's data (above). Nothing was written."
+              exit 1
+            fi
             python3 d1/preprod_copy.py planned --plan "$work/whole-plan.txt" --copies "$copies" > "$work/planned-rows" \
               || { cat "$work/planned-rows"; exit 1; }
           fi
@@ -577,8 +565,10 @@ jobs:
       # of one already imported fails at the comparison below, in every order.
       # Nothing measured from the database is printed: no count of documents or
       # rows, in the plan or the result. They stay in files under RUNNER_TEMP,
-      # which end with the job.
+      # which end with the job. The output `imported` is yes when the step wrote
+      # and no when there was nothing to write.
       - name: Import the documents this commit lists and the database lacks
+        id: import
         working-directory: backend
         run: |
           set -o pipefail
@@ -609,6 +599,7 @@ jobs:
           fi
           if ! grep -q '^INSERT INTO document ' "$work/import.sql"; then
             echo "documents imported: none needed ($D1_DATABASE holds every document this commit lists)"
+            echo "imported=no" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # shellcheck disable=SC2086
@@ -621,6 +612,7 @@ jobs:
             exit 1
           fi
           echo "documents imported: yes (into $D1_DATABASE)"
+          echo "imported=yes" >> "$GITHUB_OUTPUT"
 
       # D1's analytics for the database (the 24-hour figures `wrangler d1 info`
       # shows), taken before the export below; the step "D1 rows read by this deploy" takes them again. For
@@ -802,9 +794,15 @@ jobs:
 
       # What this deploy read from D1, in D1's own numbers: each query's response
       # metadata, and the database's analytics before and after (the only figure
-      # that covers `wrangler d1 export`). Also written to the job summary.
+      # that covers `wrangler d1 export`). And, in words, whether this deploy
+      # copied the live database (the copy step or the migrations step; a release
+      # has no decision step, so COPY is empty and the answer is no) and whether
+      # it imported documents. Also written to the job summary.
       - name: D1 rows read by this deploy
         working-directory: backend
+        env:
+          COPY: ${{ steps.copy.outputs.copy }}
+          IMPORTED: ${{ steps.import.outputs.imported }}
         run: |
           # shellcheck disable=SC2086
           $WRANGLER d1 info "$D1_DATABASE" $WRANGLER_ENV --json > ../d1-info-after.json \

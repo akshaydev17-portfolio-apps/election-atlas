@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -124,6 +125,20 @@ class RowsRead(unittest.TestCase):
             self.assertNotIn('written', text)
             for figure in ('4,321', '4321', '120,391', '120391', '240,923', '240923', '120,532', '77'):
                 self.assertNotIn(figure, text)
+
+    def test_it_says_in_words_whether_the_deploy_copied_and_whether_it_imported_and_gives_no_figure_for_either(self):
+        summary = self.root / 'summary.md'
+        for copy, copied in (('yes', 'yes'), ('migrate', 'yes'), ('no', 'no'), ('', 'no')):    # '' is a release
+            for imported in ('yes', 'no'):
+                with self.subTest(copy=copy, imported=imported):
+                    summary.unlink(missing_ok=True)
+                    with mock.patch.dict(os.environ, {'COPY': copy, 'IMPORTED': imported, 'GITHUB_STEP_SUMMARY': str(summary)}):
+                        code, out = self.run_main(['--query', 'provenance gate=' + self.file('gate.json', GATE)])
+                    self.assertEqual(code, 0, out)
+                    for text, bullet in ((out, '  '), (summary.read_text(encoding='utf-8'), '- ')):
+                        self.assertEqual([line for line in text.splitlines() if 'this deploy' in line],
+                                         [f'{bullet}this deploy copied the live database into the pre-prod database: {copied}',
+                                          f'{bullet}this deploy imported documents: {imported}'])
 
 
 if __name__ == '__main__':

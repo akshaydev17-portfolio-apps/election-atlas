@@ -58,7 +58,6 @@ stops and raises something a person sees before the included amount can be passe
    | the data pin | `backend/atlas-source.json`'s repository, commit or path, or any file under `countries/IN/inputs/`, differs from the record |
    | the migrations | the migration files differ from the record with none pending (one was edited or removed) |
    | the recipe | `deploy.yml`, `backend/d1/ingest.py` and the modules it loads, `backend/d1/preprod_copy.py`, a `countries/*/sources.json`, or the tool's `preprod/after-seed.sql` if there is ever one, differ from the record |
-   | a missing document | all of the above match and the twin still lacks a document the commit lists |
 
    Anything the step cannot read is not a reason and not a pass: the job stops with nothing
    written.
@@ -111,12 +110,19 @@ stops and raises something a person sees before the included amount can be passe
    and may write issues and nothing else: no checkout, no secret, no GitHub environment. It
    adds a comment to the open issue of that title when there is one, and opens it otherwise.
 
-6. **No measured figure is printed where the public can read it.** The log says `under the
-   monthly threshold: yes`, `no` or `not known` and names the constant. The issue is in a public
-   repository, so it is a public surface too: it says that the threshold was reached, or that
-   the figure could not be read, and no number. The figure is on Cloudflare's dashboard. The
-   rows-written figures the deploy used to print at its end (`backend/d1/rows_read.py`) are
-   removed; the rows read stay.
+6. **This is a public repository, and its workflow logs print no figure measured from a database
+   or its usage.** The log says `under the monthly threshold: yes`, `no` or `not known` and
+   names the constant. The issue is a public surface too: it says that the threshold was
+   reached, or that the figure could not be read, and no number. The rows-written figures the
+   deploy used to print in its end-of-job report (`backend/d1/rows_read.py`) are removed, and
+   that removal was required by this rule, not incidental to the change. The rows read the
+   report prints are older than this change and are left as they were.
+
+   So that the saving can still be seen without a figure, the report says in words, yes or no
+   each, in the log and in the job summary, whether the deploy copied the live database into
+   the pre-prod database (the copy step ran, or the copy was left to `migrate`; always no for a
+   release) and whether it imported documents (the import step wrote). The measured figure is
+   read privately, on Cloudflare's dashboard.
 
 ## Why a skipped copy proves no less
 
@@ -219,7 +225,9 @@ for by what their source says they do:
 - a release that wrote the live database makes the next deploy copy, and one that wrote
   nothing does not;
 - a deploy that copied and failed leaves no record; a twin changed during a run that made no
-  copy fails the job;
+  copy fails the job, and so does a document imported in one;
+- the end-of-job report says in words whether the deploy copied and whether it imported, for
+  each combination of the two, and that a release did not copy;
 - the decision asks three `SELECT`s, two of the twin and one of the live database, and an
   unreadable answer to any of them, in seven shapes, stops the job with nothing written;
 - the guard says yes, no or not known and no digit; it refuses a planned copy when over or
@@ -241,7 +249,8 @@ Whether these tests notice a broken change was tried once, by hand, on a scratch
 change was broken in 29 ways, one at a time (the copy step unconditional again, each reason
 ignored in turn, a failed statement read as an empty answer, the guard never refusing, a release
 refused, a merge of code alone refused, the total printed, the alert opening a new issue each
-time, and so on), and the suites went red for all 29.
+time, and so on), and the suites went red for all 29. That was before the direct check for a
+missing document (see "Alternatives considered") was dropped, and has not been repeated since.
 
 **The stand-ins are not the real thing.** They repeat what wrangler, the tool and the two APIs
 say of themselves.
@@ -264,7 +273,7 @@ say of themselves.
   `migrate` with nothing pending and the import with nothing missing write no row (the import
   says so itself; `migrate` is the tool's), and that Cloudflare's dashboard shows no rows
   written for the twin for that deploy. That is the figure this change is for, and only the
-  dashboard has it, since no step prints it now;
+  dashboard has it (decision 6); the end-of-job report says `no` to both of its questions;
 - on the first merge with a migration after this: that the tool's `migrate` copies as its
   source says, and that the last step finds no record after it;
 - on the first refusal, if there ever is one: that a failed job's outputs reach the alert job,
@@ -289,6 +298,9 @@ say of themselves.
   the intended case: the twin ahead of the live database.
 - **Copy whenever the previous pre-prod deploy was not green.** A red smoke check or sweep
   would then cost a copy and prove nothing new: the twin is checked directly.
+- **Check directly for a document the commit lists and the twin lacks.** Dropped: with the record,
+  both states and all three pins matching, a listed document cannot be missing, and if one ever
+  were the import would write it and the record step would then fail the job.
 - **Always let the tool's `migrate` do the copying, and drop the `seed` step.** `migrate` copies
   only when a migration is pending; a data bump, a release and an emptied twin would go
   uncopied.

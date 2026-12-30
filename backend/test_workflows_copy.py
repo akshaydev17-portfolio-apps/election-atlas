@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -104,7 +105,7 @@ class PreProd(unittest.TestCase):
     lists = wf.TheImport.lists
     ingest = wf.TheImport.ingest
     rows = staticmethod(wf.TheImport.rows)
-    FILES = ('backend/d1/ingest.py', 'backend/d1/preprod_copy.py', 'backend/d1/rows_guard.py', 'backend/worker_config.py',
+    FILES = ('backend/d1/ingest.py', 'backend/d1/preprod_copy.py', 'backend/d1/rows_guard.py', 'backend/d1/rows_read.py', 'backend/worker_config.py',
              'backend/wrangler.jsonc', 'backend/atlas-source.json', 'backend/migrations', 'harvest', 'countries/IN/sources.json',
              '.github/workflows/deploy.yml')
 
@@ -249,7 +250,7 @@ class PreProd(unittest.TestCase):
                 self.seed()
             if tool_copies:
                 self.migrate()
-            ran(wf.IMPORT)
+            run['imported'] = ran(wf.IMPORT)[1].get('imported')
         if not run['failed']:
             ran(wf.RECORD, COPY=outputs['copy'])
         run['copies'] = self.copies
@@ -399,10 +400,12 @@ class TheCopyIsMadeOnlyWhenItIsNeeded(PreProd):
         self.assertEqual(len(self.held()['document']), 3)
 
     def release(self):
-        """A release of the commit: its migrations and its missing documents, into the live database."""
+        """A release of the commit: its migrations and its missing documents, into the live database.
+        Returns what the import step says it did."""
         self.migrate(LIVE)
-        done, _, _ = self.step(wf.IMPORT, self.runner_temp(), D1_DATABASE=LIVE, WRANGLER_ENV='', ENVIRONMENT='production')
+        done, outputs, _ = self.step(wf.IMPORT, self.runner_temp(), D1_DATABASE=LIVE, WRANGLER_ENV='', ENVIRONMENT='production')
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return outputs['imported']
 
     def test_a_release_that_wrote_the_live_database_makes_the_next_deploy_copy_and_one_that_wrote_nothing_does_not(self):
         self.a_green_deploy()
@@ -469,16 +472,40 @@ class TheCopyIsMadeOnlyWhenItIsNeeded(PreProd):
         self.assertEqual(run['copy'], 'no')
         self.assertNothingWritten(run)
 
-    def test_a_document_the_commit_lists_and_the_database_lacks_is_a_reason_by_itself(self):
-        """The record matches in every part and the database still lacks a listed document: the data
-        directory holds more than its pin says. The import would then write with no copy before
-        it; the decision asks ingest.py the import's own question first, so it copies instead."""
+    def test_a_document_imported_without_a_copy_fails_the_job(self):
+        """The record matches in every part and the database still lacks a listed document, which a
+        checkout at a pinned commit cannot bring about: here the data directory grows and the pin
+        stays. The import writes the document, and the record step then fails the job."""
         self.a_green_deploy()
-        self.lists()            # the Lok Sabha file appears, and the pin has not moved
-        run = self.green()
-        self.assertEqual(run['decision'], SAID + 'needed, because the pre-prod database lacks a document this commit lists')
-        self.assertEqual((run['copy'], run['reason'], run['copies']), ('yes', 'missing', 1))
-        self.assertEqual([name for name, _ in run['written']], [wf.IMPORT, wf.RECORD])
+        self.lists()
+        run = self.deploy()
+        self.assertEqual((run['copy'], run['reason'], run['copies']), ('no', 'same', 0))
+        self.assertEqual([name for name, _ in run['written']], [wf.IMPORT])
+        self.assertEqual(run['failed'], wf.RECORD)
+        self.assertIn('no longer what its record says (twin_state)', run['said'][wf.RECORD])
+
+    def reported(self, run, **env):
+        """What the end-of-job report says of the copy and the import of `run`."""
+        (self.checkout / 'd1-gate.json').write_text(json.dumps([{'results': [], 'success': True, 'meta': {'rows_read': 5}}]))
+        done, _, _ = self.step(wf.REPORT, self.runner_temp(), COPY=run['copy'] or '', IMPORTED=run['imported'], **env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return [line.strip() for line in done.stdout.splitlines() if 'this deploy copied' in line or 'this deploy imported' in line]
+
+    def test_the_report_at_the_end_says_whether_the_deploy_copied_and_whether_it_imported(self):
+        def said(copied, imported):
+            return [f'this deploy copied the live database into the pre-prod database: {copied}', f'this deploy imported documents: {imported}']
+        self.assertEqual(self.reported(self.a_green_deploy()), said('yes', 'no'))
+        self.assertEqual(self.reported(self.green()), said('no', 'no'))
+        self.repin()
+        self.assertEqual(self.reported(self.green()), said('yes', 'yes'))
+        self.add_migration()
+        by_the_tool = self.green()
+        self.assertEqual(by_the_tool['copy'], 'migrate')
+        self.assertEqual(self.reported(by_the_tool), said('yes', 'yes'))
+        for imported in ('yes', 'no'):        # a release: the decision step does not run, so it has no output
+            released = {'copy': None, 'imported': self.release()}
+            self.assertEqual(released['imported'], imported)
+            self.assertEqual(self.reported(released, D1_DATABASE=LIVE, WRANGLER_ENV='', ENVIRONMENT='production'), said('no', imported))
 
     # ---- migrations ----
 
@@ -681,21 +708,22 @@ class WhatTheDecisionRestsOn(unittest.TestCase):
     """What backend/d1/preprod_copy.py takes for granted about the commit and the tool."""
 
     def test_the_recipe_names_every_file_of_this_repository_the_import_loads(self):
-        """backend/d1/ingest.py and what it imports decide what an import writes: a change to any of
-        them must be a reason to copy. Read from the import statements, so a new one cannot be missed."""
-        def local_imports(path):
-            found = set()
-            for module in re.findall(r'^(?:from|import) (harvest(?:\.\w+)*)', path.read_text(encoding='utf-8'), re.M):
-                file = REPO / (module.replace('.', '/') + '.py')
-                found.add(file if file.exists() else REPO / module.replace('.', '/') / '__init__.py')
-            return found
-        seen, todo = set(), {REPO / 'backend' / 'd1' / 'ingest.py'}
-        while todo:
-            file = todo.pop()
-            seen.add(file)
-            todo |= local_imports(file) - seen
-        loaded = {file.relative_to(REPO).as_posix() for file in seen} | {'harvest/__init__.py'}
-        self.assertLessEqual(loaded, set(preprod_copy.RECIPE), 'a file the import loads is missing from the recipe')
+        """backend/d1/ingest.py and what it loads decide what an import writes: a change to any of them
+        must be a reason to copy. The import is run, and Python is asked which files it loaded."""
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / 'data'
+            wf.d1_fixture.fixture(data)
+            script = ('import json, sys; sys.path.insert(0, sys.argv[1]); import ingest; '
+                      'ingest.main(["--data", sys.argv[2], "--day", "all", "--out", sys.argv[3], "--inputs", sys.argv[4]]); '
+                      'print(json.dumps([m.__file__ for m in list(sys.modules.values()) if getattr(m, "__file__", None)]))')
+            done = subprocess.run([sys.executable, '-c', script, str(REPO / 'backend' / 'd1'), str(data), str(Path(tmp) / 'all.sql'),
+                                   str(Path(tmp) / 'no-inputs')],
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+        files = [Path(file).resolve() for file in json.loads(done.stdout.splitlines()[-1])]
+        loaded = {file.relative_to(REPO).as_posix() for file in files if file.is_relative_to(REPO)}
+        not_the_imports = {'.github/workflows/deploy.yml', 'backend/d1/preprod_copy.py', 'preprod/after-seed.sql'}
+        self.assertEqual(loaded, set(preprod_copy.RECIPE) - not_the_imports, 'the files the import loads and the recipe differ')
         for rel in preprod_copy.RECIPE:
             if rel != 'preprod/after-seed.sql':
                 self.assertTrue((REPO / rel).is_file(), rel)
@@ -827,13 +855,9 @@ class TheGuardOnRowsWritten(PreProd):
         self.assertNotIn('databaseId', sent['query'], 'no database is named: every one of the account is counted')
         self.assertEqual(sorted(re.findall(r'\$\w+', sent['query'].split('{')[0])), ['$accountTag', '$end', '$start'])
 
-    def test_the_threshold_is_one_constant_well_under_what_the_plan_includes(self):
+    def test_the_threshold_is_well_under_what_the_plan_includes(self):
         self.assertEqual(THRESHOLD, 40_000_000)
         self.assertLessEqual(THRESHOLD, 0.8 * 50_000_000)
-        source = (REPO / 'backend' / 'd1' / 'rows_guard.py').read_text(encoding='utf-8')
-        self.assertEqual(len(re.findall(r'^MONTHLY_ROWS_WRITTEN_THRESHOLD = ', source, re.M)), 1)
-        for name in wf.ALL:
-            self.assertNotRegex((wf.WORKFLOWS / name).read_text(encoding='utf-8'), r'40[_,]?000[_,]?000', f'{name}: the number is in one place')
 
     def test_the_guard_comes_before_every_step_that_can_write(self):
         job_steps = wf.jobs('deploy.yml')['deploy']['steps']

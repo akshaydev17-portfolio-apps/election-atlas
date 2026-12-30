@@ -75,6 +75,7 @@ SEPARATORS = ';&|()<>\n'
 SEED = 'Replace the pre-prod database with a copy of the live one (preprod)'
 MIGRATE = "Apply pending migrations to this environment's database"
 IMPORT = 'Import the documents this commit lists and the database lacks'
+REPORT = 'D1 rows read by this deploy'
 RECORD = "Record what the pre-prod database holds, for the next deploy's decision (preprod)"
 # The two steps in front of them: whether a pre-prod deploy copies, and the guard on rows written.
 DECIDE = 'Decide whether the pre-prod database needs a new copy of the live one (preprod)'
@@ -403,6 +404,11 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
         self.assertEqual(migrate['with']['env'], '${{ inputs.environment }}', 'the workflow\'s input, which no step can change')
         importing = named('deploy.yml', IMPORT)[1]
         self.assertNotIn('env', importing, 'handed nothing of its own: the database and environment are the names step\'s, as for every D1 command')
+        self.assertEqual(importing['id'], 'import')
+        report = named('deploy.yml', REPORT)[1]
+        self.assertEqual(report['env'], {'COPY': '${{ steps.copy.outputs.copy }}', 'IMPORTED': '${{ steps.import.outputs.imported }}'},
+                         'the report at the end is told what the decision and the import said')
+        self.assertTrue('if' not in report and runs_for(report, 'production'))
         for step in (migrate, importing):
             with self.subTest(step=step['name']):
                 self.assertNotIn('if', step, 'the same step runs for pre-prod and for a release')
@@ -1109,10 +1115,13 @@ class TheImport(unittest.TestCase):
         (self.state / 'calls.jsonl').write_text('')
         runner_temp = self.root / 'runner-temp'
         runner_temp.mkdir(exist_ok=True)
+        output = self.root / 'import-output'
+        output.write_text('')
         env = {'PATH': f"{self.root / 'bin'}:{os.environ['PATH']}", 'WRANGLER': self.settings['WRANGLER'],
                'D1_DATABASE': database, 'WRANGLER_ENV': flag,
-               'RUNNER_TEMP': str(runner_temp), 'STUB_D1': str(self.state), **more}
+               'RUNNER_TEMP': str(runner_temp), 'STUB_D1': str(self.state), 'GITHUB_OUTPUT': str(output), **more}
         done = run_step(self.job, self.step, env, self.checkout / self.step['working-directory'])
+        self.outputs = dict(line.split('=', 1) for line in output.read_text().splitlines())
         calls = [json.loads(line) for line in (self.state / 'calls.jsonl').read_text().splitlines()]
         return done, calls
 
@@ -1142,6 +1151,7 @@ class TheImport(unittest.TestCase):
                 done, calls = self.run_import()
                 self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
                 self.assertEqual(done.stdout.splitlines()[-1], f'documents imported: yes (into {TWIN})')
+                self.assertEqual(self.outputs, {'imported': 'yes'})
                 written = [words for words in calls if '--file' in words]
                 self.assertEqual(len(written), 1)
                 sql = Path(written[0][written[0].index('--file') + 1]).read_text(encoding='utf-8')
@@ -1170,6 +1180,7 @@ class TheImport(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertEqual(done.stdout.splitlines(), [f'documents imported: none needed ({TWIN} holds every document this commit lists)'])
             self.assertEqual(done.stderr, '')
+            self.assertEqual(self.outputs, {'imported': 'no'})
             self.assertNothingWritten(calls)
             self.assertEqual([words[:2] for words in calls], [['d1', 'execute']], 'one read: the list of documents held')
             self.assertEqual(self.rows(twin), held)
@@ -1280,6 +1291,7 @@ class TheImport(unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertEqual(len([words for words in calls if '--file' in words]), 1)
         self.assertNotIn('documents imported', done.stdout)
+        self.assertEqual(self.outputs, {})
         self.assertIn('[ERROR] D1 reset before execute completed!', done.stdout, 'wrangler\'s reason is printed')
         self.assertNotIn('rows written', done.stdout, 'and its count of rows is not')
         self.assertTrue(done.stdout.splitlines()[-1].startswith('::error title=Import failed::'))

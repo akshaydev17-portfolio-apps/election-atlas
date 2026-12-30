@@ -2,9 +2,8 @@
 """Whether a pre-prod deploy has to copy the live database again, and the record that lets it not.
 
     python3 backend/d1/preprod_copy.py kind    twin-tables.json
-    python3 backend/d1/preprod_copy.py paths   twin.json
     python3 backend/d1/preprod_copy.py decide  --kind recorded --twin twin.json --live live.json \\
-                                               --asked false --missing no --work <dir>
+                                               --asked false --work <dir>
     python3 backend/d1/preprod_copy.py planned --plan whole-plan.txt --copies 1
     python3 backend/d1/preprod_copy.py record  --kind recorded --twin twin-after.json --work <dir> \\
                                                --copy no --commit <sha> --out record.sql
@@ -31,10 +30,9 @@ that writes a database in this repository changes one of them: a release applies
 imports documents, and a copy replaces every table.
 
 The next deploy skips the copy only when all of this is still so: the record is there, the
-pre-prod database is in the state it names, the live database is in the state it names, the
-commit's three pins are the record's, and the pre-prod database lacks no document the commit
-lists. Then copying, migrating and importing would produce what is already there. Anything else
-is a reason to copy, and the reason is printed in one line.
+pre-prod database is in the state it names, the live database is in the state it names, and the
+commit's three pins are the record's. Then copying, migrating and importing would produce what
+is already there. Anything else is a reason to copy, and the reason is printed in one line.
 
 The record is inside the database it describes, so it cannot outlive it: the tool's copy drops
 every table first, and a copy that fails empties the database. A deploy that copied and then
@@ -97,7 +95,6 @@ REASONS = {
     'migrations': 'needed, because this commit\'s migrations are not the ones the pre-prod database was built with',
     'recipe': 'needed, because the steps that build the pre-prod database have changed since it was built '
               '(the deploy workflow, the import or this decision)',
-    'missing': 'needed, because the pre-prod database lacks a document this commit lists',
     'same': 'not needed: it holds what a green deploy of this data pin left, and the live database has not changed since',
 }
 SAID = 'copy of the live database into the pre-prod database: '
@@ -137,7 +134,7 @@ def own(name):
 
 
 def read_state(path):
-    """(state digest, applied migrations, document paths, record) from an answer to SQL_STATE or
+    """(state digest, applied migrations, record) from an answer to SQL_STATE or
     SQL_STATE_AND_RECORD. The record is {} when the answer has none."""
     objects, migrations, documents, record = [], [], [], {}
     for row in rows(path):
@@ -157,7 +154,7 @@ def read_state(path):
             raise Unreadable(f'{path}: a row of an unknown kind')
     listed = [sorted(objects, key=lambda o: o[0]), sorted(migrations), sorted(documents)]
     digest = hashlib.sha256(json.dumps(listed, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()
-    return digest, sorted(migrations), sorted(documents), record
+    return digest, sorted(migrations), record
 
 
 def digest_of(files, root=REPO):
@@ -187,20 +184,20 @@ def pins(root=REPO):
     }
 
 
-def decide(kind, twin, live, asked, missing, root=REPO):
+def decide(kind, twin, live, asked, root=REPO):
     """(copy, reason, copies, live state): `copy` is yes, migrate or no; `copies` is how many copies
     of the live database this run may make, for the guard on rows written.
 
     `twin` is the answer to SQL_STATE_AND_RECORD (only read when `kind` is recorded), `live` the
     answer to SQL_STATE asked of the live database."""
-    live_state, live_applied, _, _ = read_state(live)
+    live_state, live_applied, _ = read_state(live)
     files = migration_files(root)
     # After a copy the pre-prod database has the live one's migrations: one of the commit's that
     # is not among them is pending then, and the tool copies a second time before it applies it.
     after_a_copy = 1 + (1 if set(files) - set(live_applied) else 0)
     if kind != 'recorded':
         return 'yes', 'empty' if kind == 'empty' else 'no-record', after_a_copy, live_state
-    twin_state, twin_applied, _, record = read_state(twin)
+    twin_state, twin_applied, record = read_state(twin)
     if not all(isinstance(record.get(key), str) and record[key] for key in COMPARED):
         return 'yes', 'no-record', after_a_copy, live_state
     if set(files) - set(twin_applied):
@@ -212,7 +209,6 @@ def decide(kind, twin, live, asked, missing, root=REPO):
               else 'data-pin' if record['data_pin'] != now['data_pin']
               else 'migrations' if record['migrations_pin'] != now['migrations_pin']
               else 'recipe' if record['recipe_pin'] != now['recipe_pin']
-              else 'missing' if missing
               else 'same')
     if reason == 'same':
         return 'no', reason, 0, live_state
@@ -247,7 +243,7 @@ def record(kind, twin, live_state, copy, commit, root=REPO, now=None):
     the end of the job contradicts what the job decided at its start."""
     if kind == 'empty':
         raise ValueError('the pre-prod database is empty at the end of a deploy that built a site from it')
-    twin_state, _, _, held = read_state(twin)
+    twin_state, _, held = read_state(twin)
     if copy in ('yes', 'migrate') and held:
         raise ValueError({
             'yes': 'the record of an earlier deploy is still in the pre-prod database after this run\'s copy, which drops every table',
@@ -279,14 +275,11 @@ def main(argv=None):
     sub = ap.add_subparsers(dest='command', required=True)
     p = sub.add_parser('kind', help='recorded, unrecorded or empty, from the answer to SQL_TABLES')
     p.add_argument('tables')
-    p = sub.add_parser('paths', help='the documents a database holds, one path a line, from an answer to SQL_STATE')
-    p.add_argument('state')
     p = sub.add_parser('decide', help='whether this deploy copies the live database, and why, in one line')
     p.add_argument('--kind', required=True, choices=('recorded', 'unrecorded', 'empty'))
     p.add_argument('--twin', help='the answer to SQL_STATE_AND_RECORD (a recorded database only)')
     p.add_argument('--live', required=True, help='the answer to SQL_STATE asked of the live database')
     p.add_argument('--asked', default='false', help='"true" when a person asked for the copy')
-    p.add_argument('--missing', default='no', choices=('yes', 'no'), help='whether the database lacks a document the commit lists')
     p.add_argument('--work', required=True, help='where the live database\'s state is kept for the record step')
     p = sub.add_parser('planned', help='the rows a run that copies may write')
     p.add_argument('--plan', required=True, help='what ingest.py printed for the whole of the commit\'s data')
@@ -302,12 +295,10 @@ def main(argv=None):
     try:
         if args.command == 'kind':
             print(kind_of(rows(args.tables)))
-        elif args.command == 'paths':
-            print('\n'.join(read_state(args.state)[2]))
         elif args.command == 'decide':
             if args.kind == 'recorded' and not args.twin:
                 ap.error('--twin is required for a recorded database')
-            copy, reason, copies, live_state = decide(args.kind, args.twin, args.live, args.asked == 'true', args.missing == 'yes')
+            copy, reason, copies, live_state = decide(args.kind, args.twin, args.live, args.asked == 'true')
             (Path(args.work) / 'live-state').write_text(live_state + '\n', encoding='utf-8')
             (Path(args.work) / 'copies').write_text(f'{copies}\n', encoding='utf-8')
             output(copy=copy, reason=reason)

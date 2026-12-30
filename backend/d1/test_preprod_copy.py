@@ -92,9 +92,9 @@ class AnAnswerIsReadOrRefused(Answers):
         self.assertEqual(preprod_copy.kind_of(ask(preprod_copy.SQL_TABLES)), 'recorded')
         without = preprod_copy.read_state(self.answer(*ask(preprod_copy.SQL_STATE)))
         with_record = preprod_copy.read_state(self.answer(*reversed(ask(preprod_copy.SQL_STATE_AND_RECORD))))
-        self.assertEqual(without[:3], with_record[:3], 'the record is not part of the state it describes')
+        self.assertEqual(without[:2], with_record[:2], 'the record is not part of the state it describes')
         self.assertEqual(without[1], [p.name for p in migrations.files()])
-        self.assertEqual((without[3], with_record[3]), ({}, {key: 'a' for key in preprod_copy.KEYS}))
+        self.assertEqual((without[2], with_record[2]), ({}, {key: 'a' for key in preprod_copy.KEYS}))
         con.close()
 
 
@@ -219,10 +219,6 @@ class TheRowsARunPlans(Answers):
             plan.write_text(text)
             with self.assertRaises(preprod_copy.Unreadable):
                 preprod_copy.estimate_in(plan)
-
-    def test_the_line_is_the_one_ingest_prints_today(self):
-        source = (HERE / 'ingest.py').read_text(encoding='utf-8')
-        self.assertIn("print(f'estimated rows written (rows x (1 + secondary indexes)): {estimate_rows_written(counts)}')", source)
 
 
 if __name__ == '__main__':

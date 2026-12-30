@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print what a deploy read from D1, in D1's own numbers. Nothing here is estimated.
+"""Print what a deploy read from D1, in D1's own numbers, and in words whether it copied or imported.
 
     python3 backend/d1/rows_read.py --before d1-info-before.json --after d1-info-after.json \\
         --query 'provenance gate=d1-gate.json'
@@ -23,9 +23,16 @@ A query file without `meta.rows_read` fails the run: the figure is printed as D1
 gave it or not at all. Analytics that D1 did not return are reported as missing,
 with a warning, and do not fail a deploy.
 
-Rows written are not printed, for a query or from the analytics. What the account
-has written is what backend/d1/rows_guard.py checks against the plan's included
-amount, and it prints no figure: this repository's logs are public.
+Whether the deploy copied the live database into the pre-prod database, and whether
+it imported documents, are said as yes or no. They come from the deploy job's own
+steps, as two variables: COPY, the decision step's `copy` (yes, migrate or no; empty
+in a release, which never copies), and IMPORTED, the import step's `imported`.
+
+Rows written are not printed, for a query or from the analytics. This repository is
+public, and its workflow logs print no figure measured from a database or its usage:
+the rule required their removal. What the account has written is what
+backend/d1/rows_guard.py checks against the plan's included amount, without a figure,
+and is read on Cloudflare's dashboard.
 
 The same lines go to the job summary when GITHUB_STEP_SUMMARY is set.
 """
@@ -65,9 +72,11 @@ def analytics(path):
     return {k: doc.get(k) for k in ('rows_read_24h', 'read_queries_24h')}
 
 
-def report(queries, before=None, after=None):
+def report(queries, before=None, after=None, copied=False, imported=False):
     """(lines to print, warnings, errors)."""
     lines, warnings, errors = ['D1 rows read, as D1 reports them:'], [], []
+    lines.append(f'  this deploy copied the live database into the pre-prod database: {"yes" if copied else "no"}')
+    lines.append(f'  this deploy imported documents: {"yes" if imported else "no"}')
     for label, path in queries:
         try:
             read = query_meta(path)
@@ -108,7 +117,9 @@ def main(argv=None):
         if not sep or not label or not path:
             ap.error(f'--query wants LABEL=FILE, got {q!r}')
         queries.append((label, path))
-    lines, warnings, errors = report(queries, args.before, args.after)
+    lines, warnings, errors = report(queries, args.before, args.after,
+                                     copied=os.environ.get('COPY') in ('yes', 'migrate'),
+                                     imported=os.environ.get('IMPORTED') == 'yes')
     print('\n'.join(lines))
     for w in warnings:
         print(f'::warning::{w}')
