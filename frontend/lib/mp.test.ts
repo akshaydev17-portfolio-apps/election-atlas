@@ -329,8 +329,8 @@ test('assembly seats: the ones under this constituency, in seat order; unmapped 
 
 // The join is the seat's number. By name, two seats listed nothing: the assembly
 // files hold their names cut short ("JANJGIR-CHAMPA (SC", "FATEHGARH SAHIB (SC").
-test('assembly seats: every Lok Sabha seat of the 8 mapped states lists its own, 256 seats in all', () => {
-  assert.equal(acStates.length, 8);
+test('assembly seats: every Lok Sabha seat of the 31 legislatures lists its own, 537 seats in all', () => {
+  assert.equal(acStates.length, 31);
   let listing = 0, listed = 0;
   for (const state of acStates) {
     const acs = readData<AcTopo>(`geo/ac/${state}.json`);
@@ -341,12 +341,14 @@ test('assembly seats: every Lok Sabha seat of the 8 mapped states lists its own,
       listed += seats.length;
     }
   }
-  assert.equal(listing, 256);
-  assert.equal(listed, 1618, 'every assembly seat of the 8 states, each under one Lok Sabha seat');
+  assert.equal(listing, 537, 'the 543 Lok Sabha seats less the 6 of the union territories with no assembly');
+  assert.equal(listed, 4123, 'every assembly seat of the 31 legislatures, each under one Lok Sabha seat');
   const under = (state: string, key: string) =>
     assemblySeats(readData<AcTopo>(`geo/ac/${state}.json`), findSeat(pcsOf(state), state, key)!)!.map(s => s.ac);
   assert.deepEqual(under('IN-CT', 'janjgirchampa'),
     ['Akaltara', 'Janjgir-Champa', 'Sakti', 'Chandrapur', 'Jaijaipur', 'Pamgarh (SC)', 'Bilaigarh (SC)', 'Kasdol']);
   assert.deepEqual(under('IN-PB', 'fatehgarhsahib'),
     ['Bassi Pathana (SC)', 'Fatehgarh Sahib', 'Amloh', 'Khanna', 'Samrala', 'Sahnewal', 'Payal (SC)', 'Raikot (SC)', 'Amargarh']);
+  assert.equal(under('IN-GJ', 'surat').length, 7, 'Surat, which the Commission\'s 2024 table leaves out');
+  assert.deepEqual(under('IN-GA', 'northgoa').length + under('IN-GA', 'southgoa').length, 40);
 });

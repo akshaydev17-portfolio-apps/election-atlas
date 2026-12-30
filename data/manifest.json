@@ -44,10 +44,10 @@
       "label": "Assembly constituency",
       "parent": "state",
       "geometry": "geo/ac/{region}.json",
-      "topologyObject": "constituencies",
-      "geometryKey": "AC_NAME",
+      "topologyObject": "acs",
+      "geometryKey": "ac",
       "results": "results/ac/{region}/{cycle}.json",
-      "note": "Assembly constituency boundaries and results. The boundary set covers only the states where it was validated against the current assembly size and the parliamentary nesting; the rest are absent on purpose. Results are keyed by each state's own assembly cycles (elections.ac.cycles). A cycle whose file is absent has not been added yet; availability.json says which are present."
+      "note": "Assembly constituency boundaries and results, for every legislature. geo/ac/{region}.json is a legislature's current map; a map it voted on before a redraw is a second file, and geo/ac/coverage.json names every map, the general elections held on each, and where each came from. Results are keyed by each state's own assembly cycles (elections.ac.cycles). A cycle whose file is absent has not been added yet; availability.json says which are present."
     },
     {
       "id": "ward",
@@ -79,8 +79,18 @@
     "ac": {
       "label": "Legislative Assembly",
       "level": "assembly",
-      "note_cycles": "The last three general elections to each mapped state's legislative assembly, as of 2026-11-02. Assembly polls run on each state's own calendar, so there is no single year list.",
+      "note_cycles": "The last three general elections to each of the eight legislatures mapped first, as of 2026-11-02. For the other 23, added 2026-12-30: the latest general election, and for Assam and for Jammu and Kashmir also the last one held on the constituencies in force before they were redrawn (2021 and 2014). Assembly polls run on each state's own calendar, so there is no single year list.",
       "cycles": {
+        "IN-AP": [
+          2024
+        ],
+        "IN-AR": [
+          2024
+        ],
+        "IN-AS": [
+          2021,
+          2026
+        ],
         "IN-BR": [
           2015,
           2020,
@@ -91,10 +101,53 @@
           2018,
           2023
         ],
+        "IN-DL": [
+          2025
+        ],
+        "IN-GA": [
+          2022
+        ],
+        "IN-GJ": [
+          2022
+        ],
+        "IN-HP": [
+          2022
+        ],
         "IN-HR": [
           2014,
           2019,
           2024
+        ],
+        "IN-JH": [
+          2024
+        ],
+        "IN-JK": [
+          2014,
+          2024
+        ],
+        "IN-KA": [
+          2023
+        ],
+        "IN-KL": [
+          2026
+        ],
+        "IN-MH": [
+          2024
+        ],
+        "IN-ML": [
+          2023
+        ],
+        "IN-MN": [
+          2022
+        ],
+        "IN-MP": [
+          2023
+        ],
+        "IN-MZ": [
+          2023
+        ],
+        "IN-NL": [
+          2023
         ],
         "IN-OD": [
           2014,
@@ -106,14 +159,32 @@
           2017,
           2022
         ],
+        "IN-PY": [
+          2026
+        ],
+        "IN-RJ": [
+          2023
+        ],
+        "IN-SK": [
+          2024
+        ],
+        "IN-TG": [
+          2023
+        ],
         "IN-TN": [
           2016,
           2021,
           2026
         ],
+        "IN-TR": [
+          2023
+        ],
         "IN-UP": [
           2012,
           2017,
+          2022
+        ],
+        "IN-UT": [
           2022
         ],
         "IN-WB": [

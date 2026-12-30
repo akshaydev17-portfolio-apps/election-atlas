@@ -82,8 +82,19 @@ Keyed by the `unique_id` carried on the geometry in `data/geo/india-pcs.json`
 
 Both `p` and the keys of `o` are party codes. Where `data/parties.json` covers the
 party, its code is used; otherwise the Election Commission's own abbreviation is
-kept verbatim. **A code not present in `parties.json` renders in the neutral
-fallback grey** — see *Known gaps*.
+kept verbatim. A code not present in `parties.json` renders in the neutral
+fallback grey. **Every party that has won a seat has an entry**, with a colour of
+its own and the page it was taken from: `frontend/lib/parties.test.ts` fails when a
+winner in these files has none, so a new winner is added to `parties.json` (its
+`note_additions` says how) in the change that brings its result.
+
+A party is looked up by its code **and the election's year**
+(`frontend/lib/parties.ts`), because one code names two parties: `JnP` is the Janata
+Party in 1980, 1984 and 1991, and Janasena since 2014. The `before` of its entry in
+`parties.json` holds that rule. The D1 `party` table keeps one row per code,
+whatever the year, and an import does not update a row already there, so a code
+imported before it had an entry keeps an empty name. A database built from nothing
+names `JnP` Janasena.
 
 ### `ls/detail/{year}.json` — candidate level
 
@@ -112,12 +123,22 @@ One directory per state, because a state page never needs another state's seats.
 Files are named by the state's own **assembly cycle** (UP polls in 2012, 2017,
 2022; Haryana in 2014, 2019, 2024), listed per state in
 `manifest.elections.ac.cycles`. Keys are the assembly constituency number *as the
-geometry carries it*, so they join to `data/geo/ac/{STATE}.json` with no lookup
-table. Each file has the same shape as its Lok Sabha counterpart: `{cycle}.json`
+geometry carries it*, so they join to the state's map with no lookup table. The map
+is the one that election was held on: each file carries its `delimitation`, and
+`data/geo/ac/coverage.json` names the map file for it (`data/geo/ac/{STATE}.json`
+for the constituencies in force, `{STATE}-{year}.json` for a map since redrawn:
+Assam 2021 is on `IN-AS-1976.json`). Each file has the same shape as its Lok Sabha counterpart: `{cycle}.json`
 holds `p`, `v` and `o` per seat, `{cycle}-detail.json` holds `c`, every candidate.
 
 An AC the report carries no result for (a poll countermanded and held later)
 is absent from `constituencies` and listed in the file's `no_result`.
+
+A member returned unopposed has one candidate with `v: 0`, and the seat is listed in
+the file's `uncontested`: no poll was held, so the pages show no margin for it. Where
+table 10 leaves such a seat out, the member comes from table 8 (Constituency Data
+Summary), and only where that table says the seat was uncontested. `nota_from_table_8`
+lists seats whose "none of the above" row table 10 does not print and table 8 does
+(Meghalaya 2023), taken only because they close table 10's own grand total exactly.
 
 ```json
 // IN-UP/2022.json  (constituencies)
@@ -149,7 +170,7 @@ and refuses a record whose provenance, publisher, host or sha256 is wrong:
 
 | path | harvested by | cross-checked against |
 | --- | --- | --- |
-| `ac/` | `countries/IN/harvest/harvest-ac-results.py`, from each report's table 10 | its tables 5 and 9 |
+| `ac/` | `countries/IN/harvest/harvest-ac-results.py`, from each report's table 10 | its tables 5 and 9, and the seat numbers of the map the election was held on |
 | `ls/byel/` | `countries/IN/harvest/harvest-ls-byel.py`, from ECI's by-election index cards | the PC geometry |
 
 ---
@@ -174,15 +195,42 @@ Published assembly cycles (colouring and hover card), from ECI spreadsheets:
 | IN-PB | 2017, 2022 |
 | IN-CT | 2023 |
 | IN-HR | 2019, 2024 |
+| IN-AP | 2024 |
+| IN-AR | 2024 |
+| IN-AS | 2021 (on the map before the 2023 redraw), 2026 |
+| IN-DL | 2025 |
+| IN-GA | 2022 |
+| IN-GJ | 2022 |
+| IN-HP | 2022 |
+| IN-JH | 2024 |
+| IN-JK | 2024 |
+| IN-KA | 2023 |
+| IN-KL | 2026 |
+| IN-MP | 2023 |
+| IN-MH | 2024 |
+| IN-MN | 2022 |
+| IN-ML | 2023 |
+| IN-MZ | 2023 |
+| IN-NL | 2023 |
+| IN-PY | 2026 |
+| IN-RJ | 2023 |
+| IN-SK | 2024 |
+| IN-TG | 2023 |
+| IN-TR | 2023 |
+| IN-UT | 2022 |
 
 Not yet harvested: the cycles ECI publishes only as PDF (UP 2012, PB 2012,
-HR 2014, OD 2014, BR 2015, CT 2013, CT 2018), and TN 2016, whose report's
-table 5 disagrees with its own table 10.
+HR 2014, OD 2014, BR 2015, CT 2013, CT 2018, JK 2014), and TN 2016, whose report's
+table 5 disagrees with its own table 10. For the 23 legislatures in the lower
+part of the table only the latest general election has been harvested (and Assam
+2021); their earlier elections are not listed as cycles at all.
 
-Boundaries exist for eight
-states only (`IN-BR IN-CT IN-HR IN-OD IN-PB IN-TN IN-UP IN-WB`, see
-`data/geo/ac/coverage.json`); every other state has no assembly geometry and
-therefore no assembly results.
+Boundaries exist for all 31 legislatures (`data/geo/ac/coverage.json` says which
+map each election was held on, where each map came from and when it was fetched);
+the five union territories with no assembly are listed there under `no_assembly`.
+The cycles of the 8 states in the upper part of the table come from the pinned
+github.io data; those of the other 23 are committed under
+`countries/IN/inputs/results/ac/`.
 
 `data/availability.json`, generated by `tools/build-availability.py`, is the
 current list of which optional files exist. The pages read it and show "not

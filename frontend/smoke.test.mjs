@@ -17,16 +17,24 @@
 // Every Lok Sabha seat on a state page is a link to its MP page, whether or not
 // a fund or Lok Sabha record has been added for it: a click and the keyboard
 // both open it, and an address that names no seat says so and lists the state's.
+// Every legislature's state page draws its assembly map inside the map's own
+// outline, filled with the latest result and credited to its publisher; an
+// election held on a map since redrawn is drawn on that map; and an assembly
+// seat opens its MLA page from its Lok Sabha seat's list.
+// Every seat of both maps of every state page can be brought to a size a finger
+// can land on with the map's own zoom, and Puducherry, whose territory lies in
+// four parts far apart, is drawn as four named insets.
 // On a phone (360, 390 and 412 px) every page must also lay out at exactly the
 // screen's width, so the browser never zooms the whole page out.
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join, normalize } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { APP, SHELL, serveFile, shellAssetBase, siteThemes, startSession, zoneFront } from './shell-contract/session.mjs';
+import { TAP } from './lib/mapview.ts';
 import { REGIME_TIERS } from './lib/regime.ts';
 
 const DIST = process.env.SMOKE_DIST ?? fileURLToPath(new URL('../dist/', import.meta.url));
@@ -351,6 +359,727 @@ test('MLA page: an assembly seat under Janjgir-Champa links to that seat\'s MP p
   assert.deepEqual([seen.loaded, seen.seat, seen.title], ['seat', 'S26_3', 'Janjgir-Champa']);
   assert.ok(seen.assembly.includes('Akaltara'));
 });
+
+/* ── every legislature has its assembly map, and every seat its page ───────
+   The record of the maps (geo/ac/coverage.json) says which legislatures are
+   drawn, from whom, and which map each election was held on; these read it from
+   the assembled site and hold the pages to it. */
+const siteData = (rel) => JSON.parse(readFileSync(join(DIST, 'elections/india/data', rel), 'utf8'));
+const coverageDoc = () => siteData('geo/ac/coverage.json');
+const latestAdded = (state) => Object.entries(siteData('availability.json').ac[state].cycles)
+  .filter(([, ok]) => ok).map(([y]) => Number(y)).pop();
+
+/* What the assembly panel of a state page shows. */
+const readAcPanel = (page) => page.evaluate(() => {
+  const shapes = [...document.querySelectorAll('#map-ac path.ac')];
+  // the text as written, not as CSS cases it
+  const text = (sel) => (document.querySelector(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  return {
+    shapes: shapes.length,
+    drawn: shapes.filter((p) => (p.getAttribute('d') || '').length > 8).length,
+    painted: shapes.filter((p) => !/^var\(/.test(p.style.getPropertyValue('--c'))).length,
+    // seats drawn past the map's outline: the outline is the shown map's own, so there are none
+    outside: (() => {
+      const edge = document.querySelector('#map-ac path.edge')?.getBBox();
+      if (!edge) return null;
+      const past = (b) => b.x < edge.x - 1.5 || b.y < edge.y - 1.5
+        || b.x + b.width > edge.x + edge.width + 1.5 || b.y + b.height > edge.y + edge.height + 1.5;
+      return shapes.filter((p) => past(p.getBBox())).length;
+    })(),
+    caption: text('#cap-ac'), credit: text('#ac-credit'),
+    noteLink: document.querySelector('#ac-credit .map-note a')?.getAttribute('href') ?? null,
+    creditLink: document.querySelector('#ac-credit p:not(.map-note) a')?.getAttribute('href') ?? null,
+    year: document.querySelector('#years-ac button[aria-pressed="true"]')?.textContent ?? null,
+    years: [...document.querySelectorAll('#years-ac button')].map((b) => b.textContent),
+    void: text('#ac-void'), panel: text('#panel-ac'),
+  };
+});
+const acDrawn = (page, n) => page.waitForFunction(
+  (want) => document.querySelectorAll('#map-ac path.ac').length === want && !document.querySelector('#years-ac button[disabled]'),
+  { timeout: 15000 }, n);
+
+const NEW_LEGISLATURES = ['IN-AP', 'IN-AR', 'IN-AS', 'IN-DL', 'IN-GA', 'IN-GJ', 'IN-HP', 'IN-JH', 'IN-JK', 'IN-KA', 'IN-KL',
+  'IN-MP', 'IN-MH', 'IN-MN', 'IN-ML', 'IN-MZ', 'IN-NL', 'IN-PY', 'IN-RJ', 'IN-SK', 'IN-TG', 'IN-TR', 'IN-UT'];
+
+test('the 23 legislatures added: each state page draws its assembly map, painted with its latest result, and credits it', async () => {
+  const coverage = coverageDoc();
+  assert.equal(Object.keys(coverage.checked).length, 31);
+  const esri = coverage.sources['esri-india'];
+  for (const state of NEW_LEGISLATURES) {
+    const cover = coverage.checked[state];
+    const map = cover.maps[cover.current];
+    const onMap = map.acs - Object.keys(map.no_territory ?? {}).length;
+    const year = latestAdded(state);
+    const result = siteData(`results/ac/${state}/${year}.json`);
+    const { page, problems } = await openPage(`/elections/india/state/?s=${state}`, '#map-ac path.ac');
+    await acDrawn(page, onMap);
+    await page.waitForFunction(() => /seat/.test(document.querySelector('#cap-ac')?.textContent ?? ''), { timeout: 15000 });
+    const seen = await readAcPanel(page);
+    await page.close();
+    assert.deepEqual(problems, [], state);
+    assert.equal(map.source, 'esri-india', state);
+    assert.equal(seen.shapes, onMap, `${state}: one shape a seat that has territory`);
+    assert.equal(seen.drawn, onMap, `${state}: every shape has an outline`);
+    assert.equal(seen.outside, 0, `${state}: no seat is drawn past the map's outline`);
+    assert.equal(seen.year, String(year), `${state}: the latest general election is the one shown`);
+    const withResult = Object.keys(result.constituencies).filter((no) => !(no in (map.no_territory ?? {}))).length;
+    assert.equal(seen.painted, withResult, `${state}: every seat with a result is filled with its party`);
+    assert.equal(seen.painted + Object.keys(result.no_result ?? {}).length, onMap, `${state}: the rest are the seats the report has no result for`);
+    assert.match(seen.caption, new RegExp(`^${Object.keys(result.constituencies).length} seats?$`), state);
+    assert.match(seen.credit, /Assembly boundaries: Esri India, “India Legislative Assembly Boundaries”, fetched 2026-12-\d\d\./, state);
+    assert.ok(seen.credit.endsWith(esri.basis), `${state}: ${seen.credit}`);
+    assert.equal(esri.basis, 'Reused under a licence held by the owner (owner statements 2026-12-28).');
+    assert.equal(seen.creditLink, esri.url, state);
+    assert.equal(seen.void, '', `${state}: no "no map" sentence`);
+    assert.doesNotMatch(seen.panel, /licensed for viewing|There is no map/, state);
+  }
+});
+
+test('the 23 legislatures added: a Lok Sabha seat of each lists its assembly seats, and one opens its MLA page with the latest result', async () => {
+  const coverage = coverageDoc();
+  for (const state of NEW_LEGISLATURES) {
+    const year = latestAdded(state);
+    const pcs = siteData(`geo/ls/${state}.json`).objects.pcs.geometries.map((g) => g.properties)
+      .sort((a, b) => Number(a.ls_seat_code) - Number(b.ls_seat_code));
+    const acs = siteData(`geo/ac/${state}.json`).objects.acs.geometries.map((g) => g.properties);
+    const pc = pcs[0];
+    const under = acs.filter((a) => String(a.pcno) === String(pc.ls_seat_code)).sort((a, b) => a.no - b.no);
+    const state_page = await openPage(`/elections/india/state/?s=${state}`, '#map-pc a[href*="/mp/"]');
+    const mpHref = await state_page.page.$$eval('#map-pc a[href*="/mp/"]',
+      (links, name) => links.find((a) => (a.getAttribute('aria-label') || '').startsWith(name + ','))?.getAttribute('href'), pc.ls_seat_name);
+    await state_page.page.close();
+    assert.ok(mpHref, `${state}: the state page links ${pc.ls_seat_name}`);
+    const { page, problems } = await openPage(mpHref, '.page[data-loaded="seat"]');
+    await page.waitForSelector('#ac-cross a', { timeout: 15000 });
+    const listed = await page.$$eval('#ac-cross a', (links) => links.map((a) => a.textContent));
+    assert.deepEqual(listed, under.map((a) => a.ac), `${state} ${pc.ls_seat_name}: its assembly seats, in seat order`);
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('#ac-cross a')]);
+    await page.waitForFunction(() => !/^—?$/.test(document.querySelector('#p-name')?.textContent ?? ''), { timeout: 15000 });
+    const mla = await page.evaluate(() => {
+      const text = (sel) => (document.querySelector(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim();
+      return { address: location.pathname + location.search, seat: text('#p-const'), name: text('#p-name'), role: text('#p-role'),
+        facts: text('#p-facts'), missing: text('#result-void'), parent: text('#pc-cross') };
+    });
+    await page.close();
+    assert.deepEqual(problems, [], state);
+    const first = under[0];
+    const detail = siteData(`results/ac/${state}/${year}-detail.json`);
+    const winner = [...detail.constituencies[String(first.no)].c].sort((a, b) => b.v - a.v)[0];
+    assert.match(mla.address, new RegExp(`^/elections/india/mla/\\?s=${state}&c=`), state);
+    assert.equal(mla.seat, first.ac, state);
+    assert.equal(mla.name.toLowerCase(), winner.n.toLowerCase().replace(/\s+/g, ' ').trim(), `${state} ${first.ac}: the member the report returns`);
+    assert.equal(mla.role, `MLA · ${year} assembly election`, state);
+    assert.equal(mla.missing, '', state);
+    assert.match(mla.facts, String(first.no) in (detail.uncontested ?? {}) ? /Unopposed/ : /Margin.*Votes.*Candidates/, state);
+    assert.match(mla.parent, new RegExp(`this seat sits inside PC — ${pc.ls_seat_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), state);
+    assert.ok(coverage.checked[state], state);
+  }
+});
+
+test('Assam: the 2021 election is drawn on the map it was held on, and 2026 on the map since the 2023 redraw', async () => {
+  const { page, problems } = await openPage('/elections/india/state/?s=IN-AS', '#map-ac path.ac');
+  await acDrawn(page, 126);
+  const now = await readAcPanel(page);
+  const outline2026 = await page.$eval('#map-ac path.ac[data-key="1"]', (p) => p.getAttribute('d'));
+  await page.click('#years-ac button[data-year="2021"]');
+  await page.waitForFunction(() => /before the 2023 redraw/.test(document.querySelector('#ac-credit')?.textContent ?? ''), { timeout: 15000 });
+  await acDrawn(page, 126);
+  const then = await readAcPanel(page);
+  const outline2021 = await page.$eval('#map-ac path.ac[data-key="1"]', (p) => p.getAttribute('d'));
+  await page.click('#years-ac button[data-year="2026"]');
+  await page.waitForFunction(() => !/before the 2023 redraw/.test(document.querySelector('#ac-credit')?.textContent ?? ''), { timeout: 15000 });
+  const back = await readAcPanel(page);
+  await page.close();
+  assert.deepEqual(problems, []);
+  assert.deepEqual(now.years, ['2021', '2026']);
+  assert.equal(now.year, '2026');
+  assert.match(now.credit, /^Assembly boundaries: Esri India/);
+  assert.equal(then.year, '2021');
+  assert.equal(then.painted, 126, 'all 126 seats of the earlier map carry their 2021 result');
+  assert.equal(then.outside, 0);
+  assert.match(then.credit, /The 2021 election was held on the constituencies in force before the 2023 redraw: 126 seats, drawn here as they were then\./);
+  assert.match(then.credit, /Assembly boundaries: DataMeet, “India_AC, assembly constituency boundaries”, fetched 2026-12-\d\d\. CC BY 2\.5 India$/);
+  assert.notEqual(outline2021, outline2026, 'seat 1 before the redraw is another shape than seat 1 after it');
+  assert.match(back.credit, /^Assembly boundaries: Esri India/);
+  assert.equal(back.painted, 126);
+});
+
+test('Jammu and Kashmir: 2014 is drawn on its 87 seats and says its result is not available yet; 2024 on the 90 of today', async () => {
+  const { page, problems } = await openPage('/elections/india/state/?s=IN-JK', '#map-ac path.ac');
+  await acDrawn(page, 90);
+  const now = await readAcPanel(page);
+  await page.click('#years-ac button[data-year="2014"]');
+  await acDrawn(page, 87);
+  const then = await readAcPanel(page);
+  await page.close();
+  assert.deepEqual(problems, []);
+  assert.equal(now.year, '2024');
+  assert.equal(now.painted, 90);
+  assert.equal(then.painted, 0, 'no result has been added for 2014, so nothing is filled');
+  assert.equal(then.outside, 0, 'the outline is the 87-seat map\'s own, Ladakh\'s four seats inside it');
+  assert.equal(now.outside, 0);
+  assert.match(then.panel, /Not available yet — Jammu and Kashmir 2014 assembly results have not been added/);
+  assert.match(then.credit, /held on the constituencies in force before the 2022 redraw: 87 seats/);
+  assert.match(then.credit, /DataMeet/);
+});
+
+test('Sikkim: Sangha, the seat with no territory, is named under the map and has its own page and result', async () => {
+  const { page, problems } = await openPage('/elections/india/state/?s=IN-SK', '#map-ac path.ac');
+  await acDrawn(page, 31);
+  const seen = await readAcPanel(page);
+  await page.close();
+  assert.deepEqual(problems, []);
+  assert.match(seen.caption, /^32 seats$/);
+  assert.match(seen.credit, /Sangha \(seat 32\) has no territory, so it is not on the map; it is counted in the table below\. Sangha’s result is on its MLA page\./);
+  assert.equal(seen.noteLink, '/elections/india/mla/?s=IN-SK&c=sangha');
+  const mp = await openPage('/elections/india/mp/?s=IN-SK&c=sikkim', '#ac-cross a');
+  const listed = await mp.page.$$eval('#ac-cross a', (links) => links.map((a) => a.textContent));
+  await mp.page.close();
+  assert.equal(listed.length, 32);
+  assert.equal(listed[31], 'Sangha');
+  const mla = await visit(seen.noteLink, '#p-role', /MLA · 2024 assembly election/);
+  assert.deepEqual(mla.problems, []);
+  assert.match(mla.text, /MLA · 2024 assembly election/i);
+  assert.match(mla.text, /Sangha/i);
+  assert.doesNotMatch(mla.text, /Result not available yet/i);
+});
+
+test('a member returned unopposed: the MLA page names them and says no poll was held (Mukto, Arunachal Pradesh)', async () => {
+  const { problems, text } = await visit('/elections/india/mla/?s=IN-AR&c=mukto', '#p-facts .fact', /Unopposed/);
+  assert.deepEqual(problems, []);
+  assert.match(text, /Pema Khandu/i);
+  assert.match(text, /Returned\s+Unopposed · no poll held/i);
+  assert.doesNotMatch(text, /Margin/i);
+});
+
+test('two seats of one state with one name each open their own page (Mandvi, Gujarat)', async () => {
+  const acs = siteData('geo/ac/IN-GJ.json').objects.acs.geometries.map((g) => g.properties).filter((p) => p.ac === 'Mandvi');
+  assert.equal(acs.length, 2);
+  const parents = [];
+  for (const seat of acs) {
+    const pc = siteData('geo/ls/IN-GJ.json').objects.pcs.geometries.map((g) => g.properties).find((p) => String(p.ls_seat_code) === String(seat.pcno));
+    const mp = await openPage(`/elections/india/mp/?s=IN-GJ&c=${pc.ls_seat_name.toLowerCase().replace(/[^a-z0-9]/g, '')}`, '#ac-cross a');
+    const href = await mp.page.$$eval('#ac-cross a', (links) => links.find((a) => a.textContent === 'Mandvi')?.getAttribute('href'));
+    assert.equal(href, `/elections/india/mla/?s=IN-GJ&c=mandvi&n=${seat.no}`);
+    await Promise.all([mp.page.waitForNavigation({ waitUntil: 'networkidle0' }), mp.page.click(`#ac-cross a[href$="n=${seat.no}"]`)]);
+    await mp.page.waitForSelector('#pc-cross a', { timeout: 15000 });
+    parents.push(await mp.page.$eval('#pc-cross a', (a) => a.textContent));
+    assert.deepEqual(mp.problems, []);
+    await mp.page.close();
+    assert.equal(parents.at(-1), `${pc.ls_seat_name} →`);
+  }
+  assert.notEqual(parents[0], parents[1]);
+});
+
+test('the legislatures mapped first still draw, now with their credit; a union territory with no assembly says so', async () => {
+  const coverage = coverageDoc();
+  for (const [state, shapes] of [['IN-UP', 403], ['IN-HR', 90], ['IN-TN', 234]]) {
+    const { page, problems } = await openPage(`/elections/india/state/?s=${state}`, '#map-ac path.ac');
+    await acDrawn(page, shapes);
+    await page.waitForFunction(() => /seat/.test(document.querySelector('#cap-ac')?.textContent ?? ''), { timeout: 15000 });
+    const seen = await readAcPanel(page);
+    await page.close();
+    assert.deepEqual(problems, [], state);
+    assert.equal(coverage.checked[state].maps['2008'].acs, shapes);
+    assert.ok(seen.painted > shapes - 4, `${state}: ${seen.painted} of ${shapes} filled`);
+    assert.equal(seen.outside, 0, state);
+    assert.equal(seen.credit, 'Assembly boundaries: DataMeet, “India_AC, assembly constituency boundaries”. CC BY 2.5 India', state);
+    assert.equal(seen.creditLink, 'https://github.com/datameet/maps/tree/master/assembly-constituencies');
+  }
+  for (const [state, name] of [['IN-CH', 'Chandigarh'], ['IN-LA', 'Ladakh']]) {
+    const { page, problems } = await openPage(`/elections/india/state/?s=${state}`, '#ac-void');
+    const seen = await readAcPanel(page);
+    await page.close();
+    assert.deepEqual(problems, [], state);
+    assert.equal(seen.void, `${name} has no legislative assembly, so there is no assembly map here. The Lok Sabha map beside this is complete and can be read on its own.`);
+    assert.equal(seen.shapes, 0);
+    assert.doesNotMatch(seen.panel, /licensed for viewing/);
+  }
+});
+
+/* ── every seat can be read and acted on ──────────────────────────────────
+   No one view holds every seat of a state at a size a finger can land on: at
+   360 px Uttar Pradesh's 403 seats share a frame 320 px wide. So the map zooms,
+   and a territory lying in parts far apart is drawn as one inset a part. These
+   measure the drawing in the browser, as built, not the map files:
+   - shown whole, the seats cover at least FILL of the map's box: no map is a
+     scatter of specks in an empty frame;
+   - at the closest zoom the map's own buttons reach, a circle TAP px across
+     fits inside every seat, on both maps of the state page of every mapped
+     legislature, on a desktop screen and on the narrowest phone;
+   - a visitor who taps where a state's smallest seat is, and again as the map
+     zooms in on whatever the tap landed on, arrives at that seat at tap size,
+     inside the frame, with its result open, and without leaving the page.
+   TAP is lib/mapview.ts's: 24 CSS px, the minimum target size of WCAG 2.2
+   (success criterion 2.5.8). FILL is a tenth. Measured on the site as built:
+   the emptiest map drawn in one frame, Andhra Pradesh's, covers a quarter of
+   its box; Puducherry in its insets covers 12% at the least (its Lok Sabha map
+   on a phone); Puducherry in one frame, as it was first drawn, covered 0.04%. */
+const FILL = 0.1;
+const MAP_VIEWS = [
+  ['a desktop screen, 1440 px', { width: 1440, height: 900 }],
+  ['a phone, 360 px', { width: 360, height: 800, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }],
+];
+/* These pages are opened with reduced motion asked for, which the map honours:
+   a zoom lands at once, so a test waits a moment, not the 280 ms of the glide.
+   The glide itself is looked at by eye, not tested. */
+const settle = () => new Promise((r) => setTimeout(r, 60));
+
+async function openState(state, viewport) {
+  const page = await browser.newPage();
+  await page.setViewport(viewport);
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  const problems = [];
+  page.on('console', (m) => { if (isProblem(m)) problems.push(`console: ${m.text()}`); });
+  page.on('pageerror', (e) => problems.push(`exception: ${e.message}`));
+  await page.goto(`${origin}/elections/india/state/?s=${state}`, { waitUntil: 'networkidle0' });
+  await page.waitForSelector('#map-ac path.ac', { timeout: 15000 });
+  await page.waitForSelector('#map-pc path.pc', { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelector('#panels.ready'), { timeout: 15000 });
+  await new Promise((r) => setTimeout(r, 250));
+  return { page, problems };
+}
+
+/* The share of a map's box its seats cover, as drawn now. */
+const filled = (page, id) => page.evaluate((id) => {
+  const svg = document.getElementById(id);
+  const pt = svg.createSVGPoint();
+  const paths = [...svg.querySelectorAll('path[data-key]')];
+  const boxes = paths.map((p) => p.getBBox());
+  const { width, height } = svg.viewBox.baseVal;
+  const N = 40;
+  let hit = 0;
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      pt.x = (width * (i + 0.5)) / N; pt.y = (height * (j + 0.5)) / N;
+      if (paths.some((p, n) => {
+        const b = boxes[n];
+        return pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height && p.isPointInFill(pt);
+      })) hit++;
+    }
+  }
+  return hit / (N * N);
+}, id);
+
+/* The seats of a map inside which no circle `size` CSS px across fits, as drawn
+   now: the circle's centre and 24 points round its rim must all lie in the
+   seat's fill. The centre is looked for on a grid that halves down to 1 px.
+   With `key`, only that seat is measured. */
+const tooSmall = (page, id, size, key = null) => page.evaluate((id, size, key) => {
+  const svg = document.getElementById(id);
+  const pt = svg.createSVGPoint();
+  const paths = [...svg.querySelectorAll('path[data-key]')].filter((p) => key === null || p.getAttribute('data-key') === key);
+  const small = [];
+  for (const p of paths) {
+    const m = p.getScreenCTM();
+    const k = Math.hypot(m.a, m.b);
+    const b = p.getBBox();
+    const rad = size / 2 / k;
+    const inside = (x, y) => { pt.x = x; pt.y = y; return p.isPointInFill(pt); };
+    let fits = false;
+    for (let step = Math.max(b.width, b.height) / 4; !fits; step /= 2) {
+      for (let y = b.y + rad; y <= b.y + b.height - rad && !fits; y += step) {
+        for (let x = b.x + rad; x <= b.x + b.width - rad && !fits; x += step) {
+          if (!inside(x, y)) continue;
+          fits = true;
+          for (let i = 0; i < 24 && fits; i++) fits = inside(x + rad * Math.cos((i * Math.PI) / 12), y + rad * Math.sin((i * Math.PI) / 12));
+        }
+      }
+      if (step * k <= 1) break;
+    }
+    if (!fits) small.push(p.getAttribute('aria-label') ?? p.parentNode.getAttribute('aria-label'));
+  }
+  return { seats: paths.length, small };
+}, id, size, key);
+
+/* Press the map's own "zoom in" until it will go no closer. A map whose seats
+   are all large has no zoom buttons, and is measured as it is. */
+async function zoomClosest(page, id) {
+  for (let presses = 0; presses < 12; presses++) {
+    const button = await page.$(`#${id} + .zoom .zoom-in:not([disabled])`);
+    if (!button) return presses;
+    await button.click();
+    await settle();
+  }
+  assert.fail(`${id}: still zooming in after 12 presses`);
+}
+
+for (const [where, viewport] of MAP_VIEWS) {
+  test(`every mapped legislature on ${where}: shown whole each map fills its frame, and zoomed closest every seat holds a ${TAP} px circle`, async () => {
+    const states = Object.keys(coverageDoc().checked).sort();
+    assert.equal(states.length, 31);
+    const wrong = [];
+    let seats = 0;
+    for (const state of states) {
+      const { page, problems } = await openState(state, viewport);
+      for (const id of ['map-ac', 'map-pc']) {
+        const share = await filled(page, id);
+        if (share < FILL) wrong.push(`${state} ${id}: shown whole, its seats cover ${(share * 100).toFixed(1)}% of the frame`);
+        await zoomClosest(page, id);
+        const seen = await tooSmall(page, id, TAP);
+        seats += seen.seats;
+        if (!seen.seats) wrong.push(`${state} ${id}: no seat drawn`);
+        for (const name of seen.small) wrong.push(`${state} ${id}: ${name} is under ${TAP} px at the closest zoom`);
+        // and the way back: one press shows the whole map again
+        const whole = await page.$(`#${id} + .zoom .zoom-whole:not([disabled])`);
+        if (whole) {
+          await whole.click();
+          await settle();
+          const k = await page.$eval(`#${id} .view`, (g) => new DOMMatrix(getComputedStyle(g).transform).a);
+          if (Math.abs(k - 1) > 1e-6) wrong.push(`${state} ${id}: "Whole map" left the map at ${k} times`);
+        }
+      }
+      await page.close();
+      if (problems.length) wrong.push(`${state}: ${problems.join('; ')}`);
+    }
+    assert.deepEqual(wrong, []);
+    assert.ok(seats > 4000 + 543 - 10, `${seats} seats measured`);
+  });
+}
+
+/* Where a seat is now, and what the page shows. `at` is where a finger aims: the
+   point of the seat farthest from its edge, on a 24 by 24 grid over its box, in
+   viewport coordinates (near an edge a tap lands on the neighbour as often). */
+const seatNow = async (page, id, key, size) => ({
+  fits: (await tooSmall(page, id, size, key)).small.length === 0,
+  ...await page.evaluate((id, key) => {
+    const svg = document.getElementById(id);
+    const p = svg.querySelector(`path[data-key="${key}"]`);
+    const m = p.getScreenCTM();
+    const b = p.getBBox();
+    const pt = svg.createSVGPoint();
+    const inside = (x, y) => { pt.x = x; pt.y = y; return p.isPointInFill(pt); };
+    const N = 24, unit = Math.min(b.width, b.height) / N;
+    let at = null, deepest = -1;
+    for (let i = 1; i < N; i++) {
+      for (let j = 1; j < N; j++) {
+        const x = b.x + (b.width * i) / N, y = b.y + (b.height * j) / N;
+        if (!inside(x, y)) continue;
+        let depth = 0;
+        const ring = (r) => [0, 1, 2, 3, 4, 5, 6, 7].every((d) => inside(x + r * Math.cos((d * Math.PI) / 4), y + r * Math.sin((d * Math.PI) / 4)));
+        while (depth < N && ring((depth + 1) * unit)) depth++;
+        if (depth > deepest) { deepest = depth; pt.x = x; pt.y = y; const s = pt.matrixTransform(m); at = { x: s.x, y: s.y }; }
+      }
+    }
+    const frame = svg.getBoundingClientRect();
+    return {
+      at, k: Math.hypot(m.a, m.b),
+      inFrame: !!at && at.x >= frame.left && at.x <= frame.right && at.y >= frame.top && at.y <= frame.bottom,
+      card: document.querySelector('#card.on h3')?.textContent ?? null,
+      address: location.pathname + location.search,
+    };
+  }, id, key),
+});
+
+/* The seat of a map drawn smallest when the map is shown whole. */
+const smallestSeat = (page, id) => page.evaluate((id) => {
+  let best = null;
+  for (const p of document.querySelectorAll(`#${id} path[data-key]`)) {
+    const b = p.getBoundingClientRect();
+    const side = Math.min(b.width, b.height);
+    if (!best || side < best.side) {
+      const link = p.closest('a');
+      best = { side, key: p.getAttribute('data-key'), href: link?.getAttribute('href') ?? null,
+        name: (p.getAttribute('aria-label') ?? link.getAttribute('aria-label')).replace(/, (assembly|Lok Sabha) constituency$/, '') };
+    }
+  }
+  return best;
+}, id);
+
+/* Tap (a phone) or click (a desktop) where the seat is, until it is at tap size:
+   each tap that lands on a seat too small to act on zooms in on that seat. */
+async function homeIn(page, id, key, touch) {
+  await page.$eval(`#${id}`, (svg) => svg.scrollIntoView({ block: 'center' }));
+  const taps = [];
+  for (let n = 0; n < 6; n++) {
+    const now = await seatNow(page, id, key, TAP);
+    taps.push(now);
+    if (now.fits || !now.at) break;
+    if (touch) await page.touchscreen.tap(now.at.x, now.at.y); else await page.mouse.click(now.at.x, now.at.y);
+    await settle();
+  }
+  return taps;
+}
+
+test('a phone: tapping where the smallest assembly seat of each legislature is zooms in until that seat is at tap size, in the frame, with its result open', async () => {
+  const [, viewport] = MAP_VIEWS[1];
+  const wrong = [];
+  for (const state of Object.keys(coverageDoc().checked).sort()) {
+    const { page, problems } = await openState(state, viewport);
+    const seat = await smallestSeat(page, 'map-ac');
+    const taps = await homeIn(page, 'map-ac', seat.key, true);
+    const last = taps.at(-1);
+    const label = `${state}: ${seat.name}, drawn ${seat.side.toFixed(1)} px across`;
+    if (!last.fits) wrong.push(`${label}: still under ${TAP} px after ${taps.length - 1} taps`);
+    else if (!last.inFrame) wrong.push(`${label}: at tap size, but outside the frame`);
+    else if (last.card !== seat.name) {
+      // the last tap landed on a neighbour, whose result is open: at tap size a tap on the seat opens its own, and zooms no more
+      await page.touchscreen.tap(last.at.x, last.at.y);
+      await settle();
+      const after = await seatNow(page, 'map-ac', seat.key, TAP);
+      if (after.card !== seat.name) wrong.push(`${label}: tapped at tap size, the card open is ${after.card}`);
+      if (Math.abs(after.k - last.k) > 1e-6) wrong.push(`${label}: a tap at tap size zoomed again`);
+    }
+    if (last.address !== `/elections/india/state/?s=${state}`) wrong.push(`${label}: the page left for ${last.address}`);
+    await page.close();
+    if (problems.length) wrong.push(`${state}: ${problems.join('; ')}`);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+test('a small Lok Sabha seat: the first tap or click zooms in instead of opening a page, and at tap size it opens its MP page', async () => {
+  for (const [state, [where, viewport]] of [['IN-MH', MAP_VIEWS[1]], ['IN-UP', MAP_VIEWS[1]], ['IN-TG', MAP_VIEWS[1]], ['IN-MH', MAP_VIEWS[0]]]) {
+    const touch = !!viewport.hasTouch;
+    const { page, problems } = await openState(state, viewport);
+    const seat = await smallestSeat(page, 'map-pc');
+    assert.ok(seat.side < TAP, `${state} on ${where}: ${seat.name} starts under tap size (${seat.side.toFixed(1)} px)`);
+    const taps = await homeIn(page, 'map-pc', seat.key, touch);
+    const last = taps.at(-1);
+    assert.ok(taps.length > 1 && last.fits && last.inFrame, `${state} on ${where}: ${seat.name} is brought to tap size in the frame (${taps.length - 1} taps)`);
+    assert.ok(taps.every((t) => t.address === `/elections/india/state/?s=${state}`), `${state} on ${where}: no page opened on the way`);
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: 'networkidle0' }),
+      touch ? page.touchscreen.tap(last.at.x, last.at.y) : page.mouse.click(last.at.x, last.at.y),
+    ]);
+    await page.waitForSelector('.page[data-loaded]', { timeout: 15000 });
+    const opened = await page.evaluate(() => [location.pathname + location.search, document.querySelector('#p-const')?.textContent]);
+    await page.close();
+    assert.deepEqual(problems, [], `${state} on ${where}`);
+    assert.equal(opened[0], seat.href, `${state} on ${where}: the seat's own MP page`);
+    assert.equal(opened[1].toLowerCase(), seat.name.toLowerCase(), `${state} on ${where}`);
+  }
+});
+
+test('a zoomed map is moved by a drag, which opens no page; "Whole map" brings it back', async () => {
+  const { page, problems } = await openState('IN-MH', MAP_VIEWS[0][1]);
+  await page.$eval('#map-pc', (svg) => svg.scrollIntoView({ block: 'center' }));
+  await (await page.$('#map-pc + .zoom .zoom-in')).click();
+  await settle();
+  const read = () => page.$eval('#map-pc .view', (g) => { const m = new DOMMatrix(getComputedStyle(g).transform); return { k: m.a, x: m.e, y: m.f }; });
+  const before = await read();
+  const box = await (await page.$('#map-pc')).boundingBox();
+  const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 60, from.y + 40, { steps: 6 });
+  await page.mouse.up();
+  await settle();
+  const after = await read();
+  assert.equal(before.k, 2);
+  assert.deepEqual([after.k, Math.round(after.x - before.x), Math.round(after.y - before.y)], [2, 60, 40]);
+  assert.equal(await page.evaluate(() => location.pathname), '/elections/india/state/', 'the drag ended over a seat and opened nothing');
+  // a drag never shows past the map's own edge
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 30, from.y + 30, { steps: 5 });
+  await page.mouse.move(from.x + 5000, from.y + 5000, { steps: 4 });
+  await page.mouse.up();
+  await settle();
+  assert.deepEqual(await read(), { k: 2, x: 0, y: 0 });
+  await (await page.$('#map-pc + .zoom .zoom-whole')).click();
+  await settle();
+  assert.deepEqual(await read(), { k: 1, x: 0, y: 0 });
+  assert.equal(await page.$eval('#map-pc + .zoom .zoom-out', (b) => b.disabled), true);
+  await page.close();
+  assert.deepEqual(problems, []);
+});
+
+const viewOf = (page, id) => page.$eval(`#${id} .view`, (g) => {
+  const m = new DOMMatrix(getComputedStyle(g).transform);
+  return { k: m.a, x: m.e, y: m.f };
+});
+const zoomIn = async (page, id, presses) => {
+  await page.$eval(`#${id}`, (svg) => svg.scrollIntoView({ block: 'center' }));
+  for (let n = 0; n < presses; n++) {
+    await (await page.$(`#${id} + .zoom .zoom-in`)).click();
+    await settle();
+  }
+};
+
+test('a zoomed Lok Sabha map is shown whole when a state-level year is picked, and its zoom is at rest on the next constituency year', async () => {
+  const { page, problems } = await openState('IN-MH', MAP_VIEWS[0][1]);
+  const pick = (year) => page.$eval(`section:has(#map-pc) button[data-year="${year}"]`, (b) => b.click());
+  await zoomIn(page, 'map-pc', 2);
+  assert.equal((await viewOf(page, 'map-pc')).k, 4);
+  await pick(1996);
+  await page.waitForSelector('#map-pc path.stf', { timeout: 15000 });
+  await settle();
+  assert.deepEqual(await viewOf(page, 'map-pc'), { k: 1, x: 0, y: 0 });
+  assert.equal(await page.$('.map-box.zoomed'), null, 'a swipe over the map scrolls the page');
+  await pick(2024);
+  await page.waitForSelector('#map-pc path.pc', { timeout: 15000 });
+  await settle();
+  assert.deepEqual(await viewOf(page, 'map-pc'), { k: 1, x: 0, y: 0 });
+  assert.deepEqual(await page.$$eval('#map-pc + .zoom button', (bs) => bs.map((b) => b.disabled)), [true, false, true]);
+  await page.close();
+  assert.deepEqual(problems, []);
+});
+
+test('a press let go outside a zoomed map ends there: the map does not follow the bare pointer back in', async () => {
+  const { page, problems } = await openState('IN-MH', MAP_VIEWS[0][1]);
+  await zoomIn(page, 'map-pc', 2);
+  const before = await viewOf(page, 'map-pc');
+  const box = await (await page.$('#map-pc')).boundingBox();
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + 3, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 12, y);
+  await page.mouse.up();
+  await page.mouse.move(box.x + 40, y);
+  await page.mouse.move(box.x + box.width / 2, y + 50, { steps: 5 });
+  await settle();
+  assert.deepEqual(await viewOf(page, 'map-pc'), before);
+  assert.equal(await page.$('.map-box.dragging'), null);
+  await page.close();
+  assert.deepEqual(problems, []);
+});
+
+test('Enter on a Lok Sabha seat opens its MP page straight after a zoomed map was dragged by touch', async () => {
+  const { page, problems } = await openState('IN-MH', MAP_VIEWS[1][1]);
+  await zoomIn(page, 'map-pc', 2);
+  const before = await viewOf(page, 'map-pc');
+  const box = await (await page.$('#map-pc')).boundingBox();
+  const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.touchscreen.touchStart(from.x, from.y);
+  for (let n = 1; n <= 4; n++) await page.touchscreen.touchMove(from.x + 10 * n, from.y + 5 * n);
+  await page.touchscreen.touchEnd();
+  await settle();
+  assert.notDeepEqual(await viewOf(page, 'map-pc'), before, 'the touch dragged the map');
+  const href = await page.$eval('#map-pc a', (a) => { a.focus(); return a.getAttribute('href'); });
+  await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0', timeout: 10000 }), page.keyboard.press('Enter')]);
+  assert.equal(await page.evaluate(() => location.pathname + location.search), href);
+  await page.close();
+  assert.deepEqual(problems, []);
+});
+
+test('Tab on a zoomed map brings each seat into the frame at the same zoom, with its own result card beside it, also under a resting pointer', async () => {
+  const { page, problems } = await openState('IN-UP', MAP_VIEWS[0][1]);
+  await zoomIn(page, 'map-pc', 2);
+  const { k } = await viewOf(page, 'map-pc');
+  const box = await (await page.$('#map-pc')).boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.$eval('#map-pc a', (a) => a.focus({ preventScroll: true }));
+  for (let n = 0; n < 8; n++) {
+    await page.keyboard.press('Tab');
+    await new Promise((r) => setTimeout(r, 250));
+    const seat = await page.evaluate(() => {
+      const a = document.activeElement;
+      return { key: a.getAttribute('data-key'), name: a.getAttribute('aria-label').replace(/, Lok Sabha constituency$/, '') };
+    });
+    const now = await seatNow(page, 'map-pc', seat.key, TAP);
+    assert.ok(now.inFrame, `${seat.name} is in the frame`);
+    assert.equal((await viewOf(page, 'map-pc')).k, k, seat.name);
+    assert.equal(now.card, seat.name);
+    const seen = await page.evaluate(() => {
+      const c = document.querySelector('#card').getBoundingClientRect();
+      const s = document.activeElement.querySelector('path').getBoundingClientRect();
+      const m = document.querySelector('#map-pc').getBoundingClientRect();
+      return { mapInView: m.top >= -1 && m.bottom <= innerHeight + 1, beside: c.left < s.right + 30 && c.right > s.left - 30 && c.top < s.bottom + 30 && c.bottom > s.top - 30 };
+    });
+    assert.deepEqual(seen, { mapInView: true, beside: true }, seat.name);
+  }
+  // the pointer takes the card back as soon as it moves
+  const map = await (await page.$('#map-pc')).boundingBox();
+  const at = { x: map.x + map.width / 2 + 5, y: map.y + map.height / 2 + 5 };
+  await page.mouse.move(at.x, at.y);
+  await settle();
+  const [under, card] = await page.evaluate(({ x, y }) => [
+    document.elementFromPoint(x, y).closest('a')?.getAttribute('aria-label').replace(/, Lok Sabha constituency$/, ''),
+    document.querySelector('#card.on h3')?.textContent], at);
+  assert.ok(under);
+  assert.equal(card, under);
+  await page.close();
+  assert.deepEqual(problems, []);
+});
+
+/* Puducherry lies in four parts hundreds of kilometres apart. Each is drawn in
+   its own named frame; Mahe, which the Lok Sabha map holds no shape for, keeps
+   its frame there, and the frame says so. */
+for (const [where, viewport] of MAP_VIEWS) {
+  test(`Puducherry on ${where}: four named insets, every seat inside its own, the result on hover or tap and the Lok Sabha seat's link in each`, async () => {
+    const touch = !!viewport.hasTouch;
+    const { page, problems } = await openState('IN-PY', viewport);
+    const read = (id) => page.evaluate((id) => {
+      const svg = document.getElementById(id);
+      const frames = [...svg.querySelectorAll('rect.inset')].map((r) => r.getBoundingClientRect());
+      const names = [...svg.querySelectorAll('.inset-name')].map((t) => t.textContent);
+      const within = (b, f) => b.left >= f.left - 1 && b.right <= f.right + 1 && b.top >= f.top - 1 && b.bottom <= f.bottom + 1;
+      const count = frames.map(() => 0);
+      let astray = 0;
+      const seats = [...svg.querySelectorAll('path.ac')];
+      for (const p of seats) {
+        const home = frames.findIndex((f) => within(p.getBoundingClientRect(), f));
+        if (home < 0) astray++; else count[home]++;
+      }
+      const box = svg.getBoundingClientRect();
+      return {
+        names, count, astray, seats: seats.length,
+        framesInBox: frames.every((f) => within(f, box)),
+        apart: frames.every((a, i) => frames.slice(i + 1).every((b) => a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1)),
+        namesInFrames: [...svg.querySelectorAll('.inset-name')].every((t, i) => within(t.getBoundingClientRect(), frames[i])),
+        voids: [...svg.querySelectorAll('.inset-void')].map((t) => t.textContent),
+        smallestText: Math.min(...[...svg.querySelectorAll('text')].map((t) => parseFloat(getComputedStyle(t).fontSize))),
+      };
+    }, id);
+    const ac = await read('map-ac');
+    assert.deepEqual(ac.names, ['Puducherry', 'Karaikal', 'Mahe', 'Yanam']);
+    assert.deepEqual([ac.seats, ac.count, ac.astray], [30, [23, 5, 1, 1], 0], 'every seat inside its own inset');
+    assert.ok(ac.framesInBox && ac.apart && ac.namesInFrames, 'the insets lie inside the map, apart, each under its name');
+    assert.deepEqual(ac.voids, []);
+    if (touch) assert.ok(ac.smallestText >= 12, `no text under 12 px on a phone (${ac.smallestText})`);
+    assert.ok(await filled(page, 'map-ac') >= FILL);
+    // the result of a seat in each inset: under the pointer on a desktop, on a tap on a phone
+    for (const name of ['Yanam', 'Mahe', 'Karaikal South', 'Bahour']) {
+      const key = await page.$eval(`#map-ac path[aria-label="${name}, assembly constituency"]`, (p) => p.getAttribute('data-key'));
+      if (touch) {
+        const taps = await homeIn(page, 'map-ac', key, true);
+        assert.ok(taps.at(-1).fits && taps.at(-1).inFrame, `${name} is at tap size in the frame`);
+        if (taps.length === 1) { await page.touchscreen.tap(taps[0].at.x, taps[0].at.y); await settle(); }
+      } else {
+        await page.$eval('#map-ac', (svg) => svg.scrollIntoView({ block: 'center' }));
+        const at = (await seatNow(page, 'map-ac', key, TAP)).at;
+        await page.mouse.move(at.x, at.y, { steps: 3 });
+      }
+      assert.equal(await page.evaluate(() => document.querySelector('#card.on h3')?.textContent), name, `${name}: its result card`);
+      const whole = await page.$('#map-ac + .zoom .zoom-whole:not([disabled])');
+      if (whole) { await whole.click(); await settle(); }
+    }
+    // the Lok Sabha map: the one seat is drawn in three insets, and Mahe's says it is not on this map
+    const pc = await read('map-pc');
+    assert.deepEqual(pc.names, ['Puducherry', 'Karaikal', 'Mahe', 'Yanam']);
+    assert.deepEqual(pc.voids, ['Not onthis map']);
+    assert.ok(pc.framesInBox && pc.apart && pc.namesInFrames);
+    const href = await page.$eval('#map-pc a', (a) => a.getAttribute('href'));
+    assert.match(href, /^\/elections\/india\/mp\/\?s=IN-PY&c=/);
+    await page.close();
+    assert.deepEqual(problems, []);
+    // the seat's link works from each inset that holds a piece of it
+    for (const inset of [0, 1, 3]) {
+      const again = await openState('IN-PY', viewport);
+      await again.page.$eval('#map-pc', (svg) => svg.scrollIntoView({ block: 'center' }));
+      const at = await again.page.evaluate((inset) => {
+        const svg = document.getElementById('map-pc');
+        const f = svg.querySelectorAll('rect.inset')[inset].getBoundingClientRect();
+        const path = svg.querySelector('path.pc');
+        for (let i = 1; i < 40; i++) {
+          for (let j = 1; j < 40; j++) {
+            const x = f.left + (f.width * i) / 40, y = f.top + (f.height * j) / 40;
+            if (document.elementFromPoint(x, y) === path) return { x, y };
+          }
+        }
+        return null;
+      }, inset);
+      assert.ok(at, `inset ${pc.names[inset]} holds a piece of the Lok Sabha seat`);
+      await Promise.all([
+        again.page.waitForNavigation({ waitUntil: 'networkidle0' }),
+        touch ? again.page.touchscreen.tap(at.x, at.y) : again.page.mouse.click(at.x, at.y),
+      ]);
+      assert.equal(await again.page.evaluate(() => location.pathname + location.search), href, `from the ${pc.names[inset]} inset`);
+      await again.page.close();
+      assert.deepEqual(again.problems, []);
+    }
+  });
+}
 
 /* The country list: India's card opens India's page; search, on the device over
    the small index, finds a country by an alias and jumps to its card; a page the

@@ -9,6 +9,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { countOf, fetchOptional, fold, getListed, listed, loadAvailability, lsDetailAvailable, membersAvailable, nf, titleCase } from '@/lib/atlas';
 import { DATA, pageURL } from '@/lib/base';
+import { seatLink, sharedSeatKeys } from '@/lib/mla';
 import {
   MPLADS_MISSING, NO_SEAT_TITLE, NO_STATE_TITLE, QUESTIONS_PAGE, QUESTION_FILTERS, RECORD_MISSING, WORKS_PAGE, WORK_FILTERS,
   answerOf, assemblySeats, caveatText, cr, filterQuestions, filterWorks, findSeat, fmtDate, fundModel,
@@ -17,6 +18,8 @@ import {
   type AcTopo, type DetailDoc, type Gauge, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcGeomProps,
   type PcTopo, type QuestionFilter, type SeatRef, type WorkFilter,
 } from '@/lib/mp';
+import { partyAt } from '@/lib/parties';
+import { MEMBER_YEAR } from '@/lib/state';
 import type { PartiesDoc, RegionsDoc, SymbolsDoc } from '@/lib/types';
 import { Monogram, OfficialPhotoLink } from './Member';
 import { Pager } from './Pager';
@@ -132,7 +135,7 @@ export default function MpView() {
   }, [query]);
 
   const colour = (code: string): string =>
-    data?.parties.parties.find(p => p.code === code)?.colour || data?.parties.fallback?.colour || '#888';
+    partyAt(data?.parties.parties ?? [], code, MEMBER_YEAR)?.colour || data?.parties.fallback?.colour || '#888';
   const symbolSrc = (code: string): string | null => {
     const f = data?.symbols.symbols?.[code]?.file;
     return f ? DATA + f : null;
@@ -144,6 +147,7 @@ export default function MpView() {
   const record = useMemo(() => (data?.par ? recordModel(data.par) : null), [data]);
   const qView = record ? pageOf(filterQuestions(record.questions, qFilter), qPage, QUESTIONS_PAGE) : null;
   const acs = useMemo(() => (data ? assemblySeats(data.acTopo, data.seat) : null), [data]);
+  const sharedKeys = useMemo(() => sharedSeatKeys(data?.acTopo ?? null), [data]);
 
   const loaded = !!data && !!member;
   const party = member?.party ?? '';
@@ -205,7 +209,7 @@ export default function MpView() {
                   : <span className="psym" style={{ width: 11, height: 11, borderRadius: 2, background: colour(party), display: 'inline-block' }} />)}
               </span>
               <span className="lbl" id="p-party">
-                {party ? (data?.parties.parties.find(p => p.code === party)?.name || party) : ''}
+                {party ? (partyAt(data?.parties.parties ?? [], party, MEMBER_YEAR)?.name || party) : ''}
               </span>
             </div>
             <p className="name" id="p-name">{member?.nameLine ?? '—'}</p>
@@ -380,7 +384,7 @@ export default function MpView() {
               : acs.map((s, i) => (
                 <Fragment key={`${s.no}-${s.ac}`}>
                   {i > 0 && <span style={{ color: 'var(--muted)' }}> · </span>}
-                  <a href={pageURL('mla', { s: query?.S, c: fold(s.ac) })}>{s.ac}</a>
+                  <a href={pageURL('mla', { s: query?.S, ...seatLink(s, sharedKeys) })}>{s.ac}</a>
                 </Fragment>
               )))}
           </div>

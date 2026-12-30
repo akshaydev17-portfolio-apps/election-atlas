@@ -18,13 +18,83 @@ export type Cycle = { year: number; ok: boolean };
 /* results/ac/{state}/{year}.json: the winner of each AC and every other party's
    votes there; `no_result` lists ACs the report carries no result for. */
 export type AcRow = { p: string; v: number; o?: Record<string, number> };
-export type AcYearDoc = { constituencies: Record<string, AcRow>; no_result?: Record<string, string> };
+export type AcYearDoc = {
+  constituencies: Record<string, AcRow>; no_result?: Record<string, string>;
+  /* ACs whose member was returned unopposed: no poll, so the winner holds 0 votes. */
+  uncontested?: Record<string, string>;
+};
 /* results/ac/{state}/{year}-detail.json and results/ls/detail/{year}.json. */
 export type DetailDoc = { constituencies: Record<string, { ac?: string; pc?: string; c: Candidate[] }> };
 /* members/ls/{year}.json, keyed by geometry unique_id. */
 export type MembersDoc = { members?: Record<string, { mpsno?: number }> };
-/* geo/ac/coverage.json: the states whose assembly boundaries are mapped. */
-export type Coverage = { checked: Record<string, unknown> };
+/* geo/ac/coverage.json: the legislatures whose assembly boundaries are mapped. A
+   legislature has one map per delimitation it has voted on (`maps`, keyed by the
+   delimitation's year); `current` is the one in force, and `cycles` names the map
+   each general election was held on. `sources` is who each map comes from. */
+export type AcMap = {
+  file: string; acs: number; pcs?: number; bytes: number; source: string; fetched_at?: string;
+  /* 'checked': drawn before a record of the fetch was kept, and checked against the source since. */
+  record?: string;
+  /* Seats with no territory: on no map, and still seats with a result. */
+  no_territory?: Record<string, string>;
+};
+export type StateCoverage = { current: string; maps: Record<string, AcMap>; cycles: Record<string, string> };
+export type BoundarySource = { name: string; title: string; url: string; licence_label?: string; basis?: string };
+export type Coverage = {
+  checked: Record<string, StateCoverage>;
+  sources?: Record<string, BoundarySource>;
+  /* Union territories with no legislative assembly: nothing to map. */
+  no_assembly?: string[];
+};
+export type ShownAcMap = { version: string; current: boolean; map: AcMap };
+
+/* The map an assembly election was held on: the one `cycles` names for that
+   year, else the legislature's current map. null when the legislature is not
+   mapped. */
+export function acMapFor(cover: StateCoverage | undefined | null, year: number | null): ShownAcMap | null {
+  if (!cover?.maps) return null;
+  const version = (year != null && cover.cycles?.[String(year)]) || cover.current;
+  const map = cover.maps[version];
+  return map ? { version, current: version === cover.current, map } : null;
+}
+
+/* The credit under the assembly map: who drew the boundaries, where they are
+   published, when they were fetched, and the licence or the basis they are
+   reused on, in the record's own words. null when the record names no source. */
+export function boundaryCredit(coverage: Coverage | null, shown: ShownAcMap | null):
+  { name: string; title: string; url: string; fetched: string | null; terms: string } | null {
+  const src = shown ? coverage?.sources?.[shown.map.source] : undefined;
+  if (!shown || !src) return null;
+  const day = shown.map.record === 'checked' ? null : (shown.map.fetched_at || '').slice(0, 10) || null;
+  return { name: src.name, title: src.title, url: src.url, fetched: day, terms: src.basis || src.licence_label || '' };
+}
+
+/* What the assembly panel says where there is no assembly map to draw. */
+export function noAcMapText(coverage: Coverage | null, state: string, name: string): string {
+  return (coverage?.no_assembly ?? []).includes(state)
+    ? `${name} has no legislative assembly, so there is no assembly map here. The Lok Sabha map beside this is complete and can be read on its own.`
+    : `No map of ${name}’s assembly constituencies has been added yet. The Lok Sabha map beside this is complete and can be read on its own.`;
+}
+
+/* Under the map: the seats that are on no map, and, for an election held on a
+   map since redrawn, that this is the earlier map. A note about a seat of the
+   current map carries the seat, for the page to link its MLA page. */
+export type AcMapNote = { text: string; seat?: { ac: string; no: string } };
+export function acMapNotes(shown: ShownAcMap | null, cover: StateCoverage | undefined | null, year: number | null): AcMapNote[] {
+  if (!shown) return [];
+  const notes: AcMapNote[] = [];
+  if (!shown.current && cover && year != null) {
+    notes.push({ text: `The ${year} election was held on the constituencies in force before the ${cover.current} redraw: `
+      + `${shown.map.acs} seats, drawn here as they were then.` });
+  }
+  for (const [no, seat] of Object.entries(shown.map.no_territory ?? {})) {
+    notes.push({
+      text: `${seat} (seat ${no}) has no territory, so it is not on the map; it is counted in the table below.`,
+      ...(shown.current ? { seat: { ac: seat, no } } : {}),
+    });
+  }
+  return notes;
+}
 
 export const PAGE_SIZE = 10;
 export const DEFAULT_SORT: Sort = { key: 'seats', dir: -1 };

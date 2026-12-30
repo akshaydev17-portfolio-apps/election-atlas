@@ -12,6 +12,10 @@ to be exactly one of the registered hosts.
 
 Adding a publisher is an edit to its country's registry plus a migration that
 mirrors it into D1; `check_provenance.py --db` fails while the two differ.
+
+The registry's `boundaries` list is the same allow-list for map files
+(`boundary_publishers`): who a committed boundary file may come from. Those are
+files, not rows of D1, so that list is not mirrored into D1.
 """
 import json
 from pathlib import Path
@@ -50,6 +54,39 @@ def publishers(countries_dir=COUNTRIES) -> dict:
             if not hosts or any(h != h.lower() or "/" in h or ":" in h for h in hosts):
                 raise ValueError(f"countries/{country}/sources.json: publisher {pid!r} hosts must be "
                                  f"bare lower-case host names, got {hosts!r}")
+            out[pid] = dict(entry, country=country)
+    return out
+
+
+BOUNDARY_KEYS = PUBLISHER_KEYS + ("credit", "title", "url")
+
+
+def boundary_publishers(countries_dir=COUNTRIES) -> dict:
+    """{id: entry} for every publisher of map files, across every country's registry
+    (`boundaries` in sources.json).
+
+    These are kept apart from `publishers`: a map is a committed file, not a row of
+    D1, so its publisher is not mirrored into D1's `publisher` table and needs no
+    migration. The same rules hold for an entry: every key of BOUNDARY_KEYS, bare
+    lower-case hosts, an https `url` on one of them, and an id used once."""
+    out = {}
+    for country, doc in registries(countries_dir).items():
+        for entry in doc.get("boundaries") or []:
+            missing = [k for k in BOUNDARY_KEYS if k not in entry]
+            if missing:
+                raise ValueError(f"countries/{country}/sources.json: boundary publisher {entry.get('id')!r} "
+                                 f"lacks {', '.join(missing)}")
+            pid = entry["id"]
+            if pid in out:
+                raise ValueError(f"boundary publisher id {pid!r} is in both {out[pid]['country']} and {country}")
+            hosts = entry["hosts"]
+            if not hosts or any(h != h.lower() or "/" in h or ":" in h for h in hosts):
+                raise ValueError(f"countries/{country}/sources.json: boundary publisher {pid!r} hosts must be "
+                                 f"bare lower-case host names, got {hosts!r}")
+            url = entry["url"]
+            if not url.startswith("https://") or not host_matches(url.split("/")[2], hosts):
+                raise ValueError(f"countries/{country}/sources.json: boundary publisher {pid!r} url {url!r} "
+                                 f"is not https on one of its hosts")
             out[pid] = dict(entry, country=country)
     return out
 

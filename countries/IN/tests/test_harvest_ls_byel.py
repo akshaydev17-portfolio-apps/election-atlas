@@ -5,6 +5,7 @@ the elected marker (never a name's own last letter) is stripped from a winner.
     python3 countries/IN/tests/test_harvest_ls_byel.py
 """
 import importlib.util
+import json
 import unittest
 from pathlib import Path
 
@@ -59,6 +60,22 @@ class HeldCards(unittest.TestCase):
         self.assertEqual([e["date"] for e in events], ["2016-11-22", "2018-03-14"])
         self.assertIsNone(events[0]["winner"])
         self.assertEqual(events[-1]["winner"]["p"], "SP")
+
+
+class PartyCodes(unittest.TestCase):
+    PARTIES = json.loads((HERE.parents[2] / "data" / "parties.json").read_text())
+
+    def test_an_entry_without_aliases_resolves_no_spelling(self):
+        printed = {"Indian Union Muslim League": "MUL", "Lok Jan Shakti Party": "LJP", "Kerala Congress (M)": "KECM",
+                   "All India United Democratic Front": "AUDF", "Jharkhand Party": "JKP"}
+        code_for = byel.party_code_map(self.PARTIES, {2014: {byel.norm_party(n): c for n, c in printed.items()}})
+        for name, abbreviation in printed.items():
+            self.assertEqual(code_for(name, 2014), abbreviation, name)
+
+    def test_an_entry_with_aliases_resolves_its_spellings(self):
+        code_for = byel.party_code_map(self.PARTIES, {})
+        self.assertEqual(code_for("Bharatiya Janta Party", 2014), "BJP")
+        self.assertEqual(code_for("Independent", 2014), "IND")
 
 
 class ElectedMark(unittest.TestCase):

@@ -29,6 +29,8 @@ export type CardSeat = {
   acMissing: boolean;
   /* The AC is listed in the result file's no_result (e.g. a countermanded poll). */
   noResult: boolean;
+  /* The AC is listed in the result file's `uncontested`: returned unopposed, no poll. */
+  unopposed?: boolean;
 };
 
 export type CandidateRow = { p: string; n: string; v: number; share: number };
@@ -43,6 +45,8 @@ export type CardHead =
       rows: CandidateRow[];
       more: { count: number; v: number; share: number } | null;
       winner: { n: string; p: string };
+      /* Returned unopposed: one candidate, no poll, so no votes to show as a count. */
+      unopposed: boolean;
     }
   | { kind: 'noResult'; sub: string; name: string; note: string }
   | { kind: 'acMissing'; sub: string; name: string }
@@ -63,6 +67,7 @@ export type CardModel = { show: false } | { show: true; head: CardHead; foot: Ca
 export const CARD_ROWS = 6;
 export const NO_RESULT_NOTE = 'Result not available yet (countermanded or not in this report)';
 export const NO_DETAIL_NOTE = 'Candidate detail not available yet for this year';
+export const UNOPPOSED_NOTE = 'Returned unopposed: no poll was held';
 export const VACANT_NOTE = 'Seat vacant — no by-election has been held.';
 
 const subFor = (which: 'ac' | 'pc') => (which === 'ac' ? 'Assembly constituency' : 'Lok Sabha constituency');
@@ -85,6 +90,7 @@ export function cardModel(seat: CardSeat): CardModel {
       rows: cands.slice(0, CARD_ROWS).map(c => ({ p: c.p, n: c.n, v: c.v, share: share(c.v) })),
       more: rest.length ? { count: rest.length, v: restV, share: share(restV) } : null,
       winner: { n: cands[0].n, p: cands[0].p },
+      unopposed: !!seat.unopposed,
     };
   } else if (noResult) {
     /* The report carries no result for this AC: its own name and number, and

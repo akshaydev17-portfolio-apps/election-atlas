@@ -7,7 +7,7 @@ import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { acCycles, fetchOptional, loadAvailability, nf, titleCase } from '@/lib/atlas';
 import { DATA, pageURL } from '@/lib/base';
 import {
-  findSeat, formatMargin, heroOf, isMapped, parentSeat, partyLook, readQuery, shownCycle, stateNameOf,
+  cyclesOnCurrentMap, findSeat, formatMargin, heroOf, isMapped, parentSeat, partyLook, readQuery, shownCycle, stateNameOf,
   type AcDetailDoc, type AcTopoDoc, type CoverageDoc, type Hero, type Seat,
 } from '@/lib/mla';
 import type { PcTopo } from '@/lib/mp';
@@ -28,7 +28,7 @@ type Loaded = {
 const docOr = <T,>(res: { ok: true; doc: T } | { ok: false }): T | null => (res.ok ? res.doc : null);
 
 async function loadPage(search: string): Promise<Loaded> {
-  const { state, seat: key } = readQuery(search);
+  const { state, seat: key, no } = readQuery(search);
   const [avail, coverageRes, partiesRes, symRes, regionsRes] = await Promise.all([
     loadAvailability(DATA),
     fetchOptional<CoverageDoc>(DATA + 'geo/ac/coverage.json'),
@@ -37,7 +37,7 @@ async function loadPage(search: string): Promise<Loaded> {
     fetchOptional<RegionsDoc>(DATA + 'regions.json'),
   ]);
   const stateName = stateNameOf(docOr(regionsRes), state);
-  const cycles = acCycles(avail, state);
+  const cycles = cyclesOnCurrentMap(docOr(coverageRes), state, acCycles(avail, state));
   const shownYear = shownCycle(cycles);
   /* Only what availability and coverage list is fetched. A mapped state's Lok
      Sabha map names the seat this one sits inside, for the link to its MP page. */
@@ -47,7 +47,7 @@ async function loadPage(search: string): Promise<Loaded> {
     mapped ? fetchOptional<PcTopo>(`${DATA}geo/ls/${state}.json`) : null,
     shownYear != null ? fetchOptional<AcDetailDoc>(`${DATA}results/ac/${state}/${shownYear}-detail.json`) : null,
   ]);
-  const seat = findSeat(topoRes ? docOr(topoRes) : null, key);
+  const seat = findSeat(topoRes ? docOr(topoRes) : null, key, no);
   const parent = parentSeat(seat.pcno, pcRes ? docOr(pcRes) : null, state);
   const hero = heroOf({ detail: detailRes ? docOr(detailRes) : null, seatNo: seat.no, shownYear, cycles, stateName });
   return { state, stateName, seat, parent, hero, parties: docOr(partiesRes), symbols: docOr(symRes) };
@@ -76,7 +76,7 @@ export default function MlaView() {
 
   const hero = page?.hero ?? null;
   const result = hero?.kind === 'result' ? hero : null;
-  const look = result ? partyLook(result.winner.p, page!.parties, page!.symbols, DATA) : null;
+  const look = result ? partyLook(result.winner.p, result.year, page!.parties, page!.symbols, DATA) : null;
   const parent = page?.parent ?? null;
 
   return (
@@ -122,7 +122,10 @@ export default function MlaView() {
               {result ? `MLA · ${result.year} assembly election` : hero ? 'Member of the Legislative Assembly' : '—'}
             </p>
             <div className="facts" id="p-facts">
-              {result && (
+              {result && result.unopposed && (
+                <div className="fact"><div className="k">Returned</div><div className="v">Unopposed · no poll held</div></div>
+              )}
+              {result && !result.unopposed && (
                 <>
                   <div className="fact"><div className="k">Margin</div><div className="v">{formatMargin(result.marginPct)}</div></div>
                   <div className="fact"><div className="k">Votes</div><div className="v">{nf(result.winner.v)}</div></div>

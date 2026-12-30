@@ -5,10 +5,11 @@
    state council of ministers under the assembly. Every Lok Sabha seat on the map
    is a link to its member's page. The two panels never share a
    year, a selection or a focus: they are different elections on different
-   cycles. */
-import { geoMercator, geoPath } from 'd3-geo';
+   cycles. Each map zooms, and a territory that lies in parts far apart is drawn
+   as one inset a part (lib/mapview). */
+import { geoMercator, geoPath, type GeoPath, type GeoProjection } from 'd3-geo';
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
-import { feature } from 'topojson-client';
+import { feature, merge } from 'topojson-client';
 import type { Topology } from 'topojson-specification';
 import {
   memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
@@ -19,15 +20,22 @@ import {
   lsStateAvailable, membersAvailable, nf, notAvailable, parentsOf, partOfText, pc1, seatFold, shownState, stateRoster, titleCase,
 } from '@/lib/atlas';
 import { DATA, pageURL } from '@/lib/base';
-import { cardModel, type Candidate, type CardFoot, type CardHead, type SeatResolved } from '@/lib/card';
-import { memberMatches, regionLeader, seatLabel, sortMinisters, type Sort, type SortKey, type Tense } from '@/lib/national';
+import { UNOPPOSED_NOTE, cardModel, type Candidate, type CardFoot, type CardHead, type SeatResolved } from '@/lib/card';
 import {
-  DEFAULT_SORT, MEMBER_YEAR, PAGE_SIZE, acCardRows, aggregateFrom, aggregateStateLevel, beltAsOf, beltVoidText,
-  cabinetPublisher, cycleAvailable, firstLsYear, latestCycle, lsVoid, lsYearKind, missingCaption,
+  FRAME_LABEL, TAP, WHOLE, areasOf, clampView, closestZoom, frameBoxes, polygonsOf, splitByArea, tapZoom, widestOf,
+  zoomBy, zoomTo, type Area, type AreasDoc, type Box, type Poly, type Pt, type View, type Widest,
+} from '@/lib/mapview';
+import { seatLink, sharedSeatKeys, type AcTopoDoc } from '@/lib/mla';
+import { memberMatches, regionLeader, seatLabel, sortMinisters, type Sort, type SortKey, type Tense } from '@/lib/national';
+import { partyAt } from '@/lib/parties';
+import {
+  DEFAULT_SORT, MEMBER_YEAR, PAGE_SIZE, acCardRows, acMapFor, acMapNotes, aggregateFrom, aggregateStateLevel, beltAsOf,
+  beltVoidText, boundaryCredit, cabinetPublisher, cycleAvailable, firstLsYear, latestCycle, lsVoid, lsYearKind,
+  missingCaption, noAcMapText,
   pageCountOf, pcCaption, pcCardRows, resolvePcSeats, seatPaint, seatsByParty, standsAvailable,
   tableRows, tenseAfterLoad, unknownSeatsText,
-  type AcRow, type AcYearDoc, type Coverage, type Cycle, type DetailDoc, type MembersDoc,
-  type StateAgg, type TableRow,
+  type AcMapNote, type AcRow, type AcYearDoc, type Coverage, type Cycle, type DetailDoc, type MembersDoc,
+  type ShownAcMap, type StateAgg, type StateCoverage, type TableRow,
 } from '@/lib/state';
 import type {
   Availability, ByeDoc, ByeSeat, CabinetDoc, Manifest, Minister, PartiesDoc, Party, PcRow, PcYearDoc, Region,
@@ -53,13 +61,18 @@ type Core = {
   parents: Map<string, string>;
   avail: Availability;
   manifest: Manifest;
-  partyByCode: Map<string, Party>;
+  parties: Party[];
   fallback: { name: string; colour: string };
   symbols: SymbolsDoc;
   stateFeature: GeoFeature;
   aspect: number;
+  areas: Area[] | null;       // the parts a territory lying far apart is drawn in; null: one frame
   pcShapes: Shape[];
-  acShapes: Shape[] | null;   // null: the state's assembly boundaries are not mapped
+  acShapes: Shape[] | null;   // the current assembly map; null: the assembly is not mapped
+  acOutline: GeoFeature | null;
+  acSharedKeys: Set<string>;  // the name keys two seats of the current map share
+  coverage: Coverage;
+  cover: StateCoverage | null; // the legislature's maps, and which each election was held on
   uidToSeat: Map<string, string>;
   seatToUid: Map<string, string>;
   acNums: Set<string>;
@@ -76,8 +89,12 @@ type PcData =
 type AcData = {
   year: number | null;
   missing: boolean;
+  /* The map this election was held on, when it is not the current one: its own
+     shapes and seat numbers. Absent: the current map (core.acShapes). */
+  earlier?: { shapes: Shape[]; nums: Set<string>; outline: GeoFeature };
   acRows: Record<string, AcRow>;
   noResult: Record<string, string>;
+  uncontested: Record<string, string>;
   agg: StateAgg | null;
   cardRows: Map<string, Candidate[]>;
   cabinet: Cabinet;
@@ -85,6 +102,33 @@ type AcData = {
 type PerPanel<T> = { ac: T; pc: T };
 
 const EMPTY: ReadonlySet<string> = new Set();
+const NONE: Record<string, string> = {};
+
+/* An assembly map's shapes, and every seat number it carries. A seat with no
+   territory has a number and a name and no shape: it is a seat, and is not drawn. */
+function acShapesOf(topo: Topology): { shapes: Shape[]; nums: Set<string>; outline: GeoFeature } {
+  const fc = feature(topo, topo.objects.acs) as unknown as GeoFC;
+  return {
+    shapes: fc.features.filter(f => f.geometry)
+      .map(f => ({ key: String(f.properties.no), f, label: `${f.properties.ac}, assembly constituency` })),
+    nums: new Set(fc.features.map(f => String(f.properties.no))),
+    outline: acOutlineOf(topo),
+  };
+}
+
+/* The outline of a whole assembly map: its seats merged into one shape. An assembly
+   map is drawn inside its own outline, so its edge is its seats' edge: the state's
+   outline comes from another source and runs a little apart from it, and an earlier
+   map need not cover the state of today at all (Jammu and Kashmir's 87 seats of 2014
+   include Ladakh's four). Only the outer rings: a ring inside is a sliver the source
+   left between two seats, not a border. */
+function acOutlineOf(topo: Topology): GeoFeature {
+  const acs = topo.objects.acs as unknown as { geometries: { type: string | null }[] };
+  const drawn = acs.geometries.filter(g => g.type) as unknown as Parameters<typeof merge>[1];
+  const whole = merge(topo, drawn);
+  const geometry = { type: 'MultiPolygon', coordinates: whole.coordinates.map(rings => rings.slice(0, 1)) };
+  return { type: 'Feature', properties: {}, geometry } as unknown as GeoFeature;
+}
 const NO_CABINET: Cabinet = { elected: null, stands: null };
 const NO_RESOLVED = { resolved: new Map<string, SeatResolved>(), stands: null };
 
@@ -96,11 +140,12 @@ async function loadCore(search: string): Promise<{ core: Core } | { fatal: strin
   if (!core.every(r => r.ok)) return { fatal: 'the atlas data could not be loaded' };
   const [manifest, regionsDoc, partiesDoc, statesTopo] = core.map(r => (r as { doc: unknown }).doc) as
     [Manifest, RegionsDoc, PartiesDoc, Topology];
-  const [coverageRes, avail, symbolsRes] = await Promise.all([
+  const [coverageRes, avail, symbolsRes, areasRes] = await Promise.all([
     fetchOptional<Coverage>(DATA + 'geo/ac/coverage.json'), loadAvailability(DATA),
     fetchOptional<SymbolsDoc>(DATA + 'parties-symbols.json'),
+    fetchOptional<AreasDoc>(DATA + 'geo/areas.json'),
   ]);
-  const coverage = coverageRes.ok ? coverageRes.doc : { checked: {} };
+  const coverage: Coverage = coverageRes.ok ? coverageRes.doc : { checked: {} };
   const regionByCode = new Map(regionsDoc.regions.map(r => [r.code, r]));
   const regionBySource = new Map<string, string>();
   for (const r of regionsDoc.regions) for (const s of r.sourceNames) regionBySource.set(s, r.code);
@@ -108,20 +153,23 @@ async function loadCore(search: string): Promise<{ core: Core } | { fatal: strin
   const stateCode = shownState(regionsDoc.regions, (new URLSearchParams(search).get('s') || '').toUpperCase());
   const region = regionByCode.get(stateCode)!;
 
+  const cover = coverage.checked[stateCode] ?? null;
+  const currentMap = acMapFor(cover, null);
   const [pcRes, acRes, membersDoc] = await Promise.all([
     fetchOptional<Topology>(`${DATA}geo/ls/${stateCode}.json`),
-    coverage.checked[stateCode] ? fetchOptional<Topology>(`${DATA}geo/ac/${stateCode}.json`) : Promise.resolve(null),
+    currentMap ? fetchOptional<Topology>(DATA + currentMap.map.file) : Promise.resolve(null),
     getListed<MembersDoc>(membersAvailable(avail, String(MEMBER_YEAR)), `${DATA}members/ls/${MEMBER_YEAR}.json`),
   ]);
   if (!pcRes.ok) return { fatal: 'the Lok Sabha map could not be loaded', region };
 
   const pcs = feature(pcRes.doc, pcRes.doc.objects.pcs) as unknown as GeoFC;
-  const acs = acRes?.ok ? feature(acRes.doc, acRes.doc.objects.acs) as unknown as GeoFC : null;
+  const acs = acRes?.ok ? acShapesOf(acRes.doc) : null;
   const states = feature(statesTopo, statesTopo.objects.states) as unknown as GeoFC;
   const stateFeature = states.features.find(f => regionBySource.get(String(f.properties.state_ut_name)) === stateCode);
   if (!stateFeature) return { fatal: 'the Lok Sabha map could not be loaded', region };
 
   const pb = geoPath(geoMercator().fitSize([1000, 1000], stateFeature)).bounds(stateFeature);
+  const areas = areasOf(areasRes.ok ? areasRes.doc : null, stateCode);
   const uidToSeat = new Map(pcs.features.map(f => [String(f.properties.unique_id), String(f.properties.ls_seat_code)]));
   // the member record is keyed by geometry unique_id; the card is keyed by ls_seat_code
   const seatToUid = new Map<string, string>();
@@ -130,10 +178,12 @@ async function loadCore(search: string): Promise<{ core: Core } | { fatal: strin
   return {
     core: {
       stateCode, region, regionByCode, parents: parentsOf(regionsDoc.regions), avail, manifest, stateFeature,
-      partyByCode: new Map(partiesDoc.parties.map(p => [p.code, p])),
+      parties: partiesDoc.parties,
       fallback: partiesDoc.fallback,
       symbols: symbolsRes.ok ? symbolsRes.doc : { symbols: {} },
-      aspect: (pb[1][0] - pb[0][0]) / Math.max(1e-6, pb[1][1] - pb[0][1]),
+      /* One frame takes the territory's own shape; a map of insets is square. */
+      aspect: areas ? 1 : (pb[1][0] - pb[0][0]) / Math.max(1e-6, pb[1][1] - pb[0][1]),
+      areas,
       /* Each seat of the Lok Sabha map links to its MP page, under the key that
          page resolves through the same map (lib/mp.ts findSeat), whether or not
          a fund or Lok Sabha record has been added for it. */
@@ -141,9 +191,12 @@ async function loadCore(search: string): Promise<{ core: Core } | { fatal: strin
         key: String(f.properties.ls_seat_code), f, label: `${f.properties.ls_seat_name}, Lok Sabha constituency`,
         href: pageURL('mp', { s: stateCode, c: seatFold(String(f.properties.ls_seat_name), stateCode) }),
       })),
-      acShapes: acs ? acs.features.map(f => ({ key: String(f.properties.no), f, label: `${f.properties.ac}, assembly constituency` })) : null,
+      acShapes: acs ? acs.shapes : null,
+      acOutline: acs ? acs.outline : null,
+      acSharedKeys: sharedSeatKeys(acRes?.ok ? acRes.doc as unknown as AcTopoDoc : null),
+      coverage, cover,
       uidToSeat, seatToUid,
-      acNums: new Set(acs ? acs.features.map(f => String(f.properties.no)) : []),
+      acNums: acs ? acs.nums : new Set(),
       lsMembers: membersDoc?.members ?? {},
       cycles: acCycles(avail, stateCode),
     },
@@ -192,7 +245,17 @@ async function loadLA(c: Core, y: number): Promise<AcData> {
     getListed<CabinetDoc>(roster.as_it_stands, `${DATA}cabinet/state/${c.stateCode}/${y}.json`),
   ]);
   const cabinet = { elected, stands };
-  const missing: AcData = { year: y, missing: true, acRows: {}, noResult: {}, agg: null, cardRows: new Map(), cabinet };
+  /* An election held on a map since redrawn is drawn on that map. If that map
+     cannot be read the cycle is missing: its results are never painted onto the
+     current seats, which are other seats under the same numbers. */
+  const shown = acMapFor(c.cover, y);
+  let earlier: AcData['earlier'];
+  if (shown && !shown.current) {
+    const topo = await fetchOptional<Topology>(DATA + shown.map.file);
+    if (!topo.ok) return { year: y, missing: true, acRows: {}, noResult: NONE, uncontested: NONE, agg: null, cardRows: new Map(), cabinet };
+    earlier = acShapesOf(topo.doc);
+  }
+  const missing: AcData = { year: y, missing: true, earlier, acRows: {}, noResult: NONE, uncontested: NONE, agg: null, cardRows: new Map(), cabinet };
   if (!cycleAvailable(c.cycles, y)) return missing;
   const [res, det] = await Promise.all([
     fetchOptional<AcYearDoc>(`${DATA}results/ac/${c.stateCode}/${y}.json`),
@@ -200,8 +263,10 @@ async function loadLA(c: Core, y: number): Promise<AcData> {
   ]);
   if (!res.ok) return missing;
   return {
-    year: y, missing: false, acRows: res.doc.constituencies, noResult: res.doc.no_result || {},
-    agg: aggregateFrom(res.doc.constituencies), cardRows: acCardRows(det.ok ? det.doc : null, c.acNums), cabinet,
+    year: y, missing: false, earlier, acRows: res.doc.constituencies, noResult: res.doc.no_result || NONE,
+    uncontested: res.doc.uncontested || NONE,
+    agg: aggregateFrom(res.doc.constituencies),
+    cardRows: acCardRows(det.ok ? det.doc : null, earlier ? earlier.nums : c.acNums), cabinet,
   };
 }
 
@@ -226,8 +291,12 @@ export default function StateView() {
   const lsReq = useRef(0);
   const acReq = useRef(0);
 
-  const colour = useCallback((c: string | null | undefined) =>
-    ((c ? core?.partyByCode.get(c) : undefined) ?? core?.fallback)?.colour ?? 'var(--muted)', [core]);
+  const acDataYear = acData?.year ?? 0, pcDataYear = pcData?.year ?? 0;
+  const colour: PerPanel<(c: string | null | undefined) => string> = useMemo(() => {
+    const at = (year: number) => (c: string | null | undefined) =>
+      (partyAt(core?.parties ?? [], c, year) ?? core?.fallback)?.colour ?? 'var(--muted)';
+    return { ac: at(acDataYear), pc: at(pcDataYear) };
+  }, [core, acDataYear, pcDataYear]);
 
   const focusPanel = useCallback((which: Which, keys: ReadonlySet<string>) =>
     setFocus(f => (f[which] === keys ? f : { ...f, [which]: keys })), []);
@@ -254,7 +323,7 @@ export default function StateView() {
     focusPanel('ac', EMPTY);
     card.current?.hide();
     const data = await loadLA(c, y).catch((): AcData =>
-      ({ year: y, missing: true, acRows: {}, noResult: {}, agg: null, cardRows: new Map(), cabinet: NO_CABINET }));
+      ({ year: y, missing: true, acRows: {}, noResult: NONE, uncontested: NONE, agg: null, cardRows: new Map(), cabinet: NO_CABINET }));
     if (id !== acReq.current) return;
     setAcData(data);
     setSel(s => ({ ...s, ac: EMPTY }));
@@ -283,7 +352,7 @@ export default function StateView() {
       if (c.acShapes && latest !== undefined) selectLA(c, latest);
       /* A mapped state with no assembly cycle listed: the boundaries unfilled, and
          the results not available. */
-      else if (c.acShapes) setAcData({ year: null, missing: true, acRows: {}, noResult: {}, agg: null, cardRows: new Map(), cabinet: NO_CABINET });
+      else if (c.acShapes) setAcData({ year: null, missing: true, acRows: {}, noResult: NONE, uncontested: NONE, agg: null, cardRows: new Map(), cabinet: NO_CABINET });
     });
     return () => { live = false; };
   }, [selectLS, selectLA]);
@@ -317,10 +386,13 @@ export default function StateView() {
 
   const pcPaint = useMemo(() => new Map((core?.pcShapes ?? []).map(s => {
     const r = pcResolved.resolved.get(s.key);
-    return [s.key, seatPaint(r?.p, r, effTense, sel.pc, colour)];
-  })), [core, pcResolved, effTense, sel.pc, colour]);
-  const acPaint = useMemo(() => new Map((core?.acShapes ?? []).map(s =>
-    [s.key, seatPaint(acData?.acRows[s.key]?.p, null, effTense, sel.ac, colour)])), [core, acData, effTense, sel.ac, colour]);
+    return [s.key, seatPaint(r?.p, r, effTense, sel.pc, colour.pc)];
+  })), [core, pcResolved, effTense, sel.pc, colour.pc]);
+  /* The assembly map on the page: the shown election's own map when it was held
+     on an earlier one, else the current map. */
+  const acShown = useMemo(() => (core?.acShapes ? acData?.earlier?.shapes ?? core.acShapes : null), [core, acData]);
+  const acPaint = useMemo(() => new Map((acShown ?? []).map(s =>
+    [s.key, seatPaint(acData?.acRows[s.key]?.p, null, effTense, sel.ac, colour.ac)])), [acShown, acData, effTense, sel.ac, colour.ac]);
 
   const partySeats: PerPanel<Map<string, string[]>> = useMemo(() => ({
     pc: seatsByParty(new Map([...pcResolved.resolved].map(([k, r]) => [k, r.p]))),
@@ -332,8 +404,8 @@ export default function StateView() {
   const wholeFill = useMemo(() => {
     if (pcData?.kind !== 'state') return null;
     const lead = regionLeader(pcData.agg.m);
-    return !lead || (sel.pc.size > 0 && !sel.pc.has(lead)) ? 'var(--paper-2)' : colour(lead);
-  }, [pcData, sel.pc, colour]);
+    return !lead || (sel.pc.size > 0 && !sel.pc.has(lead)) ? 'var(--paper-2)' : colour.pc(lead);
+  }, [pcData, sel.pc, colour.pc]);
 
   const pcAgg = pcData && pcData.kind !== 'missing' ? pcData.agg : null;
   const pcRows = useMemo(() => (pcAgg && pcAgg.m.size
@@ -348,7 +420,7 @@ export default function StateView() {
     if (!uid) return null;
     return (
       <div className="portrait">
-        <div className="face"><Monogram name={winner.n} colour={colour(winner.p)} /></div>
+        <div className="face"><Monogram name={winner.n} colour={colour[which](winner.p)} /></div>
         <OfficialPhotoLink house="ls" mpsno={core.lsMembers[uid]?.mpsno} />
       </div>
     );
@@ -356,7 +428,7 @@ export default function StateView() {
 
   const showCard = useCallback((which: Which, key: string, x: number, y: number) => {
     if (!core) return;
-    const shapes = which === 'ac' ? core.acShapes ?? [] : core.pcShapes;
+    const shapes = which === 'ac' ? acShown ?? [] : core.pcShapes;
     const shape = shapes.find(s => s.key === key);
     const model = cardModel({
       which, key,
@@ -366,12 +438,13 @@ export default function StateView() {
       tense: effTense,
       acMissing: which === 'ac' && !!acData?.missing,
       noResult: which === 'ac' && !!acData && key in acData.noResult,
+      unopposed: which === 'ac' && !!acData && key in acData.uncontested,
     });
     if (!model.show) { card.current?.hide(); return; }
     card.current?.show(
-      <SeatCardBody head={model.head} foot={model.foot} colour={colour}
+      <SeatCardBody head={model.head} foot={model.foot} colour={colour[which]}
         face={model.head.kind === 'result' ? faceFor(which, key, model.head.winner) : null} />, x, y);
-  }, [core, acData, pcData, pcResolved, effTense, colour, faceFor]);
+  }, [core, acShown, acData, pcData, pcResolved, effTense, colour, faceFor]);
 
   const onShapeOver = useCallback((which: Which, key: string, x: number, y: number) => {
     focusPanel(which, new Set([key]));
@@ -397,7 +470,7 @@ export default function StateView() {
     sort: sort[which],
     page: page[which],
     sel: sel[which],
-    colour,
+    colour: colour[which],
     onSort: (key: SortKey) => {
       setSort(s => ({ ...s, [which]: s[which].key === key ? { key, dir: s[which].dir === -1 ? 1 : -1 } : { key, dir: -1 } }));
       setPage(p => ({ ...p, [which]: 0 }));
@@ -451,13 +524,15 @@ export default function StateView() {
   if (core && !core.acShapes) capAc = 'not mapped';
   else if (core?.acShapes && acData) {
     if (acData.missing) {
-      capAc = missingCaption(core.acShapes.length);
+      capAc = missingCaption((acData.earlier?.nums ?? core.acNums).size);
       acVoid = notAvailable(acData.year != null ? `${name} ${acData.year} assembly results` : `${name} assembly results`, ECI, 'have');
     } else capAc = countOf(Object.keys(acData.acRows).length, 'seat');
   }
 
+  const acMapShown: ShownAcMap | null = core ? acMapFor(core.cover, acData?.earlier ? acData.year : null) : null;
+
   const focusOn = (which: Which) => {
-    const shapes = which === 'ac' ? core?.acShapes : core?.pcShapes;
+    const shapes = which === 'ac' ? acShown : core?.pcShapes;
     return !!shapes && focus[which].size > 0 && shapes.some(s => focus[which].has(s.key));
   };
 
@@ -525,20 +600,25 @@ export default function StateView() {
             </div>
             {core && !core.acShapes ? (
               <div className="void">
-                <p>There is no map of this state’s assembly constituencies here. The only current national boundary set is licensed for viewing and not for reuse, so drawing from it would not be ours to publish. The Lok Sabha map beside this is complete and can be read on its own.</p>
+                <p id="ac-void">{noAcMapText(core.coverage, core.stateCode, name)}</p>
               </div>
             ) : (
+              <>
               <figure>
-                {core?.acShapes ? (
+                {core && acShown ? (
                   <StateMap
                     which="ac" svgId="map-ac" groupClass="acs" label="Legislative assembly constituencies of this state."
-                    stateFeature={core.stateFeature} shapes={core.acShapes} paint={acPaint} wholeFill={null}
+                    stateFeature={acData?.earlier?.outline ?? core.acOutline ?? core.stateFeature} shapes={acShown} paint={acPaint} wholeFill={null}
+                    areas={core.areas}
                     focus={focus.ac} onOver={onShapeOver} onMove={onShapeMove} onLeave={onShapeLeave}
                   />
                 ) : (
                   <svg id="map-ac" role="group" aria-label="Legislative assembly constituencies of this state." />
                 )}
               </figure>
+              {core && acShown && <AcMapCredit coverage={core.coverage} shown={acMapShown} notes={acMapNotes(acMapShown, core.cover, acData?.year ?? null)}
+                seatHref={seat => pageURL('mla', { s: core.stateCode, ...seatLink(seat, core.acSharedKeys) })} />}
+              </>
             )}
             <SeatTable {...tableProps('ac')} tableId="table-ac" resetId="reset-ac" clearId="clear-ac"
               rows={acRows} voidText={acVoid} unknown={0} showDelta={false} />
@@ -548,7 +628,7 @@ export default function StateView() {
               regionName={name} cycle={acData?.year ?? null} tense={effTense}
               doc={acData ? acData.cabinet[effTense] : null}
               publisher={core ? cabinetPublisher(core.stateCode, name, CMO_UP) : ''}
-              colour={colour} symbolFor={symbolFor}
+              colour={colour.ac} symbolFor={symbolFor}
             />
           </section>
 
@@ -576,6 +656,7 @@ export default function StateView() {
                 <StateMap
                   which="pc" svgId="map-pc" groupClass="pcs" label="Lok Sabha constituencies of this state."
                   stateFeature={core.stateFeature} shapes={core.pcShapes} paint={pcPaint} wholeFill={wholeFill}
+                  areas={core.areas}
                   focus={focus.pc} onOver={onShapeOver} onMove={onShapeMove} onLeave={onShapeLeave}
                 />
               ) : (
@@ -594,13 +675,28 @@ export default function StateView() {
 }
 
 /* ── one map ──────────────────────────────────────────────────────────── *
- * The svg's CSS fixes its box (the state's own aspect ratio, bound by the map
+ * The map's CSS fixes its box (the state's own aspect ratio, bound by the map
  * height); the drawing is projected to whatever size that comes to and redrawn
  * on resize. Focus + context: one mask whose hole is the focused shape (or the
  * union of a party's seats) holds a paper wash off it and casts a blurred
  * shadow under it, so moving the focus is two `d` writes. A shape that opens a
  * page is drawn inside a link to it, so the browser does the navigating (a
- * click, Enter, or a new tab); the others are focusable and open nothing. */
+ * click, Enter, or a new tab); the others are focusable and open nothing.
+ *
+ * Frames: a map is drawn in one frame, or, where the territory lies in parts far
+ * apart (`areas`), in one named frame a part, each fitted to its own part. A
+ * part this map holds no shape for keeps its frame, which says so.
+ *
+ * Zoom: the drawing sits in one group that is scaled and moved. A click or tap
+ * on a seat drawn smaller than TAP zooms in on that seat instead of acting on
+ * it; the buttons under the map zoom in and out about the middle; a drag moves a
+ * zoomed map. The closest zoom is the one at which the map's smallest seat
+ * clears TAP. A key press on a link still opens it at any size, and keyboard
+ * focus on a zoomed map brings the focused seat into the frame. */
+type Frame = { name: string | null; box: Box; proj: GeoProjection; path: GeoPath };
+/* A part the map holds no shape for: its frame is drawn, named, and says so. */
+type NamedFrame = { name: string; box: Box; empty: boolean };
+
 const StateMap = memo(function StateMap(props: {
   which: Which;
   svgId: string;
@@ -611,14 +707,23 @@ const StateMap = memo(function StateMap(props: {
   paint: Map<string, { fill: string; bye: boolean; vacant: boolean }>;
   /* A state-level year: the whole state in one fill, and no constituency drawn. */
   wholeFill: string | null;
+  areas: Area[] | null;
   focus: ReadonlySet<string>;
   onOver: (which: Which, key: string, x: number, y: number) => void;
   onMove: (x: number, y: number) => void;
   onLeave: (which: Which) => void;
 }) {
-  const { which, shapes, paint, focus, wholeFill, stateFeature } = props;
+  const { which, shapes, paint, focus, wholeFill, stateFeature, areas } = props;
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState<{ W: number; H: number } | null>(null);
+  const [view, setView] = useState<View>(WHOLE);
+  const [dragging, setDragging] = useState(false);
+  const drag = useRef<{ id: number; x: number; y: number; from: View; moved: boolean } | null>(null);
+  /* A drag ends in a click on whatever lies under the pointer: that click is not one. */
+  const dragged = useRef(false);
+  /* Keyboard focus moved the map under a resting pointer: until the pointer moves,
+     what slides beneath it is not being pointed at. */
+  const keyed = useRef(false);
 
   useLayoutEffect(() => {
     const el = svg.current;
@@ -638,13 +743,51 @@ const StateMap = memo(function StateMap(props: {
   const geom = useMemo(() => {
     if (!size) return null;
     const { W, H } = size;
-    const pathGen = geoPath(geoMercator().fitExtent([[2, 2], [W - 2, H - 2]], stateFeature));
-    return {
-      W, H,
-      edge: pathGen(stateFeature) || '',
-      d: new Map(shapes.map(s => [s.key, pathGen(s.f) || ''])),
+    /* The outline's pieces, one list a frame; each frame is fitted to its own. */
+    const outline = areas ? splitByArea(stateFeature.geometry, areas) : [polygonsOf(stateFeature.geometry)];
+    const boxes = frameBoxes(outline.length, W, H);
+    const frames: (Frame | null)[] = outline.map((polys, i) => {
+      if (!polys.length) return null;
+      const b = boxes[i];
+      const inner: [[number, number], [number, number]] = areas
+        ? [[b.x + 6, b.y + FRAME_LABEL + 4], [b.x + b.w - 6, b.y + b.h - 6]]
+        : [[2, 2], [W - 2, H - 2]];
+      const proj = geoMercator().fitExtent(inner, { type: 'MultiPolygon', coordinates: polys } as Geometry);
+      return { name: areas ? areas[i].name : null, box: b, proj, path: geoPath(proj) };
+    });
+    /* A geometry as drawn: its path, and its pieces in the frame's own px. */
+    const drawn = (g: Geometry) => {
+      const pieces = areas ? splitByArea(g, areas) : [polygonsOf(g)];
+      let d = '';
+      const px: Poly[] = [];
+      pieces.forEach((polys, i) => {
+        const f = frames[i];
+        if (!f || !polys.length) return;
+        d += f.path({ type: 'MultiPolygon', coordinates: polys } as Geometry) || '';
+        for (const poly of polys) px.push(poly.map(ring => ring.map(c => f.proj(c) as Pt)));
+      });
+      return { d, px };
     };
-  }, [size, shapes, stateFeature]);
+    const d = new Map<string, string>();
+    const widest = new Map<string, Widest>();
+    for (const s of shapes) {
+      const g = drawn(s.f.geometry);
+      d.set(s.key, g.d);
+      widest.set(s.key, widestOf(g.px));
+    }
+    return {
+      W, H, d, widest,
+      edge: drawn(stateFeature.geometry).d,
+      frames: areas ? areas.map((a, i): NamedFrame => ({ name: a.name, box: boxes[i], empty: !frames[i] })) : [],
+      /* The closest zoom: the one at which the smallest seat clears TAP. */
+      K: closestZoom([...widest.values()].map(w => w.d)),
+    };
+  }, [size, shapes, stateFeature, areas]);
+
+  /* Another map, the same one at another size, or a switch between seats and one
+     whole-state fill, is shown whole. */
+  const oneFill = wholeFill !== null;
+  useEffect(() => { setView(WHOLE); }, [geom, oneFill]);
 
   const focusD = useMemo(() => {
     if (!geom || wholeFill !== null) return '';
@@ -658,64 +801,177 @@ const StateMap = memo(function StateMap(props: {
     return el ? el.getAttribute('data-key') : null;
   };
   const mask = `m-${which}`;
-  const blur = geom ? Math.max(3.5, geom.W / 145) : 3.5;
-  const drop = geom ? Math.max(4, geom.W / 105) : 4;
+  const k = view.k;
+  const zoomable = !!geom && wholeFill === null && geom.K > 1;
+  /* The shadow is drawn inside the zoomed group: sized so it looks the same at any zoom. */
+  const blur = (geom ? Math.max(3.5, geom.W / 145) : 3.5) / k;
+  const drop = (geom ? Math.max(4, geom.W / 105) : 4) / k;
+  /* Shown whole, the drawing may run a little past its box (a marked seat's
+     outline, the shadow); zoomed, it is cut at the box. */
+  const spill = k > 1 ? 0 : 14;
+  const zoom = (to: number) => { if (geom) setView(v => zoomBy(v, to, geom.W, geom.H, geom.K)); };
 
   return (
-    <svg
-      id={props.svgId} ref={svg} role="group" aria-label={props.label}
-      viewBox={geom ? `0 0 ${geom.W} ${geom.H}` : undefined}
-      onPointerOver={e => { const k = keyOf(e.target); if (k) props.onOver(which, k, e.clientX, e.clientY); }}
-      onPointerMove={e => { if (keyOf(e.target)) props.onMove(e.clientX, e.clientY); }}
-      onPointerLeave={() => props.onLeave(which)}
-      onFocus={e => {
-        const k = keyOf(e.target);
-        if (!k) return;
-        const r = (e.target as Element).getBoundingClientRect();
-        props.onOver(which, k, r.left + r.width / 2, r.top + r.height / 2);
-      }}
-      onBlur={() => props.onLeave(which)}
-    >
-      {geom && (
-        <>
-          <defs>
-            <mask id={mask} maskUnits="userSpaceOnUse" x="0" y="0" width={geom.W} height={geom.H}>
-              <rect x="0" y="0" width={geom.W} height={geom.H} fill="#fff" />
-              <path className="hole" fill="#000" d={focusD} />
-            </mask>
-            <filter id={`f${mask}`} x="-30%" y="-30%" width="160%" height="160%">
-              <feGaussianBlur stdDeviation={blur.toFixed(2)} />
-            </filter>
-          </defs>
-          <g className={props.groupClass}>
-            {wholeFill !== null
-              ? <path className="stf" d={geom.edge} style={{ '--c': wholeFill } as CSSProperties} />
-              : shapes.map(s => {
-                  const p = paint.get(s.key);
-                  const cls = (which === 'ac' ? 'ac' : 'pc') + (p?.bye ? ' bye' : '') + (p?.vacant ? ' vacant' : '')
-                    + (focus.has(s.key) ? ' marked' : '');
-                  const style = { '--c': p?.fill ?? 'var(--paper-2)' } as CSSProperties;
-                  return s.href ? (
-                    <a key={s.key} href={s.href} data-key={s.key} aria-label={s.label}>
-                      <path d={geom.d.get(s.key)} className={cls} data-key={s.key} style={style} />
-                    </a>
-                  ) : (
-                    <path
-                      key={s.key} d={geom.d.get(s.key)} className={cls} data-key={s.key}
-                      tabIndex={0} role="button" aria-label={s.label} style={style}
-                    />
-                  );
-                })}
-          </g>
-          <rect className="scrim" x="0" y="0" width={geom.W} height={geom.H} mask={`url(#${mask})`} />
-          <path className="lift" d={focusD} mask={`url(#${mask})`} filter={`url(#f${mask})`}
-            transform={`translate(0,${drop.toFixed(1)})`} />
-          <path className="edge" d={geom.edge} />
-        </>
+    <div className={'map-box' + (k > 1 ? ' zoomed' : '') + (dragging ? ' dragging' : '')}>
+      <svg
+        id={props.svgId} ref={svg} role="group" aria-label={props.label}
+        viewBox={geom ? `0 0 ${geom.W} ${geom.H}` : undefined}
+        onPointerOver={e => {
+          if (drag.current?.moved || keyed.current) return;
+          const key = keyOf(e.target);
+          if (key) props.onOver(which, key, e.clientX, e.clientY);
+        }}
+        onPointerDown={e => {
+          dragged.current = false;
+          if (k > 1 && e.button === 0) drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, from: view, moved: false };
+        }}
+        onPointerMove={e => {
+          const wasKeyed = keyed.current;
+          keyed.current = false;
+          if (drag.current && !(e.buttons & 1)) { drag.current = null; setDragging(false); }
+          const g = drag.current;
+          if (g && g.id === e.pointerId && geom) {
+            const dx = e.clientX - g.x, dy = e.clientY - g.y;
+            if (!g.moved && Math.hypot(dx, dy) < 6) return;
+            if (!g.moved) {
+              g.moved = true; dragged.current = true;
+              setDragging(true);
+              svg.current?.setPointerCapture(e.pointerId);
+              props.onLeave(which);
+            }
+            setView(clampView({ k: g.from.k, x: g.from.x + dx, y: g.from.y + dy }, geom.W, geom.H, geom.K));
+            return;
+          }
+          const key = keyOf(e.target);
+          if (key && wasKeyed) props.onOver(which, key, e.clientX, e.clientY);
+          else if (key) props.onMove(e.clientX, e.clientY);
+        }}
+        onPointerUp={e => { if (drag.current?.id === e.pointerId) { drag.current = null; setDragging(false); } }}
+        onPointerCancel={e => { if (drag.current?.id === e.pointerId) { drag.current = null; setDragging(false); } }}
+        onClickCapture={e => {
+          /* A key press on a link (a click with no pointer) opens it at any size. */
+          if (e.detail === 0) return;
+          if (dragged.current) { dragged.current = false; e.preventDefault(); e.stopPropagation(); return; }
+          if (!geom || !zoomable) return;
+          const key = keyOf(e.target);
+          const w = key ? geom.widest.get(key) : undefined;
+          if (!w || w.d * k >= TAP) return;
+          e.preventDefault();
+          setView(zoomTo(w.x, w.y, Math.max(k, tapZoom(w.d)), geom.W, geom.H, geom.K));
+        }}
+        onPointerLeave={() => { if (!keyed.current) props.onLeave(which); }}
+        onFocus={e => {
+          const key = keyOf(e.target);
+          if (!key) return;
+          const w = geom?.widest.get(key);
+          if (geom && w && k > 1 && e.target.matches(':focus-visible')) {
+            const to = zoomTo(w.x, w.y, k, geom.W, geom.H, geom.K);
+            keyed.current = true;
+            setView(to);
+            e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            const box = e.currentTarget.getBoundingClientRect();
+            props.onOver(which, key, box.left + to.x + w.x * k, box.top + to.y + w.y * k);
+            return;
+          }
+          const r = e.target.getBoundingClientRect();
+          props.onOver(which, key, r.left + r.width / 2, r.top + r.height / 2);
+        }}
+        onBlur={() => { keyed.current = false; props.onLeave(which); }}
+      >
+        {geom && (
+          <>
+            <defs>
+              <mask id={mask} maskUnits="userSpaceOnUse" x="0" y="0" width={geom.W} height={geom.H}>
+                <rect x="0" y="0" width={geom.W} height={geom.H} fill="#fff" />
+                <path className="hole" fill="#000" d={focusD} />
+              </mask>
+              <filter id={`f${mask}`} x="-30%" y="-30%" width="160%" height="160%">
+                <feGaussianBlur stdDeviation={blur.toFixed(3)} />
+              </filter>
+              <clipPath id={`c${mask}`}>
+                <rect x={-spill} y={-spill} width={geom.W + 2 * spill} height={geom.H + 2 * spill} />
+              </clipPath>
+            </defs>
+            <g clipPath={`url(#c${mask})`}>
+              <g className="view" style={{ transform: `translate(${view.x}px,${view.y}px) scale(${k})` }}>
+                {geom.frames.map(f => (
+                  <rect key={f.name} className="inset" x={f.box.x + 0.5} y={f.box.y + 0.5} width={f.box.w - 1} height={f.box.h - 1} />
+                ))}
+                <g className={props.groupClass}>
+                  {wholeFill !== null
+                    ? <path className="stf" d={geom.edge} style={{ '--c': wholeFill } as CSSProperties} />
+                    : shapes.map(s => {
+                        const p = paint.get(s.key);
+                        const cls = (which === 'ac' ? 'ac' : 'pc') + (p?.bye ? ' bye' : '') + (p?.vacant ? ' vacant' : '')
+                          + (focus.has(s.key) ? ' marked' : '');
+                        const style = { '--c': p?.fill ?? 'var(--paper-2)' } as CSSProperties;
+                        return s.href ? (
+                          <a key={s.key} href={s.href} data-key={s.key} aria-label={s.label}>
+                            <path d={geom.d.get(s.key)} className={cls} data-key={s.key} style={style} />
+                          </a>
+                        ) : (
+                          <path
+                            key={s.key} d={geom.d.get(s.key)} className={cls} data-key={s.key}
+                            tabIndex={0} role="button" aria-label={s.label} style={style}
+                          />
+                        );
+                      })}
+                </g>
+                <rect className="scrim" x="0" y="0" width={geom.W} height={geom.H} mask={`url(#${mask})`} />
+                <path className="lift" d={focusD} mask={`url(#${mask})`} filter={`url(#f${mask})`}
+                  transform={`translate(0,${drop.toFixed(3)})`} />
+                <path className="edge" d={geom.edge} />
+              </g>
+              {/* A part's name stays one size: it is placed where the zoom puts its frame's corner. */}
+              {geom.frames.map(f => (
+                <text key={f.name} className="inset-name" x="0" y="0"
+                  style={{ transform: `translate(${view.x + (f.box.x + 7) * k}px,${view.y + (f.box.y + 13) * k}px)` }}>{f.name}</text>
+              ))}
+              {geom.frames.filter(f => f.empty).map(f => (
+                <text key={f.name} className="inset-void" x="0" y="0" textAnchor="middle"
+                  style={{ transform: `translate(${view.x + (f.box.x + f.box.w / 2) * k}px,${view.y + (f.box.y + f.box.h / 2) * k}px)` }}>
+                  <tspan x="0">Not on</tspan><tspan x="0" dy="1.3em">this map</tspan>
+                </text>
+              ))}
+            </g>
+          </>
+        )}
+      </svg>
+      {zoomable && (
+        <div className="zoom" role="group" aria-label={`Zoom the ${which === 'ac' ? 'assembly' : 'Lok Sabha'} map`}>
+          <button type="button" className="zoom-out" aria-label="Zoom out" disabled={k <= 1} onClick={() => zoom(k / 2)}>−</button>
+          <button type="button" className="zoom-in" aria-label="Zoom in" disabled={k >= geom.K} onClick={() => zoom(k * 2)}>+</button>
+          <button type="button" className="zoom-whole" disabled={k <= 1} onClick={() => setView(WHOLE)}>Whole map</button>
+        </div>
       )}
-    </svg>
+    </div>
   );
 });
+
+/* Under the assembly map: whose boundaries these are, where they are published,
+   and the licence or basis they are reused on; then anything the map cannot
+   show by itself (a seat with no territory, an earlier map). */
+function AcMapCredit({ coverage, shown, notes, seatHref }: {
+  coverage: Coverage; shown: ShownAcMap | null; notes: AcMapNote[]; seatHref: (seat: { ac: string; no: string }) => string;
+}) {
+  const credit = boundaryCredit(coverage, shown);
+  if (!credit && !notes.length) return null;
+  return (
+    <div className="map-credit" id="ac-credit">
+      {notes.map(n => (
+        <p key={n.text} className="map-note">
+          {n.text}{n.seat && <> <a href={seatHref(n.seat)}>{n.seat.ac}’s result is on its MLA page</a>.</>}
+        </p>
+      ))}
+      {credit && (
+        <p>
+          Assembly boundaries: <a href={credit.url} rel="noopener">{credit.name}, “{credit.title}”</a>
+          {credit.fetched ? `, fetched ${credit.fetched}` : ''}. {credit.terms}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /* ── the hover card's body ───────────────────────────────────────────── */
 function SeatCardBody({ head, foot, face, colour }: {
@@ -727,8 +983,9 @@ function SeatCardBody({ head, foot, face, colour }: {
         <div className="who">
           <p className="sub">{head.sub}</p>
           <h3>{head.name}</h3>
-          {head.kind === 'result' && (
-            <p className="meta"><span>{countOf(head.candidates, 'candidate')}</span><span>{nf(head.polled)} votes polled</span></p>
+          {head.kind === 'result' && (head.unopposed
+            ? <p className="meta"><span>{UNOPPOSED_NOTE}</span></p>
+            : <p className="meta"><span>{countOf(head.candidates, 'candidate')}</span><span>{nf(head.polled)} votes polled</span></p>
           )}
           {(head.kind === 'noResult' || head.kind === 'noDetail') && <p className="meta"><span>{head.note}</span></p>}
         </div>

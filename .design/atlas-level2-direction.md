@@ -61,12 +61,14 @@ MLAs · 403                       MPs · 80
 PARTY  SEATS  VOTES  SHARE      PARTY  SEATS  VOTES  SHARE
 ```
 
-**Both maps share one projection and one extent.** Not two fits — one fit, used
-twice. This is load-bearing: it means a point on the left is the same place as
-the point directly right of it, so the parliamentary outlines visibly nest inside
-one another across the two panels. If each map were fitted independently the
-cross-highlight would still work but the reader could not *see* the relationship,
-only be told about it.
+**Both maps share one projection and one box size.** Shown whole, a place on the
+left sits where it does on the right, so the parliamentary outlines visibly nest
+inside one another across the two panels. Each map is fitted to its own outline,
+which differ a little by source, and by more for an earlier map of a larger
+territory. Each also zooms on its own, so the match holds only while both are
+shown whole; there the cross-highlight carries the relationship. Why the maps
+zoom, and why Puducherry is drawn as insets, is in
+`docs/adr/0010-assembly-maps-for-every-legislature.md`.
 
 Below 60rem the two panels stack, MLAs then MPs. The composition survives; what
 is lost is the simultaneity, and that is stated rather than hidden.
@@ -129,12 +131,12 @@ of assembly segments, and we hold that mapping.
 | default | nothing selected; both maps at rest |
 | hover / focus | a segment or a seat lifts, its counterpart answers |
 | selected | a click holds the pairing so the tables can be read against it |
-| empty | **a state whose assembly boundaries are not current** — see below |
+| empty | **a place with no assembly map** — see below |
 | loading | a state's geometry and results being fetched |
 | error | a year or a state with no result file |
 
-**The empty state is not hypothetical and must be designed, not stubbed.** The
-assembly boundary source validates for only part of the country; for the rest the
+**The empty state is not hypothetical and must be designed, not stubbed.** Five
+union territories have no legislative assembly, so there is nothing to map; there the
 MLA panel must say so plainly and show nothing it cannot stand behind. A
 greyed-out fake map would be worse than an empty panel.
 
@@ -170,7 +172,8 @@ A photograph of a state would be decoration on a page whose job is measurement.
   against its current assembly size, its MLA panel does not render a map.
 - **The nesting must be real.** The AC→PC mapping shown must come from the data,
   never inferred from proximity. A segment lights the seat it is *declared* to
-  belong to.
+  belong to. The one exception, Surat's segments, is recorded in
+  `docs/adr/0010-assembly-maps-for-every-legislature.md`.
 - **Published results only.** Assembly results are the Commission's own
   figures (`provenance: "published"`); a cycle not yet harvested shows that its
   data is not available yet, never placeholder numbers.

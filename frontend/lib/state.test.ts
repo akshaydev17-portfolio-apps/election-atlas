@@ -6,7 +6,8 @@ import { test } from 'node:test';
 import { CMO_UP, acCycles, parentsOf, seatFold } from './atlas.ts';
 import { regionLeader } from './national.ts';
 import {
-  DEFAULT_SORT, acCardRows, aggregateFrom, aggregateStateLevel, beltAsOf, beltVoidText, cabinetPublisher,
+  DEFAULT_SORT, acCardRows, acMapFor, acMapNotes, aggregateFrom, aggregateStateLevel, beltAsOf, beltVoidText,
+  boundaryCredit, cabinetPublisher, noAcMapText, type Coverage,
   cycleAvailable, firstLsYear, latestCycle, lsVoid, lsYearKind, missingCaption, pageCountOf,
   pcCaption, pcCardRows, resolvePcSeats, seatPaint, seatsByParty, standsAvailable, tableRows,
   tenseAfterLoad, unknownSeatsText, type AcYearDoc, type DetailDoc,
@@ -218,7 +219,10 @@ test('assembly cycles: the latest added is shown first; a cycle not added stays 
   assert.equal(cycleAvailable(up, 2017), true);
   assert.equal(latestCycle([{ year: 2013, ok: false }, { year: 2018, ok: false }]), 2018);
   assert.equal(latestCycle([]), undefined);
-  assert.deepEqual(acCycles(avail, 'IN-AP'), []);
+  assert.deepEqual(acCycles(avail, 'IN-CH'), [], 'a union territory with no assembly lists no cycle');
+  assert.deepEqual(acCycles(avail, 'IN-AP'), [{ year: 2024, ok: true }]);
+  // Jammu and Kashmir 2014 is listed and not added: the Commission published it as a PDF only
+  assert.deepEqual(acCycles(avail, 'IN-JK'), [{ year: 2014, ok: false }, { year: 2024, ok: true }]);
 });
 
 test('the hover card rows are keyed as the map is, and never borrow another seat\'s', () => {
@@ -276,4 +280,81 @@ test('a one-seat state reads "1 seat", never "1 seats"', () => {
   assert.equal(pcCaption({ ...one, tense: 'elected', byeKnown: true, byeSeats: [] }), '1 seat');
   assert.equal(missingCaption(1), '1 seat · not available yet');
   assert.equal(missingCaption(2), '2 seats · not available yet');
+});
+
+// ── the assembly map: which one, whose, and what it cannot show ──────────
+
+const coverage = readData<Coverage>('geo/ac/coverage.json');
+
+test('an election is drawn on the map it was held on', () => {
+  const assam = coverage.checked['IN-AS'];
+  assert.deepEqual(acMapFor(assam, 2026), { version: '2023', current: true, map: assam.maps['2023'] });
+  assert.deepEqual(acMapFor(assam, 2021), { version: '1976', current: false, map: assam.maps['1976'] });
+  assert.equal(acMapFor(assam, 2021)!.map.file, 'geo/ac/IN-AS-1976.json');
+  assert.equal(acMapFor(assam, null)!.map.file, 'geo/ac/IN-AS.json');
+  const jk = coverage.checked['IN-JK'];
+  assert.equal(acMapFor(jk, 2014)!.map.file, 'geo/ac/IN-JK-1995.json');
+  assert.equal(acMapFor(jk, 2014)!.map.acs, 87);
+  assert.equal(acMapFor(jk, 2024)!.map.acs, 90);
+  // a year the record does not key was held on the current map; no record, no map
+  assert.equal(acMapFor(coverage.checked['IN-UP'], 1999)!.map.file, 'geo/ac/IN-UP.json');
+  assert.equal(acMapFor(coverage.checked['IN-CH'], 2024), null);
+  assert.equal(acMapFor(null, 2024), null);
+});
+
+test('the credit under the map: publisher, title, address, fetch date, and the terms of reuse as recorded', () => {
+  const goa = boundaryCredit(coverage, acMapFor(coverage.checked['IN-GA'], 2022));
+  assert.deepEqual(goa, {
+    name: 'Esri India', title: 'India Legislative Assembly Boundaries',
+    url: 'https://www.arcgis.com/home/item.html?id=b3404a82175444a49fdb1ce223ff8b6c',
+    fetched: coverage.checked['IN-GA'].maps['2008'].fetched_at!.slice(0, 10),
+    terms: 'Reused under a licence held by the owner (owner statements 2026-12-28).',
+  });
+  assert.match(goa!.fetched!, /^2026-12-\d\d$/);
+  const up = boundaryCredit(coverage, acMapFor(coverage.checked['IN-UP'], 2022));
+  assert.deepEqual(up, {
+    name: 'DataMeet', title: 'India_AC, assembly constituency boundaries',
+    url: 'https://github.com/datameet/maps/tree/master/assembly-constituencies', fetched: null, terms: 'CC BY 2.5 India',
+  });
+  const assam1976 = boundaryCredit(coverage, acMapFor(coverage.checked['IN-AS'], 2021));
+  assert.equal(assam1976!.name, 'DataMeet');
+  assert.match(assam1976!.fetched!, /^2026-12-\d\d$/);
+  assert.equal(boundaryCredit(coverage, null), null);
+  assert.equal(boundaryCredit({ checked: {} }, acMapFor(coverage.checked['IN-GA'], 2022)), null);
+  // every map of every legislature has a credit to show
+  for (const [state, cover] of Object.entries(coverage.checked)) {
+    for (const version of Object.keys(cover.maps)) {
+      const credit = boundaryCredit(coverage, { version, current: version === cover.current, map: cover.maps[version] });
+      assert.ok(credit && credit.url.startsWith('https://') && credit.terms, `${state} ${version}`);
+    }
+  }
+});
+
+test('where there is no assembly map the panel says why, and says nothing about licences', () => {
+  assert.equal(noAcMapText(coverage, 'IN-CH', 'Chandigarh'),
+    'Chandigarh has no legislative assembly, so there is no assembly map here. The Lok Sabha map beside this is complete and can be read on its own.');
+  assert.deepEqual(coverage.no_assembly, ['IN-AN', 'IN-CH', 'IN-DH', 'IN-LA', 'IN-LD']);
+  assert.equal(noAcMapText(coverage, 'IN-ZZ', 'Somewhere'),
+    'No map of Somewhere’s assembly constituencies has been added yet. The Lok Sabha map beside this is complete and can be read on its own.');
+  for (const text of [noAcMapText(coverage, 'IN-CH', 'Chandigarh'), noAcMapText(null, 'IN-ZZ', 'Somewhere')]) {
+    assert.doesNotMatch(text, /licen[cs]ed|reuse/);
+  }
+  // every region is either mapped or has no assembly: no page falls to the second sentence today
+  for (const r of readData<RegionsDoc>('regions.json').regions) {
+    assert.ok(!!coverage.checked[r.code] !== coverage.no_assembly!.includes(r.code), r.code);
+  }
+});
+
+test('under the map: an earlier map is named as one, and a seat with no territory is named', () => {
+  const assam = coverage.checked['IN-AS'];
+  assert.deepEqual(acMapNotes(acMapFor(assam, 2021), assam, 2021),
+    [{ text: 'The 2021 election was held on the constituencies in force before the 2023 redraw: 126 seats, drawn here as they were then.' }]);
+  assert.deepEqual(acMapNotes(acMapFor(assam, 2026), assam, 2026), []);
+  const sikkim = coverage.checked['IN-SK'];
+  assert.deepEqual(acMapNotes(acMapFor(sikkim, 2024), sikkim, 2024),
+    [{ text: 'Sangha (seat 32) has no territory, so it is not on the map; it is counted in the table below.', seat: { ac: 'Sangha', no: '32' } }]);
+  // an MLA page is a seat of the current map, so a seat of an earlier one carries no link
+  const earlier = { version: '1976', current: false, map: sikkim.maps['2008'] };
+  assert.deepEqual(acMapNotes(earlier, null, 2024).map((n) => n.seat), [undefined]);
+  assert.deepEqual(acMapNotes(null, null, 2024), []);
 });

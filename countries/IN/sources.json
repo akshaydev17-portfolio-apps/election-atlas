@@ -2,7 +2,7 @@
  "schema": 1,
  "country": "IN",
  "name": "India",
- "note": "India's source registry. `publishers` is the allow-list the provenance gate reads (harvest/validate.py inside every harvester and the import, tools/check_provenance.py over the export and D1): a record's source must name one of these ids and an https URL on one of its hosts (harvest/validate.py also accepts a subdomain of one; check_provenance.py drops a leading www. and otherwise requires the exact host). `check_provenance.py --db` also fails when D1's own publisher allow-list differs from this list, so adding a publisher is a reviewed change here plus a migration, never an edit to the gate. `licence` is what the publisher's own terms page said when it was read on `licence_checked`; `unchecked` means no terms page was found. `elections` and `councils` record, per harvested family, the official table each harvester reads and the second table it cross-checks before writing.",
+ "note": "India's source registry. `publishers` is the allow-list the provenance gate reads (harvest/validate.py inside every harvester and the import, tools/check_provenance.py over the export and D1): a record's source must name one of these ids and an https URL on one of its hosts (harvest/validate.py also accepts a subdomain of one; check_provenance.py drops a leading www. and otherwise requires the exact host). `check_provenance.py --db` also fails when D1's own publisher allow-list differs from this list, so adding a publisher is a reviewed change here plus a migration, never an edit to the gate. `licence` is what the publisher's own terms page said when it was read on `licence_checked`; `unchecked` means no terms page was found. `boundaries` is the same allow-list for the committed map files under data/geo/ac (their coverage.json names one of these ids for every map, and tools/check_provenance.py checks it); a map is a file and not a row of D1, so this list is not mirrored into D1. `elections` and `councils` record, per harvested family, the official table each harvester reads and the second table it cross-checks before writing.",
  "publishers": [
   {
    "id": "eci",
@@ -68,6 +68,37 @@
    "licence_note": "No copyright or terms page was found on mplads.mospi.gov.in on 2026-11-07."
   }
  ],
+ "boundaries": [
+  {
+   "id": "esri-india",
+   "name": "Esri India",
+   "hosts": ["livingatlas.esri.in", "arcgis.com"],
+   "credit": "Election Commission of India, Esri India",
+   "title": "India Legislative Assembly Boundaries",
+   "url": "https://www.arcgis.com/home/item.html?id=b3404a82175444a49fdb1ce223ff8b6c",
+   "service": "https://livingatlas.esri.in/server/rest/services/Legislative_Assembly_Boundaries_2022/MapServer/0",
+   "licence": "owner-held-licence",
+   "licence_label": "Reused under a licence held by the owner",
+   "licence_url": "https://www.esri.in/en-in/legal/overview",
+   "licence_checked": "2026-12-30",
+   "published_terms": "This work is licensed under the Esri India Master Terms of Use. Important Note: This layer is intended to support online visualization and analysis. Users are not permitted to export data for offline use.",
+   "basis": "Reused under a licence held by the owner (owner statements 2026-12-28).",
+   "licence_note": "`published_terms` quotes the item page as read on `licence_checked`. The layer's published terms do not permit export for offline use. The same page says the item needs an ArcGIS organisational subscription or developer account; the service answered the harvester's requests without one, and the harvester sends no credential. This public repository holds shapes derived from the layer on the owner's statements of 2026-12-28. The owner stated on 2026-12-28 that the owner holds a licence that permits the reuse and that the licence document cannot be shown. No one who has worked on this repository has seen the licence, and nothing here verifies it. docs/adr/0010-assembly-maps-for-every-legislature.md records the decision; countries/IN/boundary-licence-statements.json holds these sentences."
+  },
+  {
+   "id": "datameet",
+   "name": "DataMeet",
+   "hosts": ["github.com", "raw.githubusercontent.com"],
+   "credit": "DataMeet, India_AC",
+   "title": "India_AC, assembly constituency boundaries",
+   "url": "https://github.com/datameet/maps/tree/master/assembly-constituencies",
+   "licence": "CC-BY-2.5-IN",
+   "licence_label": "CC BY 2.5 India",
+   "licence_url": "https://github.com/datameet/maps/blob/master/assembly-constituencies/README.md",
+   "licence_checked": "2026-12-30",
+   "licence_note": "The folder's README says: \"The dataset is shared under Creative Commons Attribution 2.5 India license\". Attribution is due and is given beside every map drawn from it. The same README says the shapes of Jammu and Kashmir, Jharkhand, Assam, Manipur, Nagaland and Arunachal Pradesh \"appear to be pre-delimitation boundaries\" and that there is \"some shift in the data\"; the atlas uses it for the eight states it has always drawn and for the two maps Assam and Jammu and Kashmir voted on before they were redrawn."
+  }
+ ],
  "elections": [
   {
    "id": "ls",
@@ -108,7 +139,7 @@
    "harvester": "countries/IN/harvest/harvest-ac-results.py",
    "writes": ["results/ac/{state}/{cycle}.json", "results/ac/{state}/{cycle}-detail.json"],
    "source": "Each state cycle's ECI statistical report, table 10 (detailed results, one row per candidate).",
-   "cross_check": "Two other tables of the same report, and the harvester stops if either disagrees: seats won per party must equal table 5 (performance of political parties) and contesting candidates must equal table 9 (candidate data summary). Tamil Nadu 2016 is held because its tables 5 and 10 disagree."
+   "cross_check": "Two other tables of the same report, and the harvester stops if either disagrees: seats won per party must equal table 5 (performance of political parties) and contesting candidates must equal table 9 (candidate data summary). Tamil Nadu 2016 is held because its tables 5 and 10 disagree. The seat numbers must be exactly those of the map the election was held on (data/geo/ac/coverage.json). A member returned unopposed, whom table 10 leaves out or lists with no votes, is taken from table 8 (constituency data summary) only where that table says the seat was uncontested; a \"none of the above\" row table 10 does not print is taken from table 8 only where it closes table 10's own grand total exactly."
   }
  ],
  "councils": [

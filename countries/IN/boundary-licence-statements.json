@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "note": "Everything this repository says about the licence of Esri India's \"India Legislative Assembly Boundaries\" layer, in one place. tools/test_licence_statements.py reads the files in `scope`, takes these sentences and field names out of them, and fails if one of the `words` is left: so a sentence about the licence, or about the owner, that is not one of these cannot be added to those files. To change what is said, change it here first.",
+  "source": "esri-india",
+  "provenance_line": "Reused under a licence held by the owner (owner statements 2026-12-28).",
+  "statements": [
+    "Reused under a licence held by the owner",
+    "This work is licensed under the Esri India Master Terms of Use. Important Note: This layer is intended to support online visualization and analysis. Users are not permitted to export data for offline use.",
+    "The layer's published terms do not permit export for offline use.",
+    "The owner decided on 2026-12-28 that the maps of all 23 come from Esri India's layer.",
+    "The owner stated on 2026-12-28 that the owner holds a licence that permits the reuse and that the licence document cannot be shown.",
+    "This public repository holds shapes derived from the layer on the owner's statements of 2026-12-28.",
+    "No one who has worked on this repository has seen the licence, and nothing here verifies it."
+  ],
+  "other_sources": [
+    "DataMeet's licence was read on 2026-12-30 in the folder's README: \"The dataset is shared under Creative Commons Attribution 2.5 India license.\"",
+    "The record of the 8 older maps said DataMeet's licence was MIT."
+  ],
+  "fields": [
+    "boundary-licence-statements.json",
+    "test_licence_statements.py",
+    "owner-held-licence",
+    "licence_checked",
+    "licence_label",
+    "licence_note",
+    "licence_url",
+    "published_terms"
+  ],
+  "words": [
+    "licen[cs]",
+    "offline",
+    "\\bpermit",
+    "\\bterms\\b",
+    "\\bowner"
+  ],
+  "scope": {
+    "whole_file": [
+      "docs/adr/0010-assembly-maps-for-every-legislature.md",
+      "data/geo/ac/coverage.json"
+    ],
+    "entry_of_the_source": "countries/IN/sources.json",
+    "files_that_name_the_layer": [
+      "README.md",
+      "data/results/README.md",
+      "tools/README.md",
+      "countries/IN/**/README.md",
+      "countries/IN/harvest/*.py",
+      "harvest/*.py",
+      "tools/*.py",
+      "frontend/components/**/*.tsx",
+      "frontend/lib/**/*.ts",
+      "frontend/app/**/*",
+      "frontend/*.mjs",
+      "docs/adr/*.md",
+      "data/*.json"
+    ]
+  }
+}

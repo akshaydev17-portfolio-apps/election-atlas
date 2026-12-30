@@ -21,12 +21,50 @@ Each stops with an error on a source shape it does not expect.
 
 | script | writes | source |
 | --- | --- | --- |
-| `harvest-ac-results.py` | `data/results/ac/{STATE}/{cycle}.json` + `-detail.json` | ECI statistical reports, table 10 (cross-checked against tables 5 and 9) |
+| `harvest-ac-results.py` | `data/results/ac/{STATE}/{cycle}.json` + `-detail.json` (`--out countries/IN/inputs/results/ac` for a cycle that enters through the import inputs) | ECI statistical reports, table 10 (cross-checked against tables 5 and 9, and against the seat numbers of the map the election was held on; table 8 for a member returned unopposed) |
+| `harvest-ac-boundaries.py` | `data/geo/ac/{STATE}.json`, `{STATE}-{year}.json` for a map since redrawn, and `data/geo/ac/coverage.json` | Esri India's "India Legislative Assembly Boundaries" (23 legislatures), DataMeet's `India_AC` (the maps Assam and Jammu and Kashmir voted on before they were redrawn); ECI General Election 2024 table 34 for the Lok Sabha seat of each assembly seat |
 | `harvest-ls-byel.py` | `data/results/ls/byel/{2014,2019,2024}.json` | ECI by-election index cards |
 | `harvest-union-cabinet.py` | `data/cabinet/union/{2014,2024}.json` and `{2014,2024}-sworn-in.json` | President's Secretariat releases, PM India, PIB (2024 `changes`), Sansad |
 | `harvest-up-cabinet.py` | `data/cabinet/state/IN-UP/2022.json` | Chief Minister's Office, Uttar Pradesh |
 
 - run: `.venv/bin/python countries/IN/harvest/harvest-ac-results.py` (each takes `--dry-run`)
+
+### Assembly boundaries
+
+`harvest-ac-boundaries.py` is the one harvester that writes geometry. The files it
+writes are not result records, so they carry no `provenance` field; their record is
+their entry in `data/geo/ac/coverage.json` (source, the exact address asked, when,
+the sha256 of the answer, seats, bytes), and `tools/check_provenance.py` holds every
+map file to it. The two publishers are in `boundaries` in `../sources.json`, with
+each one's `licence` as read and, for Esri India, its `published_terms` and `basis`
+(`docs/adr/0010-assembly-maps-for-every-legislature.md`). What may be said on that
+subject is a fixed set of sentences in `../boundary-licence-statements.json`.
+
+- It asks Esri India's layer once a state through `harvest/politefetch.py` (one
+  request at a time, a gap, the atlas's client string), and sends no credential.
+- It stops, writing nothing, on seats not numbered 1 to N once each, an answer cut
+  short, a row of another state, a name with a control character in it, or a seat
+  whose name is not the one the Commission's table gives that number. A spelling
+  difference it accepts is printed; a name closer to another seat's is refused. A
+  different name for the same seat needs an entry in `ONE_SEAT`, and a wrong name in
+  the layer one in `MISNAMED`, each read and added by hand.
+- `harvest/topology.py` turns the polygons into the small TopoJSON the pages draw:
+  a border two seats share is one arc, so neighbours cannot drift apart.
+- run: `.venv/bin/python countries/IN/harvest/harvest-ac-boundaries.py`
+  (`--only IN-GA:2008` for one map, `--dry-run` to write nothing). The 8 maps older
+  than the harvester (UP, WB, BR, TN, OD, PB, CT, HR) are not in `MAPS`: it keeps
+  their files and entries as they are.
+- A new delimitation, of any legislature:
+  1. By hand, rename `data/geo/ac/{STATE}.json` to `{STATE}-{year}.json`, `{year}` being
+     the key of the map it holds, and set `file` of that map's entry in
+     `coverage.json` to the new name. The entry and its elections stay as they are.
+  2. In `MAPS`, put the new map, with the elections held on it, in place of the row of
+     the map just renamed (the 8 older maps have no row: add one). A row left there
+     would be harvested again from the same address, which now answers with the new seats.
+  3. Check that the table in `NESTING` describes the new seats: it is where each one's
+     Lok Sabha seat is read from.
+  4. Run the new map alone with an empty cache (`--only {STATE}:{new year} --cache {new
+     directory}`): a cache that holds the old answer would give the old seats again.
 
 ## Tests
 
@@ -35,6 +73,8 @@ with the exported data copied into `data/`):
 
 - `test_harvest_ac_results.py` and `test_harvest_ls_byel.py`: party codes, assembly
   colour entries (winner plus other parties' votes), and by-election term assembly.
+- `test_harvest_ac_boundaries.py`: what the boundary harvester asks for and refuses, and
+  that the committed maps are the ones it writes.
 - `test_ls_legacy_results.py`: the 1980-2004 Lok Sabha state files put Delhi and Goa,
   Daman & Diu in their own regions, read a winner whose long name runs into the party
   column (Dhenkanal 1991, INC), and count Srinagar's unopposed return (1980 and 1989,

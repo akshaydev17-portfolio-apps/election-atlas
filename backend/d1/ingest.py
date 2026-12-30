@@ -21,8 +21,8 @@ Commission on 2026-11-02 that rebuild them byte for byte. A Lok Sabha file with
 neither its own sha256 nor a reproduced registry entry is not imported (see
 --list-static).
 
-A file under countries/IN/inputs/ replaces the pinned data file at the same path:
-the Lok Sabha 1980-2004 state files, rebuilt after the move, are imported from there.
+A file under countries/IN/inputs/ replaces the pinned data file at the same path,
+or adds one the pinned data lacks; countries/IN/inputs/README.md lists them.
 
 Row ids are 48-bit hashes of natural keys, so rows shared by both days (sources,
 parties, regions, terms, seats) are written with INSERT OR IGNORE and get the same
@@ -38,6 +38,7 @@ import hashlib
 import json
 import re
 import sys
+import unicodedata
 from collections import OrderedDict
 from pathlib import Path
 
@@ -175,6 +176,30 @@ def validate_all(docs, registry):
 
 # ── the model: every row of every table, tagged with the day that writes it ─────
 
+# The columns that hold a name a page prints: of a state, a seat, a party, a
+# candidate, a member, a minister. A control character in one is a defect of the
+# source (a byte where a hyphen was lost, say), never text, so the import stops
+# and writes nothing rather than carry it to a page.
+NAME_COLUMNS = {
+    'region': ('name',),
+    'party': ('code', 'name'),
+    'house': ('name',),
+    'term': ('label',),
+    'seat': ('name',),
+    'contest': ('label', 'reason'),
+    'candidacy': ('party_code', 'candidate'),
+    'seat_holding': ('member', 'party_code'),
+    'minister_tenure': ('person', 'rank', 'portfolio', 'party_code', 'seat_name'),
+}
+
+
+def refuse_control_characters(table, key, row):
+    for column in NAME_COLUMNS.get(table, ()):
+        value = row.get(column)
+        if isinstance(value, str) and any(unicodedata.category(ch) == 'Cc' for ch in value):
+            raise SystemExit(f'{table} {key}: {column} {value!r} holds a control character')
+
+
 class Model:
     SHARED = ('source', 'region', 'party', 'house', 'term', 'seat')
 
@@ -192,6 +217,7 @@ class Model:
 
     def put(self, table, key, row, day, shared=False):
         """Add a row; a shared row keeps its first values and the earliest day."""
+        refuse_control_characters(table, key, row)
         rows = self.rows[table]
         if key in rows:
             if not shared:
@@ -219,6 +245,9 @@ class Model:
         return code
 
     def party(self, code, day):
+        """One row per code, named by the code's own entry whatever the year (`before`
+        in parties.json is for the pages, which know it). A row the database already
+        has is not updated, so a code imported before it had an entry stays unnamed."""
         info = self.party_info.get(code)
         row = dict(code=code, name=info and info.get('name'), colour=info and info.get('colour'),
                    in_registry=1 if info else 0, country=COUNTRY)
@@ -242,25 +271,30 @@ class Model:
             row['label'] = label
         return tid
 
-    def seat(self, house_id, region, number, name, geo_uid, day):
+    def seat(self, house_id, region, number, name, geo_uid, day, delimitation=DELIMITATION):
+        """A seat is a seat of one map. Seat 5 of a legislature before and after a
+        redraw are two seats, so the map's year is part of the id; an election held
+        on an earlier or later map names it (`delimitation` in its document)."""
         self.region(region, day)
         self.house(house_id, day)
-        sid = rid('seat', house_id, region, number, DELIMITATION)
+        sid = rid('seat', house_id, region, number, delimitation)
         self.put('seat', sid, dict(id=sid, house_id=house_id, region_code=region, number=str(number),
-                                   name=name, geo_uid=geo_uid, delimitation=DELIMITATION), day, shared=True)
+                                   name=name, geo_uid=geo_uid, delimitation=delimitation), day, shared=True)
         return sid
 
     def contest(self, term_id, seat_id, seq, position, source_id, day, label=None, held_on=None,
-                reason=None, extra=None):
+                reason=None, extra=None, uncontested=False):
         cid = rid('contest', term_id, seat_id, seq)
         rows = self.rows['contest']
         if cid in rows:                       # pc and detail files share one contest
             row = rows[cid]
             if label and not row['label']:
                 row['label'] = label
+            if uncontested:
+                row['uncontested'] = 1
             return cid
         self.put('contest', cid, dict(id=cid, term_id=term_id, seat_id=seat_id, seq=seq, position=position,
-                                      label=label, held_on=held_on, reason=reason, uncontested=0,
+                                      label=label, held_on=held_on, reason=reason, uncontested=int(bool(uncontested)),
                                       extra=None if extra is None else json.dumps(extra, ensure_ascii=False),
                                       source_id=source_id), day)
         return cid
@@ -315,9 +349,12 @@ def build(inputs, registry, skip=()):
             house = f'vs:{region}'
             term_id = model.term(house, doc['year'], None, primary, day)
             if fam == 'ac-detail':
+                unopposed = doc.get('uncontested') or {}      # seats returned with no poll
                 for pos, (no, item) in enumerate(body.items()):
-                    seat_id = model.seat(house, region, no, item['ac'], no, day)
-                    cid = model.contest(term_id, seat_id, 0, pos, primary, day, label=item['ac'])
+                    seat_id = model.seat(house, region, no, item['ac'], no, day,
+                                         doc.get('delimitation', DELIMITATION))
+                    cid = model.contest(term_id, seat_id, 0, pos, primary, day, label=item['ac'],
+                                        uncontested=no in unopposed)
                     for i, c in enumerate(item['c']):
                         model.candidacy(cid, 'candidate', i, c['p'], c['v'], day, candidate=c['n'])
                     w = max(item['c'], key=lambda c: c['v'])
