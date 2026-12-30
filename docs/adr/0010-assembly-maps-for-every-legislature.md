@@ -171,7 +171,9 @@ the arithmetic).
   moved by a drag. 24 CSS px is the minimum target size of WCAG 2.2 (success criterion 2.5.8): a
   circle that wide must fit inside the seat as drawn. Each map zooms as close as its own smallest
   seat needs and no closer. A Lok Sabha seat is a link: under 24 px the first click zooms, and at
-  size it opens its page; a key press on the link opens it at any size.
+  size it opens its page; a key press on the link opens it at any size. On a zoomed map, keyboard
+  focus brings the focused seat into the frame at the same zoom. A year with state-level results
+  only is drawn as one fill, with no seats, and does not zoom.
 
 What the tests hold the page to, in a browser on the built site at 1440 px and at 360 px, for both
 maps of all 31 mapped legislatures: shown whole, the seats cover at least a tenth of the frame (one

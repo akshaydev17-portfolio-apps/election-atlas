@@ -61,12 +61,14 @@ MLAs · 403                       MPs · 80
 PARTY  SEATS  VOTES  SHARE      PARTY  SEATS  VOTES  SHARE
 ```
 
-**Both maps share one projection and one extent.** Not two fits — one fit, used
-twice. This is load-bearing: it means a point on the left is the same place as
-the point directly right of it, so the parliamentary outlines visibly nest inside
-one another across the two panels. If each map were fitted independently the
-cross-highlight would still work but the reader could not *see* the relationship,
-only be told about it.
+**Both maps share one projection and one box size.** Shown whole, a place on the
+left sits where it does on the right, so the parliamentary outlines visibly nest
+inside one another across the two panels. Each map is fitted to its own outline,
+which differ a little by source, and by more for an earlier map of a larger
+territory. Each also zooms on its own, so the match holds only while both are
+shown whole; there the cross-highlight carries the relationship. Why the maps
+zoom, and why Puducherry is drawn as insets, is in
+`docs/adr/0010-assembly-maps-for-every-legislature.md`.
 
 Below 60rem the two panels stack, MLAs then MPs. The composition survives; what
 is lost is the simultaneity, and that is stated rather than hidden.

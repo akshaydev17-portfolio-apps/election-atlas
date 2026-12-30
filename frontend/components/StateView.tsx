@@ -691,7 +691,8 @@ export default function StateView() {
  * on a seat drawn smaller than TAP zooms in on that seat instead of acting on
  * it; the buttons under the map zoom in and out about the middle; a drag moves a
  * zoomed map. The closest zoom is the one at which the map's smallest seat
- * clears TAP. A key press on a link still opens it at any size. */
+ * clears TAP. A key press on a link still opens it at any size, and keyboard
+ * focus on a zoomed map brings the focused seat into the frame. */
 type Frame = { name: string | null; box: Box; proj: GeoProjection; path: GeoPath };
 /* A part the map holds no shape for: its frame is drawn, named, and says so. */
 type NamedFrame = { name: string; box: Box; empty: boolean };
@@ -720,6 +721,8 @@ const StateMap = memo(function StateMap(props: {
   const drag = useRef<{ id: number; x: number; y: number; from: View; moved: boolean } | null>(null);
   /* A drag ends in a click on whatever lies under the pointer: that click is not one. */
   const dragged = useRef(false);
+  /* Keyboard focus moved the map under a resting pointer: until the pointer moves,
+     what slides beneath it is not being pointed at. */
   const keyed = useRef(false);
 
   useLayoutEffect(() => {
@@ -781,7 +784,8 @@ const StateMap = memo(function StateMap(props: {
     };
   }, [size, shapes, stateFeature, areas]);
 
-  /* Another map, or the same one at another size, is shown whole. */
+  /* Another map, the same one at another size, or a switch between seats and one
+     whole-state fill, is shown whole. */
   const oneFill = wholeFill !== null;
   useEffect(() => { setView(WHOLE); }, [geom, oneFill]);
 
