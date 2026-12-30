@@ -7,12 +7,13 @@
 //   SITE_THEMES_DIR=/path/to/site-themes npm run test:shell
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { before, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { APP, DIST, PREPROD, SHELL, THROWING_SHELL, logMatching, putLocally, shellAssetBase, siteThemes, startSession, unboundConfig } from './session.mjs';
+import { build as buildCountryPages } from '../country/build.mjs';
+import { APP, DIST, PREPROD, SHELL, THROWING_SHELL, logMatching, putLocally, shellAssetBase, siteThemes, startSession, unboundConfig, versionConfig } from './session.mjs';
 
 const ROOT = '/elections/india/';
 const SITE = join(DIST, 'elections/india');
@@ -63,7 +64,7 @@ async function session(t, configs, extra) {
   return s;
 }
 
-const asBuilt = (file) => readFileSync(join(DIST, file), 'utf8');
+const asBuilt = (file) => readFileSync(resolve(DIST, file), 'utf8');
 // The site path slot as the page renders it (the atlas pages with a data-tail),
 // and its content.
 const SLOT = /(<site-slot name="site-path")( data-tail="[^"]*")?(>)([\s\S]*?)(<\/site-slot>)/;
@@ -82,13 +83,13 @@ function setAside(html) {
  * links the shared files at site-shell's asset base), and the slot's data-tail
  * set to the path's crumbs. Nothing else changes.
  */
-function composed(file, path) {
+function composed(file, tail) {
   const page = asBuilt(file);
   assert.equal(page.split(META).length, 2, `${file} has exactly one ${META}`);
   const scripts = build.scripts.map((f) => `<script defer src="${assetBase}${build.id}/${f}"></script>`).join('');
   return page.replace(META, META + build.inline + scripts)
-    .replace(SLOT, (_, open, tail, gt, _content, close) =>
-      open + (tail === undefined ? '' : ` data-tail="${attr(JSON.stringify(TAILS[path]))}"`) + gt + FILLED + close);
+    .replace(SLOT, (_, open, built, gt, _content, close) =>
+      open + (built === undefined ? '' : ` data-tail="${attr(JSON.stringify(tail))}"`) + gt + FILLED + close);
 }
 
 /**
@@ -130,7 +131,7 @@ test('bound to site-shell: every page gains the theme head block and its site pa
     assert.equal(res.headers.get('x-site-shell'), `${build.id}; app=atlas`, path);
     assert.equal(res.headers.get('etag'), null, `${path}: composed HTML carries no validator`);
     const { page, content } = setAside(body);
-    assert.equal(page, composed(file, path), `${path}: the built page plus the head insertion and the path's crumbs`);
+    assert.equal(page, composed(file, TAILS[path]), `${path}: the built page plus the head insertion and the path's crumbs`);
     assertSitePath(content, TAILS[path], path);
     assert.doesNotMatch(content, /class="back"/, `${path}: the page's own back link is replaced`);
     assert.equal(body.match(/data-site-shell/g).length, 3, `${path}: one boot <script>, one tokens <style> and the path's <style>`);
@@ -210,7 +211,7 @@ test('pre-prod: the twin from env.preprod is composed by site-shell-preprod and 
     assert.match(body, RIBBON, `${path}: composed by site-shell-preprod`);
     // The ribbon is the only difference from the page the live pair serves.
     const { page } = setAside(body.replace(RIBBON, ''));
-    assert.equal(page, composed(file, path), `${path}: the live composition plus the ribbon, and nothing else`);
+    assert.equal(page, composed(file, TAILS[path]), `${path}: the live composition plus the ribbon, and nothing else`);
     assert.doesNotMatch(await (await fetch(`${live.origin}${path}`)).text(), /PRE-PROD/, `${path}: the live pair has no ribbon`);
   }
   // The twin answers the same redirects, on its own origin.
@@ -264,6 +265,44 @@ test('site-shell throws: fail open to the page as built', async (t) => {
     assert.equal(await res.text(), asBuilt(file), path);
   }
   assert.match(await logMatching(s, /fault: compose threw/), /fault: compose threw/);
+});
+
+// A country's national-result page is in the site only where D1 holds its record,
+// so it is built here, from the committed excerpt, into a site of its own.
+test('a country page is composed, fails open, and where it is not built its address is a plain 404', async (t) => {
+  const path = '/elections/united-kingdom/';
+  const tail = [{ label: 'United Kingdom' }];
+  const fixtures = fileURLToPath(new URL('../../countries/GB/tests/fixtures/', import.meta.url));
+  const [entry] = JSON.parse(readFileSync(join(fixtures, 'manifest.json'), 'utf8')).records;
+  const record = JSON.parse(readFileSync(join(fixtures, 'bucket', entry.key), 'utf8'));
+  const site = mkdtempSync(join(tmpdir(), 'atlas-country-'));
+  const none = mkdtempSync(join(tmpdir(), 'atlas-none-'));
+  t.after(() => [site, none].forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+  const data = join(site, path, 'data', record.path);
+  mkdirSync(dirname(data), { recursive: true });
+  writeFileSync(data, JSON.stringify(record));
+  buildCountryPages({ countries: [{ code: 'GB', name: 'United Kingdom', slug: 'united-kingdom', publishers: {}, records: [record.path] }], site });
+  const file = join(site, path, 'index.html');
+  const serving = (name, directory) => versionConfig(name, name, (config) => (config.assets.directory = directory));
+
+  const alone = await session(t, [serving('country-alone', site)]);
+  const open = await fetch(`${alone.origin}${path}`);
+  assert.equal(open.status, 200);
+  assert.equal(open.headers.get('x-site-shell'), null);
+  assert.equal(await open.text(), asBuilt(file));
+
+  const bound = await session(t, [serving('country', site), SHELL]);
+  const res = await fetch(`${bound.origin}${path}`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('x-site-shell'), `${build.id}; app=atlas`);
+  const { page, content } = setAside(await res.text());
+  assert.equal(page, composed(file, tail));
+  assertSitePath(content, tail, path);
+
+  const unbuilt = await session(t, [serving('country-none', none), SHELL]);
+  const missing = await fetch(`${unbuilt.origin}${path}`);
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get('x-site-shell'), null);
 });
 
 /* The MP documents (backend/src/mpdocs.js), read from each Worker's own bucket in

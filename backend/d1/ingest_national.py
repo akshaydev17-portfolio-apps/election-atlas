@@ -2,8 +2,8 @@
 """Turn national records into SQL for the election-atlas D1 database.
 
     python3 backend/d1/ingest_national.py --records <dir> --out national.sql
-        [--manifest countries/GB/inputs/manifest.json ...] [--only GB/commons-2024]
-        [--skip-present present.txt] [--max-rows N]
+        [--manifest countries/GB/inputs/manifest.json ...] 
+        [--skip-present present.txt]
 
 A national record is one election of one country's national house, in the one
 shape every country's harvester writes (harvest/national_record.py). The committed
@@ -35,8 +35,7 @@ foreign key.
     document_source  the record's source and each second table, in order
 
 --skip-present leaves out a record whose document D1 already holds, so a re-run
-writes nothing. --max-rows refuses, with no SQL written, a run whose estimated
-rows written exceed it (the free plan allows 100,000 a day).
+writes nothing.
 """
 import argparse
 import json
@@ -218,9 +217,7 @@ def main(argv=None):
     ap.add_argument('--records', required=True, help='a directory laid out like the R2 bucket: <dir>/<key>')
     ap.add_argument('--out', required=True, help='write the SQL here')
     ap.add_argument('--manifest', action='append', help='a manifest to read instead of every country\'s (repeatable)')
-    ap.add_argument('--only', help='<CC>/<election id>: import that one record')
     ap.add_argument('--skip-present', help='a file of document paths already in D1 (one per line)')
-    ap.add_argument('--max-rows', type=int, help='refuse (exit 1, no SQL written) if the estimated rows written exceed this')
     ap.add_argument('--allow-excerpt', action='store_true',
                     help='accept a record marked as an excerpt: a test fixture, for a local stand-in database only')
     args = ap.parse_args(argv)
@@ -230,10 +227,8 @@ def main(argv=None):
                  for e in national.load_manifest(m).get('records') or []]
     else:
         named = national.manifests()
-    if args.only:
-        named = [(cc, e) for cc, e in named if f'{cc}/{e["election"]}' == args.only]
     if not named:
-        raise SystemExit('ingest_national: the manifests name no such record')
+        raise SystemExit('ingest_national: the manifests name no record')
     present = set()
     if args.skip_present:
         present = {l.strip() for l in Path(args.skip_present).read_text(encoding='utf-8').splitlines() if l.strip()}
@@ -262,8 +257,6 @@ def main(argv=None):
     estimate = estimate_rows_written(counts)
     for t, n in counts.items():
         print(f'{t:20s} {n:7d}')
-    if args.max_rows is not None and estimate > args.max_rows:
-        raise SystemExit(f'refusing: an estimated {estimate} rows written exceeds --max-rows {args.max_rows}')
     Path(args.out).write_text(sql, encoding='utf-8')
     for r in records:
         print(f'{r["path"]}: {len(r["contests"])} contests')

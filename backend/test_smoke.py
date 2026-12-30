@@ -57,7 +57,7 @@ def healthy(ribbon=False):
         '/work/election-atlas/state/?s=IN-UP&y=2024': (308, {'location': '{base}/elections/india/state/?s=IN-UP&y=2024'}, b''),
         '/elections?page=1': (308, {'location': '{base}/elections/?page=1'}, b''),
         '/elections/': page(smoke.OPEN_INDIA + smoke.NOTES_LINK, ribbon=ribbon),
-        '/elections/index.json': plain,
+        '/elections/index.json': (200, {'content-type': 'application/json'}, b'[{"n":"India","a":[],"s":"india","p":1}]'),
         '/elections/release-notes/': page(NO_NOTES, ribbon=ribbon),
         '/_site/abcdef012345/site.js': (200, {'content-type': 'text/javascript'}, b'//'),
         f'/elections/india/{PDF_PATH}': (200, {'content-type': 'application/pdf'}, PDF),
@@ -195,6 +195,26 @@ class SmokeTest(Fixture):
         code, out = self.run_smoke(self.deployment(answers=answers).base)
         self.assertEqual(code, 1)
         self.assertIn('FAIL x-site-shell: (none) /elections/india/mp/', out)
+
+    def test_a_listed_country_s_page_must_answer_and_be_composed(self):
+        listed = (200, {'content-type': 'application/json'}, b'[{"s":"india"},{"s":"united-kingdom"}]')
+        answers = {**healthy(), '/elections/index.json': listed}
+        code, out = self.run_smoke(self.deployment(answers=answers).base)
+        self.assertEqual(code, 1)
+        self.assertIn('FAIL 404 /elections/united-kingdom/', out)
+        answers['/elections/united-kingdom/'] = (200, {'content-type': 'text/html'}, b'<html></html>')
+        code, out = self.run_smoke(self.deployment(answers=answers).base)
+        self.assertEqual(code, 1)
+        self.assertIn('FAIL x-site-shell: (none) /elections/united-kingdom/', out)
+        answers['/elections/united-kingdom/'] = page()
+        code, out = self.run_smoke(self.deployment(answers=answers).base, '--shell', 'live')
+        self.assertEqual(code, 0, out)
+
+    def test_a_country_the_list_does_not_name_is_not_asked_for(self):
+        d = self.deployment(answers=healthy())
+        code, out = self.run_smoke(d.base)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('/elections/united-kingdom/', [path for path, _ in d.seen])
 
     def test_pre_prod_composed_by_the_live_shell_fails(self):
         code, out = self.run_smoke(self.deployment(answers=healthy(ribbon=False)).base, '--shell', 'preprod')

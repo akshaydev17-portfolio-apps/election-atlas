@@ -2,7 +2,7 @@
 """Keep the national records in R2, and fetch them for the import.
 
     python3 backend/national_store.py --records <dir> --bucket <name> --remote \
-        [--skip-present present.txt] [--only GB/commons-2024]
+        [--skip-present present.txt]
 
 A national record (harvest/national_record.py) is never committed. It lives in the
 environment's R2 bucket (--bucket, the name backend/worker_config.py prints) under `national-records/<sha256>.json`, a key the Worker
@@ -121,13 +121,12 @@ def main(argv=None):
     where.add_argument('--remote', action='store_true', help='the real bucket')
     where.add_argument('--local', action='store_true', help='wrangler\'s local stand-in for R2')
     ap.add_argument('--persist-to', help='with --local: the directory the stand-in keeps its state in')
-    ap.add_argument('--only', help='<CC>/<election id>: that one record')
     args = ap.parse_args(argv)
     flags = ['--remote'] if args.remote else ['--local'] + (['--persist-to', args.persist_to] if args.persist_to else [])
     bucket = Bucket(args.bucket, flags)
-    named = [(cc, e) for cc, e in national.manifests() if not args.only or f'{cc}/{e["election"]}' == args.only]
+    named = national.manifests()
     if not named:
-        print('national_store: the manifests name no such record')
+        print('national_store: the manifests name no record')
         return 1
     if args.skip_present:
         present = {l.strip() for l in Path(args.skip_present).read_text(encoding='utf-8').splitlines() if l.strip()}

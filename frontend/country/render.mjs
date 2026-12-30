@@ -97,7 +97,7 @@ function candidateList(r) {
 }
 
 function seatTable(rows, id) {
-  const body = rows.map((r) => `<tr><th scope="row"><span data-q>${esc(r.seat)}</span>${candidateList(r)}</th><td data-q>${esc(r.region)}</td><td data-q>${esc(r.member)}</td><td data-q>${short(r)}</td><td>${nf(r.votes)}</td><td>${pct(r.votes, r.total)}</td><td>${r.lead == null ? '' : nf(r.lead)}</td></tr>`).join('\n');
+  const body = rows.map((r) => `<tr><th scope="row"><span data-q>${esc(r.seat)}</span>${candidateList(r)}</th><td data-q>${esc(r.region)}</td><td data-q>${esc(r.member)}</td><td data-q="${esc(r.party)}">${short(r)}</td><td>${nf(r.votes)}</td><td>${pct(r.votes, r.total)}</td><td>${r.lead == null ? '' : nf(r.lead)}</td></tr>`).join('\n');
   return `<div class="find" hidden><label for="q-${id}">Find a seat, candidate or winning party</label><input id="q-${id}" type="search" autocomplete="off" spellcheck="false" data-filter="t-${id}"><output role="status"></output></div>
 <div class="scroll"><table class="tbl seats" id="t-${id}"><caption class="vh">Every seat, the member it returned and every candidate who stood</caption>
 <thead><tr><th scope="col">Seat</th><th scope="col">Region</th><th scope="col">Member returned</th><th scope="col">Party</th><th scope="col">Votes</th><th scope="col">Share</th><th scope="col">Lead</th></tr></thead><tbody>
@@ -158,7 +158,7 @@ ${sources(record, publishers, dataHref)}
 export const CLIENT = String.raw`
 for (const find of document.querySelectorAll('.find')) {
   const input = find.querySelector('input'), out = find.querySelector('output');
-  const rows = [...document.getElementById(input.dataset.filter).tBodies[0].rows].map((tr) => [tr, [...tr.querySelectorAll('[data-q]')].map((el) => el.textContent.toLowerCase()).join(' | ')]);
+  const rows = [...document.getElementById(input.dataset.filter).tBodies[0].rows].map((tr) => [tr, [...tr.querySelectorAll('[data-q]')].map((el) => (el.textContent + ' ' + el.dataset.q).toLowerCase()).join(' | ')]);
   find.hidden = false;
   input.addEventListener('input', () => {
     const q = input.value.trim().toLowerCase();
@@ -177,7 +177,11 @@ body{margin:0;background:var(--surface);color:var(--text);font-family:var(--font
 h1,h2,h3,p,ul,dl,dd{margin:0}a{color:inherit}abbr[title]{text-decoration:none}
 :focus-visible{outline:2px solid var(--focus);outline-offset:3px}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-.bar{padding:20px var(--pad);font-size:16px}.bar a{text-decoration:none}.bar a:hover{text-decoration:underline}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;padding:20px var(--pad);font-size:16px}
+.bar>site-slot{flex:0 1 auto;min-width:0}
+:where(.bar) :where(ol,ul){margin:0;padding:0;list-style:none}
+.bar .back{text-decoration:none}.bar .back:hover{text-decoration:underline}
+site-theme-picker{font-size:15px;min-height:24px}
 main{padding:24px var(--pad) 0;max-width:1180px}
 h1{font-size:clamp(44px,5.6vw,88px);line-height:.98;letter-spacing:-.035em;font-weight:500}
 .el{margin-top:40px}
@@ -206,6 +210,7 @@ h3{font-size:20px;font-weight:500;margin-top:40px}
 .src strong{font-weight:500}.fine{display:block;font-size:14px;color:var(--text-muted)}
 code{font-family:var(--font-mono);font-size:12px;overflow-wrap:anywhere}
 .foot{padding:80px var(--pad) 40px;font-size:15px;color:var(--text-muted);display:flex;gap:8px 24px;flex-wrap:wrap}
+@media (max-width:760px){.bar{flex-wrap:wrap}.bar>site-slot{flex-basis:100%}}
 `;
 
 /**
@@ -233,7 +238,7 @@ export function page(country, records, { fallbackCss }) {
 ${CSS.trim()}</style>
 </head>
 <body>
-<header class="bar"><a href="${ROOT}">← Election results, by country</a></header>
+<header class="bar"><site-slot name="site-path" data-tail="${esc(JSON.stringify([{ label: country.name }]))}"><a class="back" href="${ROOT}">← Election Atlas</a></site-slot><site-theme-picker hide-label=""></site-theme-picker></header>
 <main>
 <h1>${esc(country.name)}</h1>
 ${ordered.map(({ record, href }) => section(record, country.publishers, href)).join('\n')}

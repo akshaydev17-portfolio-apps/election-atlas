@@ -23,7 +23,7 @@ at build time as WebP (`frontend/landing/`). The page self-hosts one Newsreader 
 covers Latin Extended-A, so an accented name never pulls a second font file.
 
 The shared site theme comes from site-shell (`akshaydev17-portfolio-apps/site-themes`, `shell/`). The Worker binds
-it as `SHELL` and passes each of five pages' HTML (the four atlas pages and the country list)
+it as `SHELL` and passes each page's HTML (the four atlas pages, the country list and each [country page](#national-records))
 through its `compose()`, which adds the theme's boot script and tokens right after
 `<meta charset>`, and fills the `<site-slot name="site-path">` at the top of each page's masthead
 (`frontend/components/SitePath.tsx`, and the country list's header) with the site path: the row of
@@ -826,7 +826,9 @@ in R2 under `national-records/<sha256>.json` and named by
 `countries/<CC>/inputs/manifest.json`. A pre-prod deploy imports each record the manifests name and
 the twin lacks, putting it in the pre-prod bucket first when it is not there
 (`backend/national_store.py`, `backend/d1/ingest_national.py`), so a merge alone shows the country
-on pre-prod. A record that cannot be brought is a warning and the deploy goes on without it. **A
+on pre-prod. Its page, `/elections/<slug>/`, carries the shared theme and site path like every other
+page, so the slug is added to `run_worker_first` in `backend/wrangler.jsonc`; the deploy's smoke check
+asks for the page of each country the list names. A record that cannot be brought is a warning and the deploy goes on without it. **A
 release imports no national record**: the live site lists the country only after a further change
 (`docs/adr/0015-national-records-reach-pre-prod-on-the-merge-and-not-yet-the-live-database.md`).
 

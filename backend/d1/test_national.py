@@ -244,14 +244,6 @@ class TheImportRefuses(Scratch):
         self.assertIn('left out, already in D1: national/GB/commons/2024.json', out.getvalue())
         self.assertNotIn('INSERT', (self.dir / 'out.sql').read_text(encoding='utf-8'))
 
-    def test_more_rows_than_the_day_allows_writes_no_sql(self):
-        bucket = FIXTURES / 'bucket'
-        with self.assertRaises(SystemExit) as stop, redirect_stdout(io.StringIO()):
-            ingest_national.main(['--records', str(bucket), '--manifest', str(MANIFEST), '--allow-excerpt',
-                                  '--out', str(self.dir / 'out.sql'), '--max-rows', '50'])
-        self.assertIn('exceeds --max-rows 50', str(stop.exception))
-        self.assertFalse((self.dir / 'out.sql').exists())
-
 
 class D1Refuses(Scratch):
     def test_without_the_country_s_migration_the_import_fails_on_its_foreign_key(self):

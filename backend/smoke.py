@@ -17,12 +17,14 @@ The same requests against either deployment. Each line is one of them:
   5. the country list links the release notes, and that page answers 200 with one
      place for its notes: the notes themselves, or the line that says there are none
      (which ones is the switch store's to say, not this check's);
-  6. the six pages come through site-shell (the x-site-shell header), and through the
+  6. each other country the list's search index names has a page that answers 200
+     (a site that lists none, as a release does today, is asked for none);
+  7. those pages and the six above come through site-shell (the x-site-shell header), and through the
      right one: with --shell preprod every page carries the PRE-PROD ribbon
      site-shell-preprod adds, with --shell live none does;
-  7. the picker script a page links under /_site/ answers on --site (default: the
+  8. the picker script a page links under /_site/ answers on --site (default: the
      base URL), where that path is site-shell's;
-  8. one bill PDF, the smallest the committed bill manifests list, comes back from the
+  9. one bill PDF, the smallest the committed bill manifests list, comes back from the
      R2 bucket byte for byte (its sha256 is the manifest's).
 
 Which version answered. A deploy takes a few seconds to reach every machine of
@@ -328,7 +330,16 @@ class Smoke:
             self.check(OPEN_INDIA in html or pending, f'{LIST} lists India' if OPEN_INDIA in html else f'{LIST} lists no country yet',
                        'the country list has no "Open India" card')
             self.check(NOTES_LINK in html, f'{LIST} links the release notes', f'the country list has no link to {NOTES}')
-        self.expect_status(f'{LIST}index.json', worker=False)
+        index = self.expect_status(f'{LIST}index.json', worker=False)
+        if index.status == 200:
+            try:
+                slugs = [entry['s'] for entry in json.loads(index.text)]
+            except (ValueError, TypeError, KeyError):
+                self.check(False, f'{LIST}index.json names the listed countries', 'it is not the search index')
+            else:
+                for path in (f'{LIST}{slug}/' for slug in slugs):
+                    if path != ATLAS:
+                        pages[path] = self.expect_status(path)
 
         notes = self.expect_status(NOTES)
         pages[NOTES] = notes

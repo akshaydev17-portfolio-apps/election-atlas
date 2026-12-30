@@ -30,8 +30,8 @@
     // which serves ?page=N's prerendered page, and /elections and
     // /elections/page/*, which it redirects to it), for the release notes
     // (/elections/release-notes/, which has no file: site-shell draws it from
-    // the switch store's notes), and for the four atlas pages and the list,
-    // whose HTML it passes through site-shell for the shared theme. The pages are listed one by one so every chunk, card file,
+    // the switch store's notes), and for the four atlas pages, the list and the
+    // country pages, whose HTML it passes through site-shell for the shared theme. The pages are listed one by one so every chunk, card file,
     // picture and data file stays free; a query (state/?s=IN-UP&y=2024) still
     // matches, as patterns match the path only.
     "run_worker_first": [
@@ -50,6 +50,9 @@
       // The release notes: no file; the Worker has site-shell draw this
       // environment's notes (src/release-notes.js).
       "/elections/release-notes/",
+      // The national-result page of each country a manifest names a record of.
+      // Where the page is not built the assets' 404 is passed back as it is.
+      "/elections/united-kingdom/",
       "/elections/india/data/state-legislation/*",
       // The MP documents the scheduled Harvesters publish to the bucket
       // (src/mpdocs.js). No file of the build is under this path.
@@ -63,8 +66,8 @@
     ]
   },
 
-  // The shared site parts (akshaydev17-portfolio-apps/site-themes, shell/): five
-  // pages' HTML goes through site-shell's compose(), and its releaseNotes()
+  // The shared site parts (akshaydev17-portfolio-apps/site-themes, shell/): every
+  // page's HTML goes through site-shell's compose(), and its releaseNotes()
   // draws the release-notes page.
   // site-shell must be deployed before this binding is, or this deploy fails.
   // src/index.js fails open: if site-shell is down, a page is served exactly
