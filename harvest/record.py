@@ -37,8 +37,8 @@ The alert issue. One per Harvester and instance, by its title:
     was published all the same; the seats whose questions could not be read are
     listed with why;
   * a session is on and the question total has been ahead of the published one
-    for three days: the same, though every job succeeded. The passes are not
-    keeping up, and nothing else would say so;
+    for three days, in a run that does not hand on the new total either: the
+    same, with a line saying that the passes are not keeping up;
   * the publish job failed or was cancelled (a job that runs out of time is
     one or the other) and there is no report of it: the same, and the issue
     says that it is not known whether the manifest was written, and that the
@@ -254,7 +254,7 @@ def what_failed(ready_result, harvest_result, publish_result, ready, harvested, 
             names += [f'**{family}** of {len(seats)} seat(s) ({", ".join(seats)})' for family, seats in by_seat(held).items()]
             lines.append('Held back, the published version kept: ' + ', '.join(names) + '.')
         if done.get('withheld'):
-            lines.append(f'More than {mpdocs.MAX_SEATS_FAILED} seats had a document held or not built in this run, so **no seat\'s document was published from it**: '
+            lines.append(f'More than {mpdocs.MAX_SEATS_FAILED} seats had a document held or not built in this run, so **no seat\'s document was published from it**, and no new question total: '
                          'that many at once is a block or a changed answer, not the world.')
         if held or done.get('withheld'):
             lines.append(quoted('\n'.join(done.get('notes', []))))

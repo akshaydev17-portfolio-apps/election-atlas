@@ -147,7 +147,7 @@ BILL_FIELDS = ('billNumber', 'billName', 'billYear', 'billCategory', 'ministryNa
 # did not sign, present but forgot to sign, not required. A document stores a mark as its place in this list.
 MARKS = ('S', 'S*', 'S#', 'NS', 'NS@', 'NR')
 CORE = ('seats', 'sessions', 'roster')       # a gate refusal of one of these stops the run
-TOTAL = 'question-total'
+TOTAL = mpdocs.TOTAL
 
 
 class Stopped(Exception):

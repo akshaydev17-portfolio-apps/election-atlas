@@ -63,7 +63,7 @@ export type MembersDoc = { members?: Record<string, LsMember> };
 export type Sitting = { mpsno: number; name: string; party: { short: string; name: string } };
 export type Former = { mpsno: number; name: string; status: string };
 export type SeatHolder = { sitting: Sitting | null; others: Former[] };
-export type RosterDoc = { data: { seats: Record<string, unknown> } };
+export type RosterDoc = { data: { loksabha: number; seats: Record<string, unknown> } };
 
 /* The Parliament record, from the documents the same Harvester publishes beside
    the roster. `questions/<seat id>.open` and `.past` are one member's questions
@@ -204,10 +204,16 @@ export function dataOf(doc: unknown, kind: string): Record<string, unknown> | nu
   return isObject(doc.data) ? doc.data : null;
 }
 
+/* A record document's data, or null when it is not of the roster's Lok Sabha. */
+export function recordData(doc: unknown, kind: string, loksabha: number): Record<string, unknown> | null {
+  const data = dataOf(doc, kind);
+  return data && data.loksabha === loksabha ? data : null;
+}
+
 /* A document as a roster, or null when it is not one. */
 export function asRoster(doc: unknown): RosterDoc | null {
   if (!isObject(doc) || doc.schema !== 'mp/v1' || doc.kind !== 'roster' || doc.provenance !== 'published') return null;
-  return isObject(doc.data) && isObject(doc.data.seats) ? (doc as RosterDoc) : null;
+  return isObject(doc.data) && Number.isInteger(doc.data.loksabha) && isObject(doc.data.seats) ? (doc as RosterDoc) : null;
 }
 
 /* The roster's entry for a seat, by the map's id. null when the roster has none
@@ -521,12 +527,12 @@ export type QuestionsModel = { rows: AskedQuestion[]; starred: number; unstarred
 
 /* A member's questions, newest first, from the seat's questions documents
    (either may be absent). null when none of them is a document of this member. */
-export function questionsModel(docs: readonly { doc: unknown; kind: string }[], mpsno: number): QuestionsModel | null {
+export function questionsModel(docs: readonly { doc: unknown; kind: string }[], mpsno: number, loksabha: number): QuestionsModel | null {
   const rows: AskedQuestion[] = [];
   const sessions: number[] = [];
   let read = 0;
   for (const { doc, kind } of docs) {
-    const data = dataOf(doc, kind);
+    const data = recordData(doc, kind, loksabha);
     const of = data ? wholes(data.sessions) : null;
     if (!data || data.mpsno !== mpsno || !of || !Array.isArray(data.questions)) continue;
     const found = data.questions.filter((q): q is Record<string, unknown> => isObject(q) && isWhole(q.session) && isWhole(q.number)
@@ -558,12 +564,12 @@ const SIGNED = ['S', 'S*', 'S#'];
 
 /* A member's attendance from the two register documents (either may be absent).
    null when neither has a row for the member. */
-export function attendanceModel(docs: readonly { doc: unknown; kind: string }[], mpsno: number): AttendanceModel | null {
+export function attendanceModel(docs: readonly { doc: unknown; kind: string }[], mpsno: number, loksabha: number): AttendanceModel | null {
   let signed = 0, days = 0, notRequired = 0, read = 0;
   const sessions: number[] = [];
   const counted = new Set<unknown>(), out = new Set<unknown>(), pending = new Set<unknown>();
   for (const { doc, kind } of docs) {
-    const data = dataOf(doc, kind);
+    const data = recordData(doc, kind, loksabha);
     if (!data || !Array.isArray(data.marks) || !isObject(data.members) || !Array.isArray(data.sessions)) continue;
     const marks = data.marks as unknown[];
     const dates = data.sessions.flatMap(x => (isObject(x) && Array.isArray(x.dates) ? x.dates : []));
@@ -598,8 +604,8 @@ export type BillsModel = { rows: MemberBill[]; statusLine: string };
 
 /* The private members' bills attributed to a member, newest first, and their
    statuses counted. null when the document is not a bills document. */
-export function billsModel(doc: unknown, mpsno: number): BillsModel | null {
-  const data = dataOf(doc, 'bills');
+export function billsModel(doc: unknown, mpsno: number, loksabha: number): BillsModel | null {
+  const data = recordData(doc, 'bills', loksabha);
   if (!data || !Array.isArray(data.bills)) return null;
   const all = data.bills.filter((b): b is Record<string, unknown> => isObject(b) && typeof b.number === 'string' && isWhole(b.year) && typeof b.title === 'string');
   if (all.length !== data.bills.length) return null;

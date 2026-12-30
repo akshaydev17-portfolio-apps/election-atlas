@@ -60,6 +60,7 @@ KIND = re.compile(rf'^[a-z][a-z0-9-]*(?:/({SEAT}))?(?:\.[a-z]+)?$')
 SHA256 = re.compile(r'^[0-9a-f]{64}$')
 ENTRY_KEYS = ('key', 'content', 'sha256', 'bytes', 'fetched_at')
 COVERS = 'covers'                         # an entry's optional note of what the document is of
+TOTAL = 'question-total'
 MAX_SEATS_FAILED = 11                     # 2% of the 543 seats: more failing in one run is a block or a changed answer, not the world
 
 

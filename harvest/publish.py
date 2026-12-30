@@ -59,8 +59,9 @@ already, to ask sansad.in only for what can have changed.
      measures: a member's questions in a session, the rows of a sitting date):
      that version is read from the bucket and compared. When more than 11
      seats (2% of 543) have a document that is held or could not be built in
-     one run, no seat's document is published from that run: that many at once
-     is a block or a changed answer, not the world.
+     one run, no seat's document is published from that run, and no new question
+     total, which would say they had been read: that many at once is a block or
+     a changed answer, not the world.
   5. If nothing is to be published and `held` is what it was, it writes
      nothing at all: no object, no manifest.
   6. Otherwise it writes each changed document under its own name, reads it
@@ -369,11 +370,11 @@ def publish(documents, bucket, now, say=print):
             say(f'{kind}, a document for a seat: {"all" if len(said) == 1 else "some"} {logged}')
     failing = {seat(kind) for kind in [*report['held'], *index['unbuilt']] if seat(kind)}
     if len(failing) > mpdocs.MAX_SEATS_FAILED:
-        report['withheld'] = [kind for kind in report['published'] if seat(kind)]
-        report['published'] = [kind for kind in report['published'] if not seat(kind)]
+        report['withheld'] = [kind for kind in report['published'] if seat(kind) or kind == mpdocs.TOTAL]
+        report['published'] = [kind for kind in report['published'] if kind not in report['withheld']]
         report['notes'].append(f'{len(failing)} seats have a document held or not built, more than {mpdocs.MAX_SEATS_FAILED}: '
-                               'no seat\'s document is published from this run')
-        say(f'more than {mpdocs.MAX_SEATS_FAILED} seats have a document held or not built: no seat\'s document is published from this run')
+                               'no seat\'s document is published from this run, and no new question total')
+        say(f'more than {mpdocs.MAX_SEATS_FAILED} seats have a document held or not built: no seat\'s document is published from this run, and no new question total')
     if not report['published'] and held == held_before:
         say('nothing new: no object and no manifest written' if not held else 'nothing new and the same documents held: nothing written')
         report['ok'] = not held and not report['unbuilt'] and not report.get('withheld')

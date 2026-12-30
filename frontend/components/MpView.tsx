@@ -27,7 +27,7 @@ import {
   GOVERNMENT_BILLS, MPLADS_MISSING, MP_MANIFEST, NO_BILLS, NO_QUESTIONS, NO_RECORD_VACANT, NO_SEAT_TITLE, NO_STATE_TITLE, QUESTIONS_PAGE,
   QUESTION_FILTERS, RECORD_MISSING, WORKS_PAGE, WORK_FILTERS,
   answerOf, asRoster, assemblySeats, attendanceLine, attendanceModel, billsHeading, billsModel, caveatText, cr, docRef, filterQuestions, filterWorks,
-  findSeat, fmtDate, fundModel, noSeatText, noStateText, pageOf, parseQuery, questionsModel, readOn, recordKinds, recordModel, recordShown,
+  findSeat, fmtDate, fundModel, noSeatText, noStateText, pageOf, parseQuery, questionsModel, readOn, recordData, recordKinds, recordModel, recordShown,
   resolveMember, rosterRef,
   seatHolder, seatKey, seatsHeading, sectionUnavailable, sessionsText, stageKey, stageLabel, stateSeats, winnerOf,
   type AcTopo, type AttendanceModel, type BillsModel, type DetailDoc, type DocRef, type Gauge, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcGeomProps,
@@ -99,18 +99,19 @@ async function loadPublished(uid: string): Promise<Published | null> {
     const ref = rosterRef(manifest);
     const roster: RosterDoc | null = ref ? asRoster(await readDoc(ref)) : null;
     const holder = roster ? seatHolder(roster, uid) : null;
-    if (!ref || !holder) return null;
+    if (!ref || !roster || !holder) return null;
+    const { loksabha } = roster.data;
     const mpsno = holder.sitting?.mpsno;
     if (mpsno === undefined) return { rosterKey: ref.key, fetchedAt: ref.fetchedAt, holder, record: null };
     const kinds = recordKinds(uid);
     const refs = Object.values(kinds).map(kind => ({ kind, ref: docRef(manifest, kind) }));
     const docs = await Promise.all(refs.map(async ({ kind, ref: r }) => ({ kind, ref: r, doc: await readDoc(r) })));
     const of = (...names: string[]) => docs.filter(d => names.includes(d.kind));
-    const questions = questionsModel(of(kinds.questionsOpen, kinds.questionsPast), mpsno);
-    const attendance = attendanceModel(of(kinds.attendanceOpen, kinds.attendancePast), mpsno);
-    const bills = billsModel(of(kinds.bills)[0]?.doc ?? null, mpsno);
+    const questions = questionsModel(of(kinds.questionsOpen, kinds.questionsPast), mpsno, loksabha);
+    const attendance = attendanceModel(of(kinds.attendanceOpen, kinds.attendancePast), mpsno, loksabha);
+    const bills = billsModel(of(kinds.bills)[0]?.doc ?? null, mpsno, loksabha);
     // the documents a section was drawn from, and the newest reading among them
-    const used = docs.filter(d => d.ref && d.doc && (
+    const used = docs.filter(d => d.ref && recordData(d.doc, d.kind, loksabha) && (
       (questions && (d.kind === kinds.questionsOpen || d.kind === kinds.questionsPast))
       || (attendance && (d.kind === kinds.attendanceOpen || d.kind === kinds.attendancePast))
       || (bills && d.kind === kinds.bills)));

@@ -545,7 +545,7 @@ test('a seat\'s record is read from five documents, each named by the manifest u
 });
 
 test('questions: both documents of the sitting member, newest first, counted by type', () => {
-  const q = questionsModel(both, 9001)!;
+  const q = questionsModel(both, 9001, 18)!;
   assert.deepEqual(q.rows.map(r => r.number), [3, 12, 40]);
   assert.deepEqual([q.starred, q.unstarred, q.sessions], [1, 2, [7, 8, 9]]);
   assert.equal(q.rows[0].subject, 'Subject 3');
@@ -559,14 +559,15 @@ test('questions: both documents of the sitting member, newest first, counted by 
 });
 
 test('questions: one document alone is shown as what it is, and another member\'s is no record of this one', () => {
-  const open = questionsModel([both[0], { doc: null, kind: KINDS.questionsPast }], 9001)!;
+  const open = questionsModel([both[0], { doc: null, kind: KINDS.questionsPast }], 9001, 18)!;
   assert.deepEqual([open.rows.length, open.sessions], [2, [9]]);
-  assert.equal(questionsModel(both, 9002), null, 'the seat changed hands and the next pass has not run');
-  assert.equal(questionsModel([], 9001), null);
+  assert.equal(questionsModel(both, 9002, 18), null, 'the seat changed hands and the next pass has not run');
+  assert.equal(questionsModel([], 9001, 18), null);
+  assert.equal(questionsModel(both, 9001, 19), null, 'questions of another Lok Sabha than the roster\'s');
   const broken = published(KINDS.questionsOpen, { loksabha: 18, seat: GORAKHPUR, mpsno: 9001, sessions: [9], questions: [question(9, '2026-12-22', 'STARRED', 1), { number: 2 }] });
-  assert.equal(questionsModel([{ doc: broken, kind: KINDS.questionsOpen }], 9001), null, 'never part of a document');
+  assert.equal(questionsModel([{ doc: broken, kind: KINDS.questionsOpen }], 9001, 18), null, 'never part of a document');
   const none = published(KINDS.questionsOpen, { loksabha: 18, seat: GORAKHPUR, mpsno: 9001, sessions: [9], questions: [] });
-  assert.deepEqual(questionsModel([{ doc: none, kind: KINDS.questionsOpen }], 9001), { rows: [], starred: 0, unstarred: 0, sessions: [9] });
+  assert.deepEqual(questionsModel([{ doc: none, kind: KINDS.questionsOpen }], 9001, 18), { rows: [], starred: 0, unstarred: 0, sessions: [9] });
 });
 
 const MARKS = ['S', 'S*', 'S#', 'NS', 'NS@', 'NR'];
@@ -576,28 +577,32 @@ const registers = (kind: string, sessions: { number: number; dates: string[] }[]
 test('attendance: signed days of the days the register asked for, counted from the marks', () => {
   const open = registers('attendance.open', [{ number: 9, dates: ['2026-12-21', '2026-12-22', '2026-12-23'] }], { 9001: '034', 9002: '555', 9003: '0-0' }, ['2026-12-30']);
   const past = registers('attendance.past', [{ number: 8, dates: ['2026-08-11', '2026-08-12'] }, { number: 7, dates: [] }], { 9001: '12', 9002: '55' });
-  const a = attendanceModel([open, past], 9001)!;
+  const a = attendanceModel([open, past], 9001, 18)!;
   // S, NS, NS@ in the latest session; S*, S# in the one before: signed on 3 of 5, and "present but forgot to sign" is not a signature
   assert.deepEqual([a.signed, a.days, a.notRequired, a.pending, a.sessions], [3, 5, 0, 1, [8, 9]]);
   assert.equal(a.pct, 60);
   assert.equal(a.good, false);
   assert.equal(attendanceLine(a), 'Signed the register on 3 of 5 sitting days');
-  const minister = attendanceModel([open, past], 9002)!;
+  const minister = attendanceModel([open, past], 9002, 18)!;
   assert.deepEqual([minister.signed, minister.days, minister.notRequired], [0, 0, 5]);
   assert.equal(attendanceLine(minister), 'Not required to sign the register on any of 5 sitting days');
-  const partly = attendanceModel([open], 9003)!;
+  const partly = attendanceModel([open], 9003, 18)!;
   assert.deepEqual([partly.signed, partly.days], [2, 2], 'a date with no row for the member is no day of theirs');
   assert.equal(attendanceLine({ ...a, notRequired: 2 }), 'Signed the register on 3 of 5 sitting days · not required on 2 more');
   assert.equal(attendanceLine({ ...a, days: 1, signed: 1 }), 'Signed the register on 1 of 1 sitting day');
   const rebuilt = registers('attendance.past', [{ number: 8, dates: ['2026-08-11', '2026-08-12'] }, { number: 9, dates: ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-30'] }],
     { 9001: '120340' });
-  const twice = attendanceModel([open, rebuilt], 9001)!;
+  const twice = attendanceModel([open, rebuilt], 9001, 18)!;
   assert.deepEqual([twice.signed, twice.days, twice.pending, twice.sessions], [4, 6, 0, [8, 9]], 'a sitting date both documents have counts once');
   const unopened = registers('attendance.open', [{ number: 10, dates: [] }], {}, ['2027-02-01', '2027-02-02']);
-  assert.equal(attendanceModel([unopened, past], 9001)!.pending, 2, 'a session none of whose registers is out');
-  assert.equal(attendanceModel([open, past], 9009), null, 'a member neither register has');
-  assert.equal(attendanceModel([{ doc: null, kind: 'attendance.open' }], 9001), null);
-  assert.equal(attendanceModel([{ doc: open.doc, kind: 'attendance.past' }], 9001), null);
+  assert.equal(attendanceModel([unopened, past], 9001, 18)!.pending, 2, 'a session none of whose registers is out');
+  assert.equal(attendanceModel([open, past], 9009, 18), null, 'a member neither register has');
+  const later = { kind: 'attendance.open', doc: published('attendance.open', { loksabha: 19, sessions: [{ number: 1, dates: ['2029-06-25'] }], marks: MARKS, pending: [], members: { 9001: '0' } }) };
+  const next = attendanceModel([later, past], 9001, 19)!;
+  assert.equal(attendanceModel([open, past], 9001, 19), null, 'registers of another Lok Sabha than the roster\'s');
+  assert.deepEqual([next.signed, next.days, next.sessions], [1, 1, [1]], 'the earlier registers of the last Lok Sabha are not added');
+  assert.equal(attendanceModel([{ doc: null, kind: 'attendance.open' }], 9001, 18), null);
+  assert.equal(attendanceModel([{ doc: open.doc, kind: 'attendance.past' }], 9001, 18), null);
 });
 
 test('bills: the private members\' bills attributed to the member, with their statuses counted from the data', () => {
@@ -606,15 +611,16 @@ test('bills: the private members\' bills attributed to the member, with their st
       text: `https://sansad.in/getFile/${number}.pdf`, by: 'Member One Shri', mpsno });
   const doc = published('bills', { loksabha: 18, bills: [bill('1', 9001, 'Pending'), bill('2', 9002, 'Pending'), bill('3', 9001, 'Removed', '2026-08-01'),
     bill('4', 9001, null), bill('5', null, 'Pending'), bill('6', 9001, 'Pending')] });
-  const b = billsModel(doc, 9001)!;
+  const b = billsModel(doc, 9001, 18)!;
   assert.deepEqual(b.rows.map(r => r.number), ['6', '4', '1', '3']);
   assert.equal(b.statusLine, '2 pending · 1 removed · 1 with no status given');
   assert.equal(billsHeading(b.rows.length), 'Private members’ bills introduced: 4');
-  assert.deepEqual(billsModel(doc, 9003), { rows: [], statusLine: '' }, 'a member with none: the page says so');
+  assert.deepEqual(billsModel(doc, 9003, 18), { rows: [], statusLine: '' }, 'a member with none: the page says so');
   assert.equal(NO_BILLS, 'No private members’ bill in this Lok Sabha.');
   assert.equal(GOVERNMENT_BILLS, 'Government bills are listed by ministry on sansad.in, not by member, so they are not shown here.');
-  assert.equal(billsModel(null, 9001), null);
-  assert.equal(billsModel(published('bills', { bills: [{ number: 7 }] }), 9001), null);
+  assert.equal(billsModel(null, 9001, 18), null);
+  assert.equal(billsModel(doc, 9001, 19), null, 'bills of another Lok Sabha than the roster\'s');
+  assert.equal(billsModel(published('bills', { bills: [{ number: 7 }] }), 9001, 18), null);
   assert.equal(sectionUnavailable('questions are'), 'This member’s questions are not available right now.');
 });
 

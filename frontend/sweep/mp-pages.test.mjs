@@ -477,25 +477,25 @@ test('a page against the record documents it names: each figure counted again fo
   const named = Object.entries(docs).map(([kind, doc]) => ({ key: recordKey(kind), doc }));
   const entry = sitting('S05_1');
   const figures = { questions: '2', bills: '1', signed: '2', days: '3' };
-  assert.deepEqual(againstRecord(entry, named, figures), []);
-  assert.deepEqual(againstRecord(entry, [], { questions: null, bills: null, signed: null, days: null }), [], 'a page that names no document shows no record to hold');
-  assert.deepEqual(againstRecord(entry, named, { ...figures, questions: '3' }),
+  assert.deepEqual(againstRecord(entry, named, figures, 18), []);
+  assert.deepEqual(againstRecord(entry, [], { questions: null, bills: null, signed: null, days: null }, 18), [], 'a page that names no document shows no record to hold');
+  assert.deepEqual(againstRecord(entry, named, { ...figures, questions: '3' }, 18),
     ['the page shows 3 for questions asked; the documents it names give 2 for member 9000']);
-  assert.deepEqual(againstRecord(entry, named, { ...figures, signed: '3', days: '3' }),
+  assert.deepEqual(againstRecord(entry, named, { ...figures, signed: '3', days: '3' }, 18),
     ['the page shows 3 for sitting dates signed; the documents it names give 2 for member 9000']);
-  assert.deepEqual(againstRecord(entry, named, { ...figures, bills: null }),
+  assert.deepEqual(againstRecord(entry, named, { ...figures, bills: null }, 18),
     ['the page shows none for private members\' bills; the documents it names give 1 for member 9000']);
   // the documents are another member's: nothing of them is this member's to show
   const other = { sitting: { ...entry.sitting, mpsno: 9001 }, others: [] };
-  assert.deepEqual(againstRecord(other, named, figures), [
+  assert.deepEqual(againstRecord(other, named, figures, 18), [
     'the page shows 2 for questions asked; the documents it names give none for member 9001',
     'the page shows 1 for private members\' bills; the documents it names give 0 for member 9001',
     'the page shows 2 for sitting dates signed; the documents it names give none for member 9001',
     'the page shows 3 for sitting dates the register asked for; the documents it names give none for member 9001',
   ]);
-  assert.deepEqual(againstRecord(VACANT, named, figures), ['the page shows a Parliament record, and the roster has no sitting member for this seat']);
-  assert.deepEqual(againstRecord(undefined, named, figures), ['the page shows a Parliament record, and the roster has no sitting member for this seat']);
-  assert.deepEqual(againstRecord(entry, [{ key: recordKey('bills'), doc: null }, named[1]], figures),
+  assert.deepEqual(againstRecord(VACANT, named, figures, 18), ['the page shows a Parliament record, and the roster has no sitting member for this seat']);
+  assert.deepEqual(againstRecord(undefined, named, figures, 18), ['the page shows a Parliament record, and the roster has no sitting member for this seat']);
+  assert.deepEqual(againstRecord(entry, [{ key: recordKey('bills'), doc: null }, named[1]], figures, 18),
     ['a record document the page names could not be read from the host: data/mp/v1/bills.0123456789ab.json']);
 });
 

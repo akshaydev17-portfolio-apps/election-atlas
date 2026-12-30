@@ -40,9 +40,13 @@ Sabha and about 36,000 questions.
 4. **A part that fails stops that part only.** The sound parts are published, the publish job
    fails and the alert says why. More than 11 seats failing in one run hands on no seat's
    questions. A document with fewer questions in a session, or fewer rows on a sitting date,
-   than the one published is held until it has been built on three different days. A session on
-   with the question total ahead of the published one for 3 days, in a run that does not hand on the
-   new total, raises the alert.
+   than the one published is held until it has been built on three different days. When more
+   than 11 seats have a document held or not built, no seat's document and no new question total
+   is published. The accepted plan's rule "3 days behind, even if every run was green" is met
+   differently: any run that fails to hand on a moved total fails its job and alerts that same
+   day, and that includes a question total the publisher holds back (a held document makes the
+   publish exit 1). In a run that does not hand on the new total, with a session on and the total
+   ahead of the published one for 3 days, the alert also carries a line saying so.
 
 5. **Only a runner asks the real host**, by ADR 0011's guard in `harvest/politefetch.py`, which
    the passes use unchanged.

@@ -322,20 +322,20 @@ export const isSeatsOwn = (key) => kindOfKey(key).includes('/');
 
 /**
  * What is wrong with the Parliament record a seat's page shows: [] when nothing is. `entry` is the roster's entry for the
- * seat, `named` the documents the page names as [{ key, doc }] (doc null when the host did not give it), and `figures`
+ * seat, `loksabha` the roster's, `named` the documents the page names as [{ key, doc }] (doc null when the host did not give it), and `figures`
  * what the page shows: { questions, bills, signed, days }, each the number as text, or null when its section shows none.
  * The figures are counted again here, from the documents, with the page's own rules (frontend/lib/mp.ts).
  */
-export function againstRecord(entry, named, figures) {
+export function againstRecord(entry, named, figures, loksabha) {
   if (!named.length) return [];
   if (!entry?.sitting) return ['the page shows a Parliament record, and the roster has no sitting member for this seat'];
   const wrong = named.filter((d) => !d.doc).map((d) => `a record document the page names could not be read from the host: ${d.key}`);
   if (wrong.length) return wrong;
   const mpsno = entry.sitting.mpsno;
   const of = (start) => named.filter((d) => kindOfKey(d.key).startsWith(start)).map((d) => ({ doc: d.doc, kind: kindOfKey(d.key) }));
-  const questions = questionsModel(of('questions/'), mpsno);
-  const attendance = attendanceModel(of('attendance.'), mpsno);
-  const bills = of('bills').length ? billsModel(of('bills')[0].doc, mpsno) : null;
+  const questions = questionsModel(of('questions/'), mpsno, loksabha);
+  const attendance = attendanceModel(of('attendance.'), mpsno, loksabha);
+  const bills = of('bills').length ? billsModel(of('bills')[0].doc, mpsno, loksabha) : null;
   const text = (n) => (n === null || n === undefined ? null : String(n));
   const said = (v) => (v === null ? 'none' : v);
   const hold = (what, shown, counted) => {
@@ -745,8 +745,9 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
     const withRecord = drawn.filter((r) => r.record.length);
     for (const r of withRecord) {
       const { where, record: keys, own, figures } = shownBy.get(r.uid);
-      const entry = rosters.get(r.roster)?.data?.seats?.[r.uid];
-      for (const wrong of againstRecord(entry, keys.map((key) => ({ key, doc: own[key] ?? house.get(key) ?? null })), figures)) fail(where, wrong);
+      const { loksabha, seats } = rosters.get(r.roster)?.data ?? {};
+      const entry = seats?.[r.uid];
+      for (const wrong of againstRecord(entry, keys.map((key) => ({ key, doc: own[key] ?? house.get(key) ?? null })), figures, loksabha)) fail(where, wrong);
     }
     const sits = (r) => !!rosters.get(r.roster)?.data?.seats?.[r.uid]?.sitting;
     const bare = withRecord.length ? drawn.filter((r) => !r.hasRec && sits(r)) : [];

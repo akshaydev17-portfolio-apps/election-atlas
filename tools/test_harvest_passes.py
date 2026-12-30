@@ -453,6 +453,22 @@ class PublishedPasses(Published):
         self.assertEqual((status, report.get('withheld')), (1, None), said)
         self.assertIn(f'questions/{grew[0]}.open', report['published'])
 
+    def test_a_question_total_is_held_back_with_the_seats_documents_and_the_run_fails(self):
+        first = self.first()
+        seats = sorted(sitting(self.lists).items())
+        fall = [(uid, mpsno) for uid, mpsno in seats if mpsno % 3 == 2][:12]
+        grew = next((uid, mpsno) for uid, mpsno in seats if mpsno % 3 == 1)
+        for uid, mpsno in fall:
+            self.lists.questions[mpsno] = [row for row in self.lists.questions[mpsno] if row['sessionNo'] != '9']
+        self.lists.questions[grew[1]].append(self.lists.question(grew[1], 9, 4242, '28.12.2026'))
+        status, report, said = self.publish(1, documents=self.harvest(day(1), today=SITTING_DAY, published=first))
+        self.assertEqual((status, len(report['held']), report['unbuilt']), (1, 12, {}), said)
+        self.assertEqual(sorted(report['withheld']), ['question-total', f'questions/{grew[0]}.open'])
+        now = self.bucket.manifest()
+        self.assertEqual(now['documents']['question-total'], first['documents']['question-total'])
+        plan = parliament.decide(QUIET_DAY, 18, [{'number': n, 'dates': d} for n, d in self.lists.sessions_of()], dict(seats), now, self.lists.total())
+        self.assertIn(grew[0], plan['members'], 'the seat that was withheld is asked for again')
+
     def test_the_key_check_hands_on_the_manifest_it_read_or_that_there_is_none(self):
         handed = Path(self.tmp.name) / 'handed' / 'manifest.json'
         argv = ['--check', '--published', str(handed)]
@@ -538,7 +554,7 @@ class TheRecordOfAPass(unittest.TestCase):
         self.assertIn('**questions.open** of 12 seat(s) (S01_1, S01_10,', issue)
         self.assertIn("**no seat's document was published from it**", issue)
 
-    def test_a_session_on_with_the_question_total_ahead_for_three_days_and_not_handed_on_alerts_though_every_job_succeeded(self):
+    def test_a_session_on_with_the_question_total_ahead_for_three_days_and_not_handed_on_says_so_in_the_alert(self):
         lists = MemberList()
         published = lists.published(at='2026-12-26T21:20:00Z')
         published['documents']['question-total']['covers'] = f'18:{lists.total() - 40}'
@@ -560,8 +576,8 @@ class TheRecordOfAPass(unittest.TestCase):
         self.assertEqual(report['stale'], late)
         self.assertIn('STALE: a session is on and the question total has been ahead of the published one for 3 days or more', said)
         self.assertNotIn(str(lists.total()), said)
-        nothing_new = {'ok': True, 'changed': False, 'manifest': None, 'published': [], 'same': ['roster'], 'held': {}, 'unbuilt': {}, 'notes': []}
-        status, said = self.record(report, nothing_new)
+        failed = {'ok': False, 'changed': False, 'manifest': None, 'published': [], 'same': ['roster'], 'held': {}, 'unbuilt': index['unbuilt'], 'notes': []}
+        status, said = self.record(report, failed, ('success', 'success', 'failure'))
         issue = self.issue()
         self.assertIn('**Stale.**', issue)
         self.assertIn(f'({lists.total()}) has been ahead of the published one ({lists.total() - 40}, read 2026-12-26T21:20:00Z) for 3 days', issue)

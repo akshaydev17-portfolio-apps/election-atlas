@@ -658,9 +658,10 @@ answer and not for the world: the job stops asking, and no seat's questions are 
 that run. A document with **fewer** of something than the version published before it (a member's
 questions in a session, the rows of a register that was out) is held like a short roster: not
 published, the run fails and alerts, and it is released once the same document has been built on
-three different days. If a session is on, the question total has been ahead of the published one
-for three days and this run does not hand on the new total either (some member's questions were not
-read), the alert is raised even when every job succeeded.
+three different days. When more than 11 seats have a document held or not built, no seat's
+document and no new question total is published. A run that does not hand on a moved question total
+fails and alerts that same day; if a session is on and the total has then been ahead of the published
+one for three days, the alert also says that the passes are not keeping up.
 
 **When a run stops.** Nothing is published, the pages keep the last good roster, the run fails,
 and the `record` job opens the issue "Harvester: Parliament record is failing (pre-prod)" (or
