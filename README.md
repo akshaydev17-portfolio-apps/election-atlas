@@ -564,7 +564,7 @@ owner promotes the job.
 - *The key.* The job publishes with an R2 API token of the kind "Object Read & Write", limited
   to the one bucket `election-atlas-docs-preprod`: it can read and write that bucket's objects and
   can do nothing else in the account, the live bucket included. It is kept in the GitHub
-  environment `preprod`, in two secrets no other workflow names: `MP_HARVEST_R2_ACCESS_KEY_ID`
+  environment `preprod`, in two secrets that only the two Harvesters' workflows name: `MP_HARVEST_R2_ACCESS_KEY_ID`
   and `MP_HARVEST_R2_SECRET_ACCESS_KEY` (with the account's id from `CLOUDFLARE_ACCOUNT_ID` of the
   same environment, which is an id and not a key). The job reads no other credential, and never
   the deploy token. Cloudflare supports such a token through R2's S3 API only, not through the
