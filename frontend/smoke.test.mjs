@@ -24,7 +24,7 @@
 // On a phone (360, 390 and 412 px) every page must also lay out at exactly the
 // screen's width, so the browser never zooms the whole page out.
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join, normalize } from 'node:path';
 import { after, before, test } from 'node:test';
