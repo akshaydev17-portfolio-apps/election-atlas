@@ -8,7 +8,7 @@
 
 Checks, each listed in full before the exit:
 
-1. Every JSON file under results/, cabinet/ and members/ declares top-level
+1. Every JSON file under results/, cabinet/, members/ and national/ declares top-level
    "provenance": "published" and names its source by an https URL on a
    registered publisher's host (source.url, or every sources[].url). The
    publishers are the `publishers` of every countries/<CC>/sources.json
@@ -84,7 +84,7 @@ PUBLISHERS = publishers()
 ALLOWED_HOSTS = {h for entry in PUBLISHERS.values() for h in entry['hosts']}
 FORBIDDEN = re.compile(r'\b(synthetic|dummy|invented|placeholder|fake|mock)', re.I)
 METADATA_KEY = re.compile(r'^(note.*|source.*|_note|caveat|provenance)$', re.I)
-PROVENANCE_DIRS = ('results', 'cabinet', 'members')
+PROVENANCE_DIRS = ('results', 'cabinet', 'members', 'national')
 BOUNDARIES = boundary_publishers()
 SHA256 = re.compile(r'^[0-9a-f]{64}$')
 FETCHED_AT = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')

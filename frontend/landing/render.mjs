@@ -77,8 +77,11 @@ function figure(c, pic) {
   return `${img}<svg viewBox="${pic.viewBox}" aria-hidden="true"><path d="${pic.d}"/></svg>`;
 }
 
+/** A party as a card prints it: the abbreviation its source prints where the list carries one, else its code. */
+const short = (t) => t.abbr ?? t.code;
+
 function partyLine(t, total) {
-  const name = t.name && t.name !== t.code ? `<abbr title="${esc(t.name)}">${esc(t.code)}</abbr>` : esc(t.code);
+  const name = t.name && t.name !== short(t) ? `<abbr title="${esc(t.name)}">${esc(short(t))}</abbr>` : esc(short(t));
   return `${name}, ${nf(t.seats)} of ${nf(total)}${t.share != null ? ` · ${t.share}%` : ''}`;
 }
 
@@ -127,6 +130,15 @@ export function regimeDialog() {
 </div></dialog>`;
 }
 
+/**
+ * The card's own citation, for a result whose source is republished under a licence
+ * that asks for one: the source and its licence, each a link. A result with no
+ * licence on its list entry gets no line here; the footer credits every source.
+ */
+const cited = (source) => (source.licence
+  ? `\n    <p class="st">Source: <a href="${esc(source.url)}">${esc(source.publisher)}</a> · <a href="${esc(source.licence.url)}">${esc(source.licence.name)}</a></p>`
+  : '');
+
 /** THE card template, the same for every country. `pic` is pictures.mjs's description of its picture. */
 export function card(c, pic) {
   const e = c.election;
@@ -141,9 +153,9 @@ export function card(c, pic) {
     <h2 id="h-${c.slug}"><a href="${href}">${esc(c.name)}</a></h2>
     <p class="meta">${e.year} · ${esc(body)}</p>
     ${regimePill(c)}
-    <div class="seatbar" role="img" aria-label="${esc(e.top.map((t) => `${t.code} ${t.seats}`).join(', '))} of ${e.total} ${e.unit}">${bar}</div>
+    <div class="seatbar" role="img" aria-label="${esc(e.top.map((t) => `${short(t)} ${t.seats}`).join(', '))} of ${e.total} ${e.unit}">${bar}</div>
     <dl class="res">${rows}</dl>
-    <p class="st">${nf(e.votesPolled)} votes polled</p>
+    <p class="st">${nf(e.votesPolled)} votes polled</p>${cited(e.source)}
   </div>
   <p class="go"><a class="btn" href="${href}">Open ${esc(c.name)}</a></p>
 </article></li>`;
@@ -158,9 +170,11 @@ export const cardsHtml = (countries, n, pictures) => pageSlice(countries, n).map
 /** The footer's credits: every listed country's result source, then the pictures' and the type's. */
 export function credits(countries, pictures) {
   const results = countries.map((c) => `${esc(c.name)}, <a href="${esc(c.election.source.url)}">${esc(c.election.source.publisher)}</a>`).join('; ');
+  const statements = [...new Set(countries.map((c) => c.election.source.licence?.attribution).filter(Boolean))];
   const kinds = new Set(countries.map((c) => pictures[c.code].kind));
   const maps = countries.filter((c) => pictures[c.code].kind === 'result-map').map((c) => pictures[c.code].credit);
   const parts = countries.length ? [`<span>Results: ${results}.</span>`] : [];
+  parts.push(...statements.map((s) => `<span>${esc(s)}</span>`));
   if (maps.length) parts.push(`<span>Maps: ${maps.map(esc).join(' ')}</span>`);
   if (kinds.has('flag-shape')) parts.push('<span>Country outlines: Natural Earth (public domain). Flags: flag-icons (MIT); national flag designs are public domain in most countries.</span>');
   parts.push('<span>Type: Newsreader (SIL Open Font License).</span>');

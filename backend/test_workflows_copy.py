@@ -715,12 +715,13 @@ class WhatTheDecisionRestsOn(unittest.TestCase):
     """What backend/d1/preprod_copy.py takes for granted about the commit and the tool."""
 
     def test_the_recipe_names_every_file_of_this_repository_the_import_loads(self):
-        """backend/d1/ingest.py and what it loads decide what an import writes: a change to any of them
-        must be a reason to copy. The import is run, and Python is asked which files it loaded."""
+        """backend/d1/ingest.py and what it loads decide what an import writes, as ingest_national.py and
+        national_store.py do for a national record: a change to any of them must be a reason to copy.
+        The import is run, the national two are loaded, and Python is asked which files were loaded."""
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp) / 'data'
             wf.d1_fixture.fixture(data)
-            script = ('import json, sys; sys.path.insert(0, sys.argv[1]); import ingest; '
+            script = ('import json, sys; sys.path[:0] = [sys.argv[1], sys.argv[1] + "/.."]; import ingest, ingest_national, national_store; '
                       'ingest.main(["--data", sys.argv[2], "--day", "all", "--out", sys.argv[3], "--inputs", sys.argv[4]]); '
                       'print(json.dumps([m.__file__ for m in list(sys.modules.values()) if getattr(m, "__file__", None)]))')
             done = subprocess.run([sys.executable, '-c', script, str(REPO / 'backend' / 'd1'), str(data), str(Path(tmp) / 'all.sql'),

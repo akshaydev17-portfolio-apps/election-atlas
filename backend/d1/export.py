@@ -131,11 +131,15 @@ BODY = {'ls-rollup': body_ls_rollup, 'ls-pc': body_ls_pc, 'ls-detail': body_ls_d
 
 
 def export(db_path):
-    """{path: bytes} for every document in the database."""
+    """{path: bytes} for every document of the atlas's own families in the database.
+    A national record (family 'national') is not one of them: backend/d1/export_national.py
+    writes those, under their country's page, and they are no part of India's data files."""
     con = sqlite3.connect(db_path)
     con.row_factory = sqlite3.Row
     files = {}
-    for row in con.execute('SELECT path, family, term_id, ministry_id, head, layout FROM document ORDER BY path'):
+    families = sorted(FAMILY_BODY)
+    for row in con.execute('SELECT path, family, term_id, ministry_id, head, layout FROM document '
+                           f'WHERE family IN ({", ".join("?" * len(families))}) ORDER BY path', families):
         doc = dict(row)
         head = loads(doc['head'])
         head[FAMILY_BODY[doc['family']]] = BODY[doc['family']](con, doc)

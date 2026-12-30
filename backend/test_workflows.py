@@ -31,6 +31,7 @@ guard on rows written and its alert are run in backend/test_workflows_copy.py,
 with the helpers of this file.
 """
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -76,6 +77,7 @@ SEPARATORS = ';&|()<>\n'
 SEED = 'Replace the pre-prod database with a copy of the live one (preprod)'
 MIGRATE = "Apply pending migrations to this environment's database"
 IMPORT = 'Import the documents this commit lists and the database lacks'
+NATIONAL = 'Import the national records the pre-prod database lacks (preprod)'
 REPORT = 'D1 rows read by this deploy'
 ASKED_OF_D1 = 'Provenance gate, asked of D1 directly'
 RECORD = "Record what the pre-prod database holds, for the next deploy's decision (preprod)"
@@ -86,6 +88,7 @@ ALERT = 'rows-guard-alert'
 PREPROD_ONLY = "env.ENVIRONMENT == 'preprod'"
 # An input, which no step can change (a step can change env).
 PREPROD_INPUT = "inputs.environment == 'preprod'"
+WHEN_EVERY_RECORD_CAME = PREPROD_INPUT + " && steps.national.outputs.complete != 'no'"
 WHEN_A_COPY_IS_NEEDED = PREPROD_INPUT + " && steps.copy.outputs.copy == 'yes'"
 # The name the decision step gives the live database, which it alone reads from a pre-prod job.
 LIVE_NAME = '$LIVE_D1_DATABASE'
@@ -203,16 +206,21 @@ def runs_for(step, environment):
     condition = step.get('if')
     if condition is None:
         return True
-    known = {PREPROD_ONLY: 'preprod', PREPROD_INPUT: 'preprod', WHEN_A_COPY_IS_NEEDED: 'preprod',
+    known = {PREPROD_ONLY: 'preprod', PREPROD_INPUT: 'preprod', WHEN_A_COPY_IS_NEEDED: 'preprod', WHEN_EVERY_RECORD_CAME: 'preprod',
              "inputs.environment == 'production'": 'production'}
     assert condition in known, f"{step.get('name')}: a condition these tests cannot read: {condition}"
     return known[condition] == environment
 
 
+def names_of(environment):
+    """The names backend/worker_config.py prints for an environment."""
+    done = subprocess.run([sys.executable, str(REPO / 'backend' / 'worker_config.py'), environment], capture_output=True, text=True, check=True)
+    return dict(line.split('=', 1) for line in done.stdout.splitlines())
+
+
 def database_of(environment):
     """The database the deploy job's steps are given for `environment`: what backend/worker_config.py prints."""
-    done = subprocess.run([sys.executable, str(REPO / 'backend' / 'worker_config.py'), environment], capture_output=True, text=True, check=True)
-    return dict(line.split('=', 1) for line in done.stdout.splitlines())['D1_DATABASE']
+    return names_of(environment)['D1_DATABASE']
 
 
 def values(node):
@@ -336,15 +344,16 @@ class DatabaseNames(unittest.TestCase):
 
 
 class WhichJobWritesWhichDatabase(unittest.TestCase):
-    """Four steps can write a database, all in the deploy job: the copy of the live database into
+    """Five steps can write a database, all in the deploy job: the copy of the live database into
     the twin, the migrations, the import of the documents a commit lists and the database
-    lacks, and the record of what the twin holds, which the next deploy's decision reads. A merge
+    lacks, the import of the national records the twin lacks (pre-prod only), and the record of
+    what the twin holds, which the next deploy's decision reads. A merge
     runs them for pre-prod, where they write the twin. Only a release, started by hand, runs the
     migrations and the import for production, where they write the live database, after the
     release gate. No other job of any workflow can write either."""
 
-    def test_the_steps_that_can_write_a_database_are_the_copy_the_migrations_the_import_and_the_record(self):
-        self.assertEqual(writing_steps('deploy.yml'), [SEED, MIGRATE, IMPORT, RECORD])
+    def test_the_steps_that_can_write_a_database_are_the_copy_the_migrations_the_two_imports_and_the_record(self):
+        self.assertEqual(writing_steps('deploy.yml'), [SEED, MIGRATE, IMPORT, NATIONAL, RECORD])
         for name in ALL:
             if name != 'deploy.yml':
                 with self.subTest(workflow=name):
@@ -352,12 +361,12 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
                     self.assertEqual(d1(name), [], f'{name} runs a D1 command')
                     self.assertFalse({tool_action(step) for _, _, step in steps(name)} & {'migrate', 'seed'}, name)
 
-    def test_the_two_wrangler_commands_that_write_are_the_imports_and_the_records_and_every_other_only_reads(self):
+    def test_the_three_wrangler_commands_that_write_are_the_imports_and_the_records_and_every_other_only_reads(self):
         found = d1('deploy.yml')
         self.assertEqual(sorted({subcommand for _, subcommand, _ in found}), ['execute', 'export', 'info', 'time-travel info'])
         writing = [(step['name'], subcommand, args) for step, subcommand, args in found if not reads_only(subcommand, args)]
-        self.assertEqual([(name, subcommand) for name, subcommand, _ in writing], [(IMPORT, 'execute'), (RECORD, 'execute')])
-        for (_, _, args), file in zip(writing, ('$work/import.sql', '$work/record.sql')):
+        self.assertEqual([(name, subcommand) for name, subcommand, _ in writing], [(IMPORT, 'execute'), (NATIONAL, 'execute'), (RECORD, 'execute')])
+        for (_, _, args), file in zip(writing, ('$work/import.sql', '$work/national.sql', '$work/record.sql')):
             self.assertEqual(args[:2], ['$D1_DATABASE', '$WRANGLER_ENV'])
             self.assertEqual(args[args.index('--file') + 1], file, 'the file a script of the commit wrote in this step')
             self.assertNotIn('--command', args)
@@ -381,7 +390,8 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
     def test_the_record_is_written_into_the_twin_only_last_and_by_a_file_the_commits_script_wrote(self):
         job, record = named('deploy.yml', RECORD)
         self.assertEqual(job['steps'][-1]['name'], RECORD, 'the last step: it runs only when every step before it passed')
-        self.assertEqual(record['if'], PREPROD_INPUT, 'an input, which no step can change: never for a release')
+        self.assertEqual(record['if'], WHEN_EVERY_RECORD_CAME, 'pre-prod by an input, which no step can change, and never for a twin '
+                         'that lacks a national record the commit names')
         self.assertFalse(runs_for(record, 'production'))
         self.assertNotIn('continue-on-error', record)
         self.assertEqual(record['env'], {'COPY': '${{ steps.copy.outputs.copy }}'}, 'handed what the decision step said, and nothing else')
@@ -401,7 +411,8 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
         self.assertNotIn('env', importing, 'handed nothing of its own: the database and environment are the names step\'s, as for every D1 command')
         self.assertEqual(importing['id'], 'import')
         report = named('deploy.yml', REPORT)[1]
-        self.assertEqual(report['env'], {'COPY': '${{ steps.copy.outputs.copy }}', 'IMPORTED': '${{ steps.import.outputs.imported }}'},
+        self.assertEqual(report['env'], {'COPY': '${{ steps.copy.outputs.copy }}', 'IMPORTED': "${{ (steps.import.outputs.imported == 'yes' || "
+                         "steps.national.outputs.imported == 'yes') && 'yes' || steps.import.outputs.imported }}"},
                          'the report at the end is told what the decision and the import said')
         self.assertTrue('if' not in report and runs_for(report, 'production'))
         for step in (migrate, importing):
@@ -415,6 +426,19 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
         # the decision step asks ingest.py what the commit lists, and writes nothing with the answer
         asking = [s['name'] for s in job['steps'] if 'd1/ingest.py' in s.get('run', '') and not can_write(s)]
         self.assertEqual(asking, [DECIDE])
+
+    def test_the_national_import_is_pre_prod_only_so_a_release_writes_no_national_record(self):
+        national = named('deploy.yml', NATIONAL)[1]
+        self.assertEqual(national['if'], PREPROD_INPUT, 'an input, which no step can change: never for a release')
+        self.assertFalse(runs_for(national, 'production'))
+        self.assertNotIn('continue-on-error', national)
+        self.assertNotIn('env', national, 'handed nothing of its own: the database and bucket are the names step\'s')
+        others = [step['name'] for _, _, step in steps('deploy.yml')
+                  if step.get('name') != NATIONAL and any('national_store.py' in w or 'd1/ingest_national.py' in w
+                                                          for words in commands(step.get('run', '')) for w in words)]
+        self.assertEqual(others, [], 'the one step that puts a record in a bucket or a database')
+        (store,) = [words for words in commands(national['run']) if 'national_store.py' in words]
+        self.assertEqual(store[store.index('--bucket') + 1], '$R2_BUCKET')
 
     def test_which_job_can_write_which_database_on_which_trigger(self):
         """Every job of every workflow, by name: what starts it, and the steps by which it can write each database."""
@@ -443,9 +467,9 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
         self.assertEqual(found, {
             ('ci.yml', 'test'): (['pull_request', 'push'], None, {}),
             # a merge: the twin, by the copy, the migrations, the import and the record, and nothing live
-            ('ci.yml', 'deploy-preprod'): (['pull_request', 'push'], ON_MERGE, {TWIN: [SEED, MIGRATE, IMPORT, RECORD]}),
+            ('ci.yml', 'deploy-preprod'): (['pull_request', 'push'], ON_MERGE, {TWIN: [SEED, MIGRATE, IMPORT, NATIONAL, RECORD]}),
             # a manual pre-prod deploy of main: the same
-            ('deploy.yml', 'deploy'): (['workflow_call', 'workflow_dispatch'], None, {TWIN: [SEED, MIGRATE, IMPORT, RECORD]}),
+            ('deploy.yml', 'deploy'): (['workflow_call', 'workflow_dispatch'], None, {TWIN: [SEED, MIGRATE, IMPORT, NATIONAL, RECORD]}),
             # the alert of the guard on rows written: an issue in the repository, and no database
             ('deploy.yml', ALERT): (['workflow_call', 'workflow_dispatch'], "always() && needs.deploy.outputs.copy_refused == 'yes'", {}),
             # a release, started by hand: the live database, by the migrations and the import, with no copy and no record
@@ -942,7 +966,7 @@ class TheLiveDatabaseIsWrittenOnlyBehindTheReleaseGate(unittest.TestCase):
         self.assertEqual(job_steps[gate]['if'], "inputs.environment == 'production'")
         self.assertNotIn('continue-on-error', job_steps[gate])
         writes = [i for i, step in enumerate(job_steps) if can_write(step)]
-        self.assertEqual([job_steps[i]['name'] for i in writes], [SEED, MIGRATE, IMPORT, RECORD])
+        self.assertEqual([job_steps[i]['name'] for i in writes], [SEED, MIGRATE, IMPORT, NATIONAL, RECORD])
         self.assertLess(gate, min(writes))
         for step in job_steps[gate + 1:min(writes)]:
             self.assertNotIn('continue-on-error', step, step.get('name'))
@@ -1018,6 +1042,18 @@ words = args[2:]
 state = Path(os.environ['STUB_D1'])
 with (state / 'calls.jsonl').open('a') as calls:
     calls.write(json.dumps(words) + '\n')
+if words[0] == 'r2':
+    assert words[1] == 'object' and '--remote' in words, words
+    stored = state / 'r2' / words[3]
+    if words[2] == 'get':
+        if not stored.exists():
+            sys.exit(1)
+        sys.stdout.buffer.write(stored.read_bytes())
+    else:
+        assert words[2] == 'put', words
+        stored.parent.mkdir(parents=True, exist_ok=True)
+        stored.write_bytes(Path(words[words.index('--file') + 1]).read_bytes())
+    sys.exit(0)
 assert words[0] == 'd1', words
 if words[1] == 'time-travel':
     if os.environ.get('STUB_BOOKMARK_FAILS'):
@@ -1352,6 +1388,125 @@ class TheImport(unittest.TestCase):
         self.assertEqual(d1_export.compare(d1_export.export(twin), self.data)[self.LOK_SABHA], 'DIFFERENT (no committed file)')
 
 
+class TheNationalImport(unittest.TestCase):
+    """The pre-prod deploy's national step, run as the runner runs it, in a copy of the files it
+    uses, over local SQLite and the stand-in for wrangler, its R2 bucket a directory.
+
+    The record is the committed excerpt of the United Kingdom's 2024 record with its `excerpt`
+    mark taken off, since the step accepts no excerpt, and the manifest names those bytes. The
+    harvester is stood in for by a script, so no official host is asked. Nothing here shows
+    that D1, R2 or a publisher's host answers as the stand-ins do."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.checkout = self.root / 'checkout'
+        for rel in ('backend/national_store.py', 'backend/d1/ingest.py', 'backend/d1/ingest_national.py', 'backend/migrations',
+                    'harvest', 'countries/IN/sources.json', 'countries/GB/sources.json'):
+            target = self.checkout / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if (REPO / rel).is_dir():
+                shutil.copytree(REPO / rel, target, ignore=shutil.ignore_patterns('__pycache__'))
+            else:
+                shutil.copy(REPO / rel, target)
+        fixtures = REPO / 'countries' / 'GB' / 'tests' / 'fixtures'
+        manifest = json.loads((fixtures / 'manifest.json').read_text(encoding='utf-8'))
+        (entry,) = manifest['records']
+        record = json.loads((fixtures / 'bucket' / entry['key']).read_text(encoding='utf-8'))
+        del record['excerpt']
+        self.raw = (json.dumps(record, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8')
+        digest = hashlib.sha256(self.raw).hexdigest()
+        entry.update(sha256=digest, size=len(self.raw), key=f'national-records/{digest}.json')
+        self.path, self.key = entry['path'], entry['key']
+        inputs = self.checkout / 'countries' / 'GB' / 'inputs'
+        inputs.mkdir(parents=True)
+        (inputs / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+
+        self.state = self.root / 'd1'
+        self.state.mkdir()
+        con = sqlite3.connect(self.state / f'{TWIN}.sqlite')
+        d1_migrations.apply_all(con)
+        con.close()
+        (self.root / 'bin').mkdir()
+        wrangler_stand_in(self.root / 'bin' / 'npx')
+        self.job, self.step = named('deploy.yml', NATIONAL)
+        self.bucket = names_of('preprod')['R2_BUCKET']
+
+    def harvester(self, *, answers):
+        script = self.checkout / 'countries' / 'GB' / 'harvest' / 'commons.py'
+        script.parent.mkdir(parents=True, exist_ok=True)
+        if not answers:
+            script.write_text('raise SystemExit("fetch failed: HTTP 403")\n', encoding='utf-8')
+            return
+        (self.root / 'rebuilt.json').write_bytes(self.raw)
+        script.write_text('import shutil, sys\nfrom pathlib import Path\n'
+                          'out = Path(sys.argv[sys.argv.index("--out") + 1])\nout.mkdir(parents=True)\n'
+                          f'shutil.copy({str(self.root / "rebuilt.json")!r}, out / {self.key.split("/")[-1]!r})\n', encoding='utf-8')
+
+    def run_national(self, **more):
+        (self.state / 'calls.jsonl').write_text('')
+        runner_temp = self.root / 'runner-temp'
+        (runner_temp / 'atlas-import').mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(self.state / f'{TWIN}.sqlite')
+        # what the step before this one listed
+        (runner_temp / 'atlas-import' / 'present.txt').write_text(''.join(p + '\n' for (p,) in con.execute('SELECT path FROM document')))
+        con.close()
+        shutil.rmtree(runner_temp / 'atlas-national', ignore_errors=True)
+        output = self.root / 'output'
+        output.write_text('')
+        env = {'PATH': f"{self.root / 'bin'}:{os.environ['PATH']}", 'WRANGLER': workflow('deploy.yml')['env']['WRANGLER'],
+               'D1_DATABASE': TWIN, 'WRANGLER_ENV': '--env preprod', 'R2_BUCKET': self.bucket,
+               'RUNNER_TEMP': str(runner_temp), 'STUB_D1': str(self.state), 'GITHUB_OUTPUT': str(output), **more}
+        done = run_step(self.job, self.step, env, self.checkout / self.step['working-directory'])
+        self.outputs = dict(line.split('=', 1) for line in output.read_text().splitlines())
+        return done, [json.loads(line) for line in (self.state / 'calls.jsonl').read_text().splitlines()]
+
+    def documents(self):
+        con = sqlite3.connect(self.state / f'{TWIN}.sqlite')
+        found = [p for (p,) in con.execute('SELECT path FROM document')]
+        con.close()
+        return found
+
+    def test_a_record_the_bucket_lacks_is_rebuilt_put_there_and_imported_and_a_second_run_does_nothing(self):
+        self.harvester(answers=True)
+        done, calls = self.run_national()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual((self.state / 'r2' / self.bucket / self.key).read_bytes(), self.raw)
+        self.assertEqual(self.documents(), [self.path])
+        self.assertEqual(self.outputs, {'imported': 'yes'})
+        done, calls = self.run_national()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(calls, [], 'no bucket and no database is asked when the twin holds every record')
+        self.assertEqual(self.outputs, {})
+
+    def test_a_record_the_bucket_holds_is_imported_without_the_official_host(self):
+        self.harvester(answers=False)
+        stored = self.state / 'r2' / self.bucket / self.key
+        stored.parent.mkdir(parents=True)
+        stored.write_bytes(self.raw)
+        done, calls = self.run_national()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.documents(), [self.path])
+        self.assertEqual([words for words in calls if words[:3] == ['r2', 'object', 'put']], [])
+
+    def test_a_record_that_cannot_be_brought_is_a_warning_nothing_is_imported_and_the_twin_is_not_recorded(self):
+        self.harvester(answers=False)
+        done, calls = self.run_national()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn('::warning title=National records not imported::', done.stdout)
+        self.assertEqual(self.outputs, {'complete': 'no'})
+        self.assertEqual([words for words in calls if words[0] == 'd1'], [])
+        self.assertEqual(self.documents(), [])
+
+    def test_an_import_that_fails_leaves_the_job_red(self):
+        self.harvester(answers=True)
+        done, _calls = self.run_national(STUB_IMPORT_FAILS='1')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(self.documents(), [])
+        self.assertNotRegex(done.stdout, r'rows (read|written)')
+
+
 class TheProvenanceGateAskedOfD1(unittest.TestCase):
     """The step run as the runner runs it, with a stand-in for wrangler that gives an answer of D1's shape."""
 
@@ -1442,7 +1597,8 @@ class TheSwitches(unittest.TestCase):
         in_a_browser = [i for i, step in enumerate(test) if 'test:notes' in step.get('run', '')]
         self.assertEqual(len(in_a_browser), 1)
         self.assertEqual(test[in_a_browser[0]]['env'], {'SITE_THEMES_DIR': '${{ github.workspace }}/site-themes', 'CHROME_PATH': '/usr/bin/google-chrome'})
-        self.assertLess(index('ci.yml', 'test', lambda step: 'backend/build_site.py' in step.get('run', '')), in_a_browser[0])
+        # (two steps assemble a site: the atlas's own, and the one that holds a national record)
+        self.assertLess(min(i for i, step in enumerate(test) if 'backend/build_site.py' in step.get('run', '')), in_a_browser[0])
         notes = json.loads((REPO / 'frontend' / 'package.json').read_text())['scripts']['test:notes']
         self.assertEqual(shlex.split(notes), ['node', '--test', 'shell-contract/notes-page.test.mjs'])
 
@@ -1525,7 +1681,7 @@ class TheServiceToken(unittest.TestCase):
                   if words[:2] == ['$WRANGLER', 'deploy']][0]
         self.assertEqual(tagged[tagged.index('--tag') + 1], '$SHA', 'the tag the Worker names in x-atlas-commit')
         served = [words for step in hosted for words in commands(step['run']) if '--remote' in words]
-        self.assertEqual(served, [['python3', 'tools/check_provenance.py', 'dist/elections/india/data', '--remote', '$BASE/elections/india/']],
+        self.assertEqual(served, [['python3', 'tools/check_provenance.py', '$data', '--remote', '$BASE/elections/$country/']],
                          'one command for both environments, which itself waits for a file not served yet')
 
 

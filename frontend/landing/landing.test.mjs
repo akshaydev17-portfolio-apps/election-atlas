@@ -224,6 +224,17 @@ test('the stylesheet paints each tier in V-Dem\'s exact colour from lib/regime.t
   assert.deepEqual([...new Set(hexes.map((h) => h.toLowerCase()))].sort(), [...new Set([...own, '#0f1220'])].sort());
 });
 
+test('a card whose source carries a licence cites both, and prints its statement in the footer; India\'s does neither', () => {
+  const licence = { name: 'Open Parliament Licence v3.0', url: 'https://example.org/licence', attribution: 'Contains Parliamentary information.' };
+  const gb = { ...several(['GB']).find((c) => c.code === 'GB') };
+  gb.election = { ...gb.election, source: { publisher: 'UK Parliament', url: 'https://example.org/results.csv', licence } };
+  const html = card(gb, pictureOf(gb, OUTLINES));
+  assert.match(html, /Source: <a href="https:\/\/example\.org\/results\.csv">UK Parliament<\/a> · <a href="https:\/\/example\.org\/licence">Open Parliament Licence v3\.0<\/a>/);
+  assert.match(credits([gb], picturesFor([gb])), /Contains Parliamentary information\./);
+  assert.doesNotMatch(card(INDIA, pictureOf(INDIA, OUTLINES)), /Source:/);
+  assert.doesNotMatch(credits([INDIA], picturesFor([INDIA])), /Contains Parliamentary/);
+});
+
 test('credits name each listed country\'s source and only the picture sources in use', () => {
   const one = credits([INDIA], picturesFor([INDIA]));
   assert.match(one, /India, <a href="https:\/\/www\.eci\.gov\.in\/[^"]+">Election Commission of India<\/a>/);

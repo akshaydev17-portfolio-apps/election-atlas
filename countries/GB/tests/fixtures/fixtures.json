@@ -1,0 +1,56 @@
+{
+ "note": "Excerpts of the House of Commons Library's files for the 2024 general election: each file's header line and the unaltered lines of the seats listed. Made by countries/GB/tests/make_fixtures.py.",
+ "seats": [
+  "Aldershot",
+  "Belfast South and Mid Down",
+  "Chorley",
+  "Edinburgh North and Leith",
+  "Islington North",
+  "York Central",
+  "Ynys Môn"
+ ],
+ "files": [
+  {
+   "file": "candidacies-excerpt.csv",
+   "sha256": "c7fa7fc4338e7e48c94f86489c06faf636f705ae1e521a00f8b5dcac699ef657",
+   "size": 39421,
+   "rows": 51,
+   "cut_from": {
+    "url": "https://electionresults.parliament.uk/general-elections/6/candidacies.csv",
+    "sha256": "ad3b5a0a9970f54742bcaf771f2c2770cdcb55b67801a9e85ac44f7dae5188ad",
+    "size": 3537368,
+    "fetched_at": "2026-12-30T10:57:21Z"
+   }
+  },
+  {
+   "file": "political-parties-excerpt.csv",
+   "sha256": "716e5cb300cbd07f10f67fd4ed935440fd43b40097c10a052cb551e788416b0d",
+   "size": 7283,
+   "rows": 23,
+   "cut_from": {
+    "url": "https://electionresults.parliament.uk/general-elections/6/political-parties.csv",
+    "sha256": "47c2414ba9cc0ba18833bb88957869975f0dc270a5f4be2d25311dac11a32711",
+    "size": 30341,
+    "fetched_at": "2026-12-30T10:57:23Z"
+   }
+  },
+  {
+   "file": "majority-excerpt.csv",
+   "sha256": "78a5f2529e36a768796a1711b4dc63ea107123a1bfd7fd9914f1ca1890eb320c",
+   "size": 2372,
+   "rows": 7,
+   "cut_from": {
+    "url": "https://electionresults.parliament.uk/general-elections/6/majority.csv",
+    "sha256": "be1e661c74b40bf43d83a99ea68ef83a0b20cc9718198d1a3fc64bd96df99733",
+    "size": 185834,
+    "fetched_at": "2026-12-30T10:57:24Z"
+   }
+  }
+ ],
+ "record": {
+  "key": "national-records/da9b13f54d3fdc0ffdcbc311083db237fd4a8e9a5fc0d7e662a3a458ad9f7b8c.json",
+  "sha256": "da9b13f54d3fdc0ffdcbc311083db237fd4a8e9a5fc0d7e662a3a458ad9f7b8c",
+  "size": 12368,
+  "cut_from": "9b1fa8045d47174520a46a14b14610175b2b418b8b9f01484c102164f64d9aa9"
+ }
+}

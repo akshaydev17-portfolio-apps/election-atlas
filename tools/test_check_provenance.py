@@ -168,6 +168,31 @@ class ProvenanceGate(unittest.TestCase):
         self.assertIn('exact bytes of a removed dummy file', r.stdout)
 
 
+class ANationalRecordInTheSite(unittest.TestCase):
+    """A country's data directory (dist/elections/<slug>/data) is gated like the atlas's own."""
+
+    REL = 'national/GB/commons/2024.json'
+
+    def violations(self, **change):
+        fixtures = TOOLS.parent / 'countries' / 'GB' / 'tests' / 'fixtures'
+        (stored,) = json.loads((fixtures / 'manifest.json').read_text(encoding='utf-8'))['records']
+        doc = json.loads((fixtures / 'bucket' / stored['key']).read_text(encoding='utf-8'))
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / 'data', self.REL, {**doc, **change})
+            return check_provenance.check(Path(tmp) / 'data')
+
+    def test_the_committed_excerpt_passes(self):
+        self.assertEqual(self.violations(), [])
+
+    def test_planted_synthetic_provenance_fails(self):
+        errs = self.violations(provenance='synthetic')
+        self.assertTrue(any(e.startswith(self.REL) and 'provenance' in e for e in errs), errs)
+
+    def test_planted_a_source_on_another_host_fails(self):
+        errs = self.violations(source={'url': 'https://example.org/results.csv'})
+        self.assertTrue(any('not https on an allowed publisher host' in e for e in errs), errs)
+
+
 class Remote(unittest.TestCase):
     """--remote checks what a host serves: here a local server over a fixture tree."""
 

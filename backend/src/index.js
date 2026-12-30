@@ -55,7 +55,9 @@
 //     unbound or failing gives a bare list of them. The address without its
 //     slash, and /index.html, answer a permanent redirect (308) to it.
 //
-//   /elections/india/, state/, mp/, mla/ (the four pages) and /elections/
+//   /elections/india/, state/, mp/, mla/ (the four pages), /elections/ and each
+//   country's national-result page (/elections/united-kingdom/; a 404 where the
+//   build holds no such page)
 //     Served from the assets, then passed through site-shell's compose() (the
 //     SHELL service binding, akshaydev17-portfolio-apps/site-themes shell/), which adds the
 //     shared site theme to the page's <head> as it streams out and fills a

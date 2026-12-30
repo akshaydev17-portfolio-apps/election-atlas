@@ -4,13 +4,18 @@
     python3 -m unittest discover -s backend -p 'test_*.py'
 """
 import json
+import sqlite3
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'd1'))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import migrations  # noqa: E402
 import worker_config  # noqa: E402
+from harvest import national_record as national  # noqa: E402
 
 SCRIPT = Path(worker_config.__file__)
 CONFIG = json.loads(worker_config.strip_jsonc(worker_config.CONFIG.read_text(encoding='utf-8')))
@@ -61,6 +66,16 @@ class Names(unittest.TestCase):
     def test_comments_and_trailing_commas_are_read_past(self):
         text = '{ // a comment with "quotes" and a, comma\n "a": "x // not a comment", /* block */ "b": [1, 2,], }'
         self.assertEqual(json.loads(worker_config.strip_jsonc(text)), {'a': 'x // not a comment', 'b': [1, 2]})
+
+
+class CountryPages(unittest.TestCase):
+    def test_every_country_with_a_national_record_has_its_page_routed_to_the_worker(self):
+        con = sqlite3.connect(':memory:')
+        self.addCleanup(con.close)
+        migrations.apply_all(con)
+        slugs = dict(con.execute('SELECT code, slug FROM country'))
+        for code, _entry in national.manifests():
+            self.assertIn(f'/elections/{slugs[code]}/', CONFIG['assets']['run_worker_first'])
 
 
 if __name__ == '__main__':

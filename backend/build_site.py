@@ -20,7 +20,13 @@ too). A committed file at the same path as an exported page or chunk is refused.
 the Lok Sabha files kept static (committed under data/ until their sources are
 re-verified). The bill PDFs are not assets: the Worker streams them from R2.
 
---db <D1 copy> then writes the /elections page beside the atlas, into
+--db <D1 copy> then writes, for every country D1 holds a national record of
+(a `document` of family 'national': backend/d1/export_national.py), that record at
+dist/elections/<slug>/data/national/... and the country's page at
+dist/elections/<slug>/ (frontend/country/build.mjs: the one generic
+national-result page). A record is published only when a committed manifest
+(countries/<CC>/inputs/manifest.json, or --national-manifest) names its exact
+bytes; any other is refused. It then writes the /elections page beside them, into
 dist/elections/: the countries are derived from D1 (backend/d1/countries.py: a
 nation with a published national result whose country page the site now holds),
 and frontend/landing/build.mjs renders their cards, pages, search index and
@@ -38,6 +44,7 @@ no country yet, says so instead of refusing the build.
 import argparse
 import json
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -46,6 +53,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / 'backend' / 'd1'))
 import countries as country_list  # noqa: E402
+import export_national  # noqa: E402
 MOUNT = Path('elections/india')
 NOT_PUBLISHED = {'backend', 'frontend', 'countries', 'harvest', 'docs', 'preprod', 'README.md', 'LICENSE', 'node_modules', 'dist', 'flags.json'}
 
@@ -100,6 +108,47 @@ def build(out, data_from=None, frontend=None):
     return site
 
 
+def build_countries(out, db, manifests=None):
+    """Writes each national record D1 holds, and the page of each country that has
+    one, into the assembled site. Returns the slugs written.
+
+    A record whose bytes no committed manifest names is refused: D1 would then
+    hold something other than the record that was reviewed."""
+    out = Path(out)
+    files = export_national.export(db)
+    problems = export_national.unnamed(files, export_national.entries_of(manifests))
+    if problems:
+        sys.exit('build_site: refusing the national records D1 holds\n  ' + '\n  '.join(problems))
+    con = sqlite3.connect(db)
+    by_country = {}
+    for rel in files:
+        by_country.setdefault(rel.split('/')[1], []).append(rel)
+    listed = []
+    for code, rels in sorted(by_country.items()):
+        row = con.execute('SELECT name, slug FROM country WHERE code = ?', (code,)).fetchone()
+        if row is None:
+            sys.exit(f'build_site: D1 holds national records of {code} and no country row for it')
+        name, slug = row
+        if (out / 'elections' / slug).exists():
+            sys.exit(f'build_site: /elections/{slug}/ is already in the site; {code} cannot have a national-result page there')
+        for rel in rels:
+            dest = out / 'elections' / slug / 'data' / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(files[rel])
+        publishers = dict(con.execute('SELECT id, name FROM publisher WHERE country = ?', (code,)).fetchall())
+        listed.append({'code': code, 'name': name, 'slug': slug, 'publishers': publishers, 'records': rels})
+    con.close()
+    if not listed:
+        return []
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / 'countries.json'
+        path.write_text(json.dumps(listed, ensure_ascii=False), encoding='utf-8')
+        subprocess.run(['node', '--experimental-strip-types', str(REPO / 'frontend' / 'country' / 'build.mjs'),
+                        '--countries', str(path), '--site', str(out)], check=True)
+    print(f'build_site: {len(files)} national record(s) exported from D1 for {", ".join(c["name"] for c in listed)}')
+    return [c['slug'] for c in listed]
+
+
 def build_landing(out, db, pending_ok=False):
     """Derives the listed countries from D1 and renders /elections from them.
 
@@ -137,8 +186,11 @@ def main(argv=None):
     ap.add_argument('--complete-against', help='data directory whose results/ and cabinet/ files must all be present')
     ap.add_argument('--pending-ok', action='store_true',
                     help='list files missing against --complete-against as pending instead of failing, and build /elections while D1 lists no country')
+    ap.add_argument('--national-manifest', action='append',
+                    help='a manifest the national records must be named in, instead of every country\'s (repeatable)')
     args = ap.parse_args(argv)
     site = build(args.out, args.data_from, args.frontend)
+    build_countries(args.out, args.db, args.national_manifest)
     build_landing(args.out, args.db, args.pending_ok)
     if args.complete_against:
         missing = missing_against(site, args.complete_against)
