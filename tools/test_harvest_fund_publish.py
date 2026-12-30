@@ -263,6 +263,30 @@ class ALaterRun(Weeks):
         self.assertEqual((status, report['stale']), (0, {}))
 
 
+class ABucketThatFailsOnASeatsDocument(Weeks):
+    def test_the_public_log_names_no_seat_and_the_report_does(self):
+        out = self.harvest(0)[1]
+        for fault in ('fail_put', 'refuse_put', 'lose', 'fail_get'):
+            with self.subTest(fault):
+                self.bucket = FakeBucket()
+                setattr(self.bucket, fault, '/fund/S91_1.')
+                status, report, said = self.publish(0, documents=out)
+                self.assertEqual(status, 1)
+                self.assertIn('data/mp/v1/fund/S91_1.', report['failure'])
+                self.assertIn("STOPPED: a seat's fund document", said)
+                self.assertEqual([uid for uid in ALL if uid in said], [])
+
+    def test_a_rollback_that_cannot_put_back_a_seats_document_names_no_seat(self):
+        stored, entry = mpdocs.entry(mpdocs.document('questions/S91_1.open', {'fetched_at': '2027-01-02T20:43:00Z'}, {}))
+        manifest = {'schema': mpdocs.SCHEMA, 'documents': {'questions/S91_1.open': entry}}
+        self.bucket.objects['data/mp/v1/manifests/20270102T224300Z.json'] = mpdocs.encode(manifest)
+        status, report, said = self.publish(0, argv=['--rollback-to', '20270102T224300Z', '--only', 'questions'])
+        self.assertEqual(status, 1)
+        self.assertIn('questions/S91_1.open', report['failure'])
+        self.assertIn("a seat's questions document", said)
+        self.assertNotIn('S91_1', said)
+
+
 class ARecordThatShrank(Weeks):
     def setUp(self):
         super().setUp()

@@ -124,6 +124,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -140,17 +141,22 @@ PROBLEMS_SAID = 10      # of the problems found in a Harvester's output; the res
 KEY_ID, SECRET, ACCOUNT = 'MP_HARVEST_R2_ACCESS_KEY_ID', 'MP_HARVEST_R2_SECRET_ACCESS_KEY', 'CLOUDFLARE_ACCOUNT_ID'
 
 
+SEATS_DOCUMENT = re.compile(rf'(?:{re.escape(mpdocs.PREFIX)})?\b([a-z][a-z0-9-]*)/{mpdocs.SEAT}[a-z0-9.]*')
+
+
 class Stopped(Exception):
     """The run cannot go on, and the manifest is the one it was: whatever the run had written is named by no manifest.
 
     `refused`: the bucket answered a request and said no, so that request did not take effect.
     `exists`: the bucket refused a write because it already holds the name.
-    `logged`: what the public log says instead, when the message names a seat; the report and the alert issue have the message.
+    `logged`: what the public log says instead of the message; the report and the alert issue have the message. A seat's
+    document, by its key or its kind, is never named there.
     """
 
     def __init__(self, message, refused=False, exists=False, logged=None):
         super().__init__(message)
-        self.refused, self.exists, self.logged = refused, exists, logged or message
+        public, seats = SEATS_DOCUMENT.subn(r"a seat's \1 document", logged or message)
+        self.refused, self.exists, self.logged = refused, exists, public + ('; the alert issue says which' if seats else '')
 
 
 class Unconfirmed(Exception):
