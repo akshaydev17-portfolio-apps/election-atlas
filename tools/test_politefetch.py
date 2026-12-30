@@ -141,8 +141,24 @@ class AHostIsAskedOnlyFromItsOwnWorkflowOnAGitHubRunner(unittest.TestCase):
         self.refused(workflow=None, GITHUB_ACTIONS='true', GITHUB_WORKFLOW_REF=self.REF)
         self.refused(workflow=None, GITHUB_ACTIONS='true')
 
-    def test_every_host_that_is_not_this_machine_is_refused(self):
-        for host in ('mplads.mospi.gov.in', 'www.cloudflare.com', 'localhost.example.org', '127.0.0.1.example.org', '10.0.0.1', '[2001:db8::1]', '0.0.0.0'):
+    def test_the_one_host_a_person_asks_by_hand_is_allowed_with_no_runner_variables(self):
+        f, hand = fetcher(workflow=None)
+        asked = self.opener(f)
+        urls = ['https://livingatlas.esri.in/server/rest/services', 'https://LIVINGATLAS.esri.in/server/rest/services']
+        with on_a_runner():
+            for url in urls:
+                self.assertEqual(f.fetch(url).body, b'[]')
+        self.assertEqual(asked, urls)
+        self.assertEqual(hand.sleeps, [1.5])
+
+    def test_a_host_that_only_looks_like_it_is_refused(self):
+        for host in ('esri.in', 'www.livingatlas.esri.in', 'livingatlas.esri.in.example.org', 'xlivingatlas.esri.in', 'livingatlas.esri.india',
+                     'livingatlas-esri.in', 'livingatlas.esri.com', 'livingatlas.esri.in@sansad.in'):
+            with self.subTest(host):
+                self.refused(f'https://{host}/', workflow=None)
+
+    def test_every_other_host_that_is_not_this_machine_is_refused(self):
+        for host in ('sansad.in', 'mplads.mospi.gov.in', 'www.cloudflare.com', 'localhost.example.org', '127.0.0.1.example.org', '10.0.0.1', '[2001:db8::1]', '0.0.0.0'):
             with self.subTest(host):
                 self.refused(f'https://{host}/')
 

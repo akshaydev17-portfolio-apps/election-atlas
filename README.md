@@ -644,8 +644,10 @@ three documents are about 125 kB together) and a rollback needs them.
 
 **Who may ask the real host.** The scheduled job on a GitHub runner (and the probe workflow, on a
 runner), and nothing else: on a laptop, in a test or in a validation step `harvest/politefetch.py`
-refuses before anything is sent, and the stand-in, `tools/mp_standin.py`, is asked instead. (The
-older fetch scripts in `countries/IN/harvest/`, which no workflow runs, do not go through it.)
+refuses before anything is sent, and the stand-in, `tools/mp_standin.py`, is asked instead. (Of
+the fetch scripts in `countries/IN/harvest/`, which no workflow runs, only
+`harvest-ac-boundaries.py` goes through it. The one host it asks that way, `ASKED_BY_HAND` in
+`politefetch.py`, is the guard's single exception, so it still runs by hand.)
 
 **Requests to government hosts:** 2 a day to sansad.in and none to the MPLADS portal, one at a
 time, 1.5 s apart, as `Election Atlas (+https://akshayprabhakant.com/elections/)`. A second

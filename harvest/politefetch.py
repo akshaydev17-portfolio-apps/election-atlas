@@ -12,7 +12,9 @@ The rules, which every request made through a fetcher keeps:
     GITHUB_ACTIONS is "true" and GITHUB_WORKFLOW_REF names that file, the request
     raises HostStopped before any connection is made. Nothing turns this off. On
     any other machine the stand-in is asked (tools/mp_standin.py): localhost,
-    127.0.0.0/8 and ::1 are always allowed.
+    127.0.0.0/8 and ::1 are always allowed. One host is exempt, by its exact
+    name: ASKED_BY_HAND, the map layer that a person runs
+    countries/IN/harvest/harvest-ac-boundaries.py for (docs/adr/0011).
   * One request at a time per host, and `gap` seconds (1.5) of silence after
     each answer before the next request to that host. Two hosts do not wait
     for each other. A host is the name in the address, whatever the port.
@@ -65,6 +67,7 @@ FAILED_IN_A_ROW = 5
 TIMEOUT = 90
 MAX_BYTES = 64 * 1024 * 1024   # a guard against an unexpectedly huge body
 RETRIED_STATUSES = (408, 429)
+ASKED_BY_HAND = 'livingatlas.esri.in'
 REFUSED = ('this host is asked by the scheduled job on a GitHub runner and by nothing else; '
            'on any other machine use the stand-in, tools/mp_standin.py')
 
@@ -139,7 +142,7 @@ def _runs_in(workflow):
     """Whether this process is a step of the workflow file `workflow` on a GitHub runner.
 
     GitHub sets both variables itself, whatever started the run; the second reads
-    <owner>/<repository>/.github/workflows/<file>@<ref>."""
+    <account>/<repository>/.github/workflows/<file>@<ref>."""
     file = os.environ.get('GITHUB_WORKFLOW_REF', '').partition('@')[0].split('/', 2)[2:]
     return os.environ.get('GITHUB_ACTIONS') == 'true' and file == [workflow]
 
@@ -172,7 +175,7 @@ class PoliteFetcher:
     def __init__(self, workflow=None, client=None, gap=GAP, retry_waits=RETRY_WAITS, failed_in_a_row=FAILED_IN_A_ROW,
                  run_limit=None, timeout=TIMEOUT, max_bytes=MAX_BYTES,
                  sleep=time.sleep, clock=time.monotonic, wall=time.time, log=None):
-        self.workflow = workflow    # None: only this machine may be asked
+        self.workflow = workflow    # None: only this machine and ASKED_BY_HAND may be asked
         self.client = client_string() if client is None else client
         self.gap = gap
         self.retry_waits = tuple(retry_waits)
@@ -198,7 +201,7 @@ class PoliteFetcher:
         if parts.scheme not in ('http', 'https') or not parts.hostname:
             raise ValueError(f'not an http address: {url!r}')
         host = parts.hostname.lower()
-        if not _is_this_machine(host) and not _runs_in(self.workflow):
+        if not _is_this_machine(host) and host != ASKED_BY_HAND and not _runs_in(self.workflow):
             raise HostStopped(host, REFUSED)
         with self._hosts_lock:
             state = self._hosts.setdefault(host, _Host())

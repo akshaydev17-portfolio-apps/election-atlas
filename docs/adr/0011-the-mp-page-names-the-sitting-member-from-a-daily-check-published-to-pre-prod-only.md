@@ -304,14 +304,15 @@ bucket puts pre-prod's pages back to the 2024 winner.
 
 ### Who may ask the real host
 
-The real host is asked by the scheduled job on a GitHub runner (and by the probe workflow on a
-runner) and by nothing else; a laptop, a test or a validation step gets a refusal.
+The real host, sansad.in or the MPLADS portal, is asked by the scheduled job on a GitHub runner
+(and by the probe workflow on a runner) and by nothing else; a laptop, a test or a validation
+step gets a refusal. So does a request to any other host, with one named exception, below.
 
 - The refusal is in `harvest/politefetch.py`, so every Harvester that uses it has it. A request to
   a host that is not this machine (127.0.0.0/8, ::1, localhost) is refused before any connection is
   made, and is not tried again, unless `GITHUB_ACTIONS` is `true` and `GITHUB_WORKFLOW_REF` names
   the workflow file that the calling script writes down as its own. No flag, argument or other
-  variable turns it off. The message says why and names the stand-in, `tools/mp_standin.py`; the
+  variable turns it off or adds a host. The message says why and names the stand-in, `tools/mp_standin.py`; the
   script exits 1 having built nothing.
 - GitHub documents both among its default environment variables ("Variables reference",
   https://docs.github.com/en/actions/reference/workflows-and-actions/variables, read 2026-12-30):
@@ -323,10 +324,10 @@ runner) and by nothing else; a laptop, a test or a validation step gets a refusa
 - The older fetch scripts in `countries/IN/harvest/` do not go through `politefetch.py`, so this
   guard does not reach them. No workflow runs them, and this change leaves them as they are.
 - `countries/IN/harvest/harvest-ac-boundaries.py` (ADR 0010) does go through it, for the
-  current assembly maps, and is run by hand with no workflow of its own. The rule holds for every
-  host, so its request for a map that is not in its cache is now refused. The maps it made are
-  committed and unchanged. Fetching one again needs a workflow that runs it on a runner; none is
-  built here.
+  current assembly maps, and is run by hand with no workflow of its own. The one host it asks that
+  way, the map layer's, is therefore exempt: its name is written in `politefetch.py`
+  (`ASKED_BY_HAND`) and matched exactly, so no subdomain and no look-alike passes. The harvester
+  runs by hand as ADR 0010 describes, under the same gap, retries and client string.
 
 ## Consequences
 
