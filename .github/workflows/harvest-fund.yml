@@ -1,0 +1,280 @@
+name: Harvest fund (pre-prod)
+
+# The fund Harvester's weekly pass, for PRE-PROD ONLY: the MPLADS record of
+# every Lok Sabha seat, read from the eSAKSHI portal (mplads.mospi.gov.in) and
+# published to the pre-prod bucket, where the pre-prod MP pages read it.
+# docs/adr/0012 says why it is built this way. It is the second Harvester:
+# harvest-parliament.yml is the first, and this file keeps its four jobs, its
+# key, its guard and its rules (docs/adr/0011).
+#
+# There is no live instance, and two locks keep this one to pre-prod:
+#
+#   the key    The job publishes with the R2 token the first Harvester uses:
+#              it can read and write the objects of the bucket
+#              election-atlas-docs-preprod and can do nothing else in the
+#              account. It is kept in two secrets of the GitHub environment
+#              `preprod`: MP_HARVEST_R2_ACCESS_KEY_ID and
+#              MP_HARVEST_R2_SECRET_ACCESS_KEY. The job reads no other
+#              credential: not CLOUDFLARE_API_TOKEN, the deploy token, and
+#              nothing of the `production` environment.
+#   the guard  harvest/publish.py refuses to run unless the bucket it is given
+#              is the pre-prod instance's own (harvest/instances.py), which the
+#              Worker config must bind for pre-prod and must not bind for live.
+#
+# Until the owner has made that token and its two secrets (docs/adr/0011, "The
+# credential"), every run fails in its first job, saying which secret is
+# missing, asks the portal nothing and publishes nothing.
+#
+# Started by its schedule, weekly on Saturday at 20:43 UTC (Sunday 02:13 in
+# India), and by hand:
+#
+#   gh workflow run harvest-fund.yml --ref main
+#   gh workflow run harvest-fund.yml --ref main -f rollback_to=20270102T224300Z
+#
+# A schedule runs the file on main, at main's newest commit. Every job refuses
+# any other branch.
+#
+# Four jobs:
+#
+#   ready     The key, before anything is asked of anybody: `harvest/publish.py
+#             --check` passes the guard, finds the secrets and reads the
+#             bucket's manifest with them once. A secret that is missing, or a
+#             key the bucket refuses, ends the run here.
+#   harvest   No secret, no GitHub environment, a token that can read this
+#             repository. harvest/fund.py sends some thousands of POST requests
+#             to mplads.mospi.gov.in: three lists, one request for each state's
+#             seats, one for each seat's member rows, and for each member row
+#             its tiles, its charts and its works. One at a time and 1.5 s
+#             apart, under the client string of harvest/config.json
+#             (harvest/politefetch.py). No answer, 408, 429 or 5xx is retried 3
+#             times, 30, 60 and 120 s apart or later if the host asks; a refusal
+#             (403, 404, any other status) is not retried; five failed requests
+#             in a row end the asking for this run. It builds one document for
+#             each seat, passes each through the provenance gate
+#             (harvest/validate.py) against the answers it was built from, and
+#             hands them on as an artifact. A seat whose document cannot be
+#             built does not stop another's.
+#   publish   harvest/publish.py checks every seat's document against the
+#             index, compares each with the published one and writes only the
+#             seats that changed: each under a name of its own, read back and
+#             compared, then the index that names them, then the manifest,
+#             last. Nothing new writes nothing. A seat whose record could not be
+#             built, or shrank as a record does not, keeps what is published
+#             for it, and the job fails after publishing the rest. When more
+#             than eleven seats failed or are held, nothing of the run is
+#             published. With `rollback_to` it fetches nothing and puts back
+#             the fund index a kept manifest names, and leaves every other
+#             document of the manifest as it is. A manifest kept from before
+#             the fund was first published names none: the fund entry is then
+#             taken out of the manifest.
+#   record    Runs whatever happened. harvest/record.py writes the check record
+#             of a publish to the branch `harvest-log`, and opens, adds to or
+#             closes the one alert issue of this Harvester. Its token can write
+#             this repository's contents and issues and nothing else; it holds
+#             no Cloudflare secret and reads no bucket. Its script runs also
+#             when the reports could not be downloaded: the job is then red and
+#             the alert is still handled.
+#
+# The logs are public, and the scripts print what happened without a figure
+# measured from the data and without a seat. Those are in the report each job
+# writes, which reaches `record` as an artifact and never through an output or
+# an `env:` value: GitHub prints a step's environment in its log. What an action
+# prints by itself is outside that (docs/adr/0011, decision 2).
+#
+# `ready` and `publish` run in the GitHub environment `preprod`, with
+# `deployment: false`: the environment's secrets, and no deployment record.
+# The release gate reads GitHub's newest `preprod` deployment record of a
+# commit to decide whether it may be released, and only deploy.yml's job may
+# make one (docs/adr/0011 says how to look that this holds).
+#
+# One run at a time. A run in progress is never cancelled; GitHub keeps one
+# waiting run for the group, so of two runs started while a third is running,
+# the earlier is cancelled and only the later one runs. The other Harvester
+# has a group of its own: the two can publish in the same minutes, and
+# harvest/publish.py says what it does about that.
+#
+# The harvest job may run for hours: the pass ends itself after 225 minutes
+# (harvest/fund.py, RUN_LIMIT), builds what it reached and fails the seats it
+# did not, before the job's own limit would cancel it with nothing handed on.
+#
+# To stop it: `gh workflow disable harvest-fund.yml`, or revert the commit that
+# added this file. The pre-prod pages then keep the last records published. To
+# take those away too, roll the fund back to a manifest kept from before it was
+# first published: the pages then show the committed record, or say the seat's
+# record has not been added.
+
+on:
+  schedule:
+    - cron: '43 20 * * 6'
+  workflow_dispatch:
+    inputs:
+      rollback_to:
+        description: 'Leave empty for a normal run. To roll back: the time of a kept manifest, as in its name (20270102T224300Z). Nothing is fetched, and only the fund is put back.'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harvest-fund-preprod
+  cancel-in-progress: false
+
+jobs:
+  ready:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # the environment's secrets and no deployment record: see the header
+    environment:
+      name: preprod
+      deployment: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: The pre-prod bucket's name, from the Worker config
+        run: |
+          python3 backend/worker_config.py preprod | tee -a "$GITHUB_ENV"
+          test "${PIPESTATUS[0]}" = 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: The key is there and reads the pre-prod bucket, before anything is asked of the portal
+        env:
+          MP_HARVEST_R2_ACCESS_KEY_ID: ${{ secrets.MP_HARVEST_R2_ACCESS_KEY_ID }}
+          MP_HARVEST_R2_SECRET_ACCESS_KEY: ${{ secrets.MP_HARVEST_R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python3 harvest/publish.py --instance preprod --bucket "$R2_BUCKET" --check --report "$RUNNER_TEMP/mp/ready-report.json"
+      - name: What happened, for the record job
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ready-report
+          path: ${{ runner.temp }}/mp/ready-report.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  harvest:
+    needs: ready
+    if: ${{ github.ref == 'refs/heads/main' && !inputs.rollback_to }}
+    runs-on: ubuntu-latest
+    # hours, not minutes: see the header. harvest/fund.py ends itself before this does
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: The requests to mplads.mospi.gov.in, one at a time, and one fund document for each seat
+        run: python3 harvest/fund.py --out "$RUNNER_TEMP/mp/documents" --report "$RUNNER_TEMP/mp/harvest-report.json"
+      - name: What happened, for the record job
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: harvest-report
+          path: ${{ runner.temp }}/mp/harvest-report.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mp-documents
+          path: ${{ runner.temp }}/mp/documents
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [ready, harvest]
+    if: ${{ always() && github.ref == 'refs/heads/main' && needs.ready.result == 'success' && (needs.harvest.result == 'success' || inputs.rollback_to) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # the environment's secrets and no deployment record: see the header
+    environment:
+      name: preprod
+      deployment: false
+    env:
+      ROLLBACK_TO: ${{ inputs.rollback_to }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: The pre-prod bucket's name, from the Worker config
+        run: |
+          python3 backend/worker_config.py preprod | tee -a "$GITHUB_ENV"
+          test "${PIPESTATUS[0]}" = 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Refuse a config whose pre-prod environment could touch a live resource
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v9.0.0
+        with:
+          domain: akshayprabhakant.com
+          path: |
+            /elections
+            /work/election-atlas
+      - uses: actions/download-artifact@v8
+        if: ${{ !inputs.rollback_to }}
+        with:
+          name: mp-documents
+          path: ${{ runner.temp }}/mp/documents
+      - name: Publish what changed to the pre-prod bucket, the manifest last
+        env:
+          MP_HARVEST_R2_ACCESS_KEY_ID: ${{ secrets.MP_HARVEST_R2_ACCESS_KEY_ID }}
+          MP_HARVEST_R2_SECRET_ACCESS_KEY: ${{ secrets.MP_HARVEST_R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$ROLLBACK_TO" ]; then
+            python3 harvest/publish.py --instance preprod --bucket "$R2_BUCKET" --rollback-to "$ROLLBACK_TO" --only fund --report "$RUNNER_TEMP/mp/publish-report.json"
+          else
+            python3 harvest/publish.py --instance preprod --bucket "$R2_BUCKET" --documents "$RUNNER_TEMP/mp/documents" --report "$RUNNER_TEMP/mp/publish-report.json"
+          fi
+      - name: What happened, for the record job
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: publish-report
+          path: ${{ runner.temp }}/mp/publish-report.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  record:
+    needs: [ready, harvest, publish]
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The check record goes to the branch `harvest-log` and the alert to one issue.
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: The reports of the jobs before, those that were written
+        uses: actions/download-artifact@v8
+        with:
+          pattern: '*-report'
+          path: ${{ runner.temp }}/mp
+          merge-multiple: true
+      - name: Write the check record, and open, add to or close the alert issue
+        if: ${{ always() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          READY_RESULT: ${{ needs.ready.result }}
+          HARVEST_RESULT: ${{ needs.harvest.result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          ROLLBACK_TO: ${{ inputs.rollback_to }}
+        run: |
+          python3 harvest/record.py --harvester fund --instance preprod \
+            --ready-result "$READY_RESULT" --harvest-result "$HARVEST_RESULT" --publish-result "$PUBLISH_RESULT" \
+            --ready-report "$RUNNER_TEMP/mp/ready-report.json" --harvest-report "$RUNNER_TEMP/mp/harvest-report.json" \
+            --publish-report "$RUNNER_TEMP/mp/publish-report.json" --rollback-to="$ROLLBACK_TO"

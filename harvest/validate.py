@@ -12,8 +12,12 @@ A document passes only if:
   - it has a `source` object, and every source block (`source` and each entry of
     `sources`) names a publisher registered in a country's sources.json
     (harvest/registry.py) and a https URL whose host belongs to that publisher;
+  - a source block may say how its URL was asked, when not by a plain GET:
+    `request` is then {"method": "POST", "body": <the text sent>} and nothing
+    else. Many requests to one address that differ only in their body are then
+    told apart: the cached answer is the one to that URL, method and body;
   - every source block carries a 64-hex `sha256` and a `fetched_at`; the sha256
-    must equal the hash of the cached file that URL was fetched into (always
+    must equal the hash of the cached file that request was fetched into (always
     inside a harvester and with an explicit --cache; without --cache the harvest
     cache is used when it exists, and a source it does not hold, or a missing
     cache, is reported as "sha256 NOT checked" rather than failed);
@@ -43,6 +47,7 @@ PUBLISHER_HOSTS = {pid: tuple(entry["hosts"]) for pid, entry in publishers().ite
 FORBIDDEN = re.compile(r"synthetic|dummy|invented|placeholder|fake|mock", re.I)
 METADATA_KEY = re.compile(r"^_?(note|source|caveat|provenance)", re.I)
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
+REQUEST_METHODS = ("POST",)    # a source asked any other way than a plain GET; the MPLADS portal answers only to POST
 
 
 def host_allowed(publisher: str, url: str) -> bool:
@@ -76,14 +81,25 @@ def check_source(where: str, block, cache, unchecked=None) -> list:
         problems.append(f"{where}.sha256 is missing or not 64 lowercase hex characters")
     if not block.get("fetched_at"):
         problems.append(f"{where}.fetched_at is missing")
+    request = block.get("request")
+    if "request" in block and not request_ok(request):
+        # a request that cannot be read names no cached answer: the sha256 is not looked up under a guess
+        return problems + [f"{where}.request must be {{method: {' or '.join(REQUEST_METHODS)}, body: text}} and nothing else"]
     if cache is not None and url and SHA256.match(sha):
-        cached = cache_path(Path(cache), url)
+        asked = url if request is None else f"{request['method']} {url} with the body named"
+        cached = cache_path(Path(cache), url, request)
         if not cached.exists():
-            missing = f"{where}: no cached copy of {url} to verify sha256 against"
+            missing = f"{where}: no cached copy of {asked} to verify sha256 against"
             (problems if unchecked is None else unchecked).append(missing)
         elif sha256_bytes(cached.read_bytes()) != sha:
-            problems.append(f"{where}.sha256 does not match the cached copy of {url}")
+            problems.append(f"{where}.sha256 does not match the cached copy of {asked}")
     return problems
+
+
+def request_ok(request) -> bool:
+    """Whether a source block's `request` is the one shape the gate reads: a method and the text sent."""
+    return (isinstance(request, dict) and set(request) == {"method", "body"}
+            and request["method"] in REQUEST_METHODS and isinstance(request["body"], str))
 
 
 def scan_metadata(node, path="") -> list:

@@ -32,20 +32,38 @@ export type ParliamentDoc = {
   questions?: Question[];
 };
 
-/* mplads/{S}/{c}.json: the eSAKSHI portal's tiles, charts and works ledger. */
-export type Work = {
-  category?: string;
-  description?: string;
-  agency?: string;
-  recommended_amount?: number;
-  stage?: string;
-  recommended_date?: string;
-};
+/* mplads/{S}/{c}.json, the record committed to the repository for some seats:
+   the eSAKSHI portal's tiles, charts and works ledger. The page shows it while
+   this environment has no published document for the seat. */
 export type MpladsDoc = {
   tiles?: Record<string, unknown[]>;
   charts?: Record<string, Record<string, number | string>>;
   works?: Work[];
 };
+
+/* A seat's fund document, as the fund Harvester publishes it (harvest/fund.py):
+   every member row the eSAKSHI portal has for the seat with anything in this
+   term is an account, with the name the portal gives the row, its tiles as
+   numbers, its charts and its works. */
+export type Work = {
+  id?: number;
+  category?: string;
+  description?: string;
+  agency?: string;
+  recommended_amount?: number | null;
+  stage?: string;
+  recommended_date?: string | null;
+};
+export type FundCount = { works: number; rupees: number };
+export type FundTiles = { allocated: number; expenditure: number; recommended: FundCount; sanctioned: FundCount; completed: FundCount };
+export type FundAccount = {
+  id: number;
+  name: string;                       // the member's name as the portal writes it on the row
+  tiles: FundTiles;
+  charts: Record<string, Record<string, number>>;
+  works: Work[];
+};
+export type FundSeat = { seat: string; term: string; accounts: FundAccount[]; fetchedAt: string };
 
 /* results/ls/detail/2024.json: every candidate in each seat. */
 export type Candidate = { n: string; p: string; v: number };
@@ -390,15 +408,115 @@ export function caveatText(hasRecord: boolean | 'published', hasMplads: boolean,
     'Where a section says “not available yet”, that data has not been added.';
 }
 
-export const MPLADS_MISSING = notAvailable('this member’s MPLADS record', 'the eSAKSHI MPLADS portal');
+export const MPLADS_MISSING = notAvailable('this seat’s MPLADS record', 'the eSAKSHI MPLADS portal');
 export const RECORD_MISSING = notAvailable('this member’s Sansad record', 'the Lok Sabha Secretariat (sansad.in)');
 
-/* ── MPLADS ───────────────────────────────────────────────────────────── */
+/* ── MPLADS ───────────────────────────────────────────────────────────── *
+ * The page reads the manifest, then the fund index the manifest names, then
+ * the one document that index names for the seat (harvest/sets.py). Each step
+ * that is not exactly what the Harvester writes ends the reading: the page then
+ * says the record is not available, and never shows part of one. */
+const FUND_KEY = /^data\/mp\/v1\/fund\.[0-9a-f]{12}\.json$/;
+const SEAT_ID = /^[SU]\d\d_\d{1,3}$/;
+const isCount = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
+const isAmount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/* The fund index a manifest names: its path under the atlas root. null when the
+   manifest names none. */
+export function fundRef(manifest: unknown): { key: string } | null {
+  if (!isObject(manifest) || manifest.schema !== 'mp/v1' || !isObject(manifest.documents)) return null;
+  const entry = manifest.documents.fund;
+  return isObject(entry) && typeof entry.key === 'string' && FUND_KEY.test(entry.key) ? { key: entry.key } : null;
+}
+
+/* The document a fund index names for a seat, by the map's id: its path under
+   the atlas root and how many works it holds. 'absent' when the index has no
+   entry for the seat: no record of it has been published yet. 'unreadable'
+   when the document is no fund index, or its entry does not name a document of
+   that seat. */
+export function fundEntry(index: unknown, uid: string): { key: string; works: number } | 'absent' | 'unreadable' {
+  if (!SEAT_ID.test(uid) || !isObject(index) || index.schema !== 'mp/v1' || index.kind !== 'fund' || index.provenance !== 'published') return 'unreadable';
+  if (!isObject(index.data) || !isObject(index.data.seats)) return 'unreadable';
+  if (!Object.hasOwn(index.data.seats, uid)) return 'absent';
+  const entry = index.data.seats[uid];
+  if (!isObject(entry) || typeof entry.key !== 'string' || !isCount(entry.works)) return 'unreadable';
+  const named = new RegExp(`^data/mp/v1/fund/${uid}\\.[0-9a-f]{12}\\.json$`);
+  return named.test(entry.key) ? { key: entry.key, works: entry.works } : 'unreadable';
+}
+
+const asCount = (v: unknown): FundCount | null => (isObject(v) && isCount(v.works) && isAmount(v.rupees) ? { works: v.works, rupees: v.rupees } : null);
+function asAccount(v: unknown): FundAccount | null {
+  if (!isObject(v) || !Number.isInteger(v.id) || !isText(v.name) || !isObject(v.tiles) || !isObject(v.charts) || !Array.isArray(v.works)) return null;
+  const t = v.tiles;
+  const [recommended, sanctioned, completed] = [asCount(t.recommended), asCount(t.sanctioned), asCount(t.completed)];
+  if (!isAmount(t.allocated) || !isAmount(t.expenditure) || !recommended || !sanctioned || !completed) return null;
+  const charts: FundAccount['charts'] = {};
+  for (const [title, figures] of Object.entries(v.charts)) {
+    if (!isObject(figures) || !Object.values(figures).every(isAmount)) return null;
+    charts[title] = figures as Record<string, number>;
+  }
+  if (!v.works.every(isObject)) return null;
+  return { id: v.id as number, name: v.name, tiles: { allocated: t.allocated, expenditure: t.expenditure, recommended, sanctioned, completed },
+    charts, works: v.works as Work[] };
+}
+
+/* A document as the fund document of the seat `uid`, or null when it is not
+   one: another seat's, another kind's, or one with an account that is not in
+   the shape the Harvester writes. No account at all is a document: the portal
+   has no record for the seat in this term. */
+export function asFundSeat(doc: unknown, uid: string): FundSeat | null {
+  if (!isObject(doc) || doc.schema !== 'mp/v1' || doc.kind !== 'fund-seat' || doc.provenance !== 'published') return null;
+  const data = doc.data;
+  if (!isObject(data) || data.seat !== uid || !Array.isArray(data.accounts)) return null;
+  const accounts = data.accounts.map(asAccount);
+  if (accounts.some(a => a === null)) return null;
+  const fetchedAt = isObject(doc.source) && typeof doc.source.fetched_at === 'string' ? doc.source.fetched_at : '';
+  return { seat: uid, term: isText(data.term) ? data.term : '', accounts: accounts as FundAccount[], fetchedAt };
+}
+
+/* What the fund section says when it shows no record, and why. */
+export const NO_FUND_RECORD = 'No fund record on the portal for this term.';
+export const FUND_UNREAD = 'This seat’s MPLADS record could not be read right now. Reload the page to try again.';
+export const FUND_PORTAL = 'the eSAKSHI MPLADS portal';
+
+/* Whether two names are one person's, for the wording only: the same words, in
+   any order, once titles and anything in brackets are dropped. Nothing looser:
+   a member is never matched by likeness of spelling, and never because one name
+   holds every word of the other, since a member who follows a parent into a seat
+   can carry the parent's whole name inside their own. Two names that fail this
+   are both printed, which is true whoever they are. */
+const TITLES = new Set(['shri', 'smt', 'dr', 'prof', 'ms', 'mr', 'mrs', 'km', 'kumari', 'adv', 'advocate', 'sri', 'thiru', 'selvi', 'sardar', 'capt', 'col', 'justice']);
+const nameWords = (name: string): string[] =>
+  [...new Set(String(name).replace(/\([^)]*\)?/g, ' ').toLowerCase().split(/[^a-z]+/).filter(w => w && !TITLES.has(w)))];
+export function sameName(a: string, b: string): boolean {
+  const [x, y] = [nameWords(a), nameWords(b)];
+  return x.length > 0 && x.length === y.length && x.every(w => y.includes(w));
+}
+
+/* Whose record an account is, in the page's words. The portal's name is always
+   printed as the portal writes it; the roster only chooses the words around it.
+   When the two names are not the same words the page says both and does not say
+   that they are two people: two publishers can spell one member two ways. */
+export function accountLabel(account: { name: string }, holder: SeatHolder | null): string {
+  const of = `Fund record of ${account.name}`;
+  if (!holder) return `${of}, as ${FUND_PORTAL} names the member.`;
+  if (!holder.sitting) return `${of}, as ${FUND_PORTAL} names the member. The seat has no sitting member, per ${MEMBER_LIST}.`;
+  if (sameName(account.name, holder.sitting.name)) return `${of}, the sitting member.`;
+  return `${of}, as ${FUND_PORTAL} names the member. The sitting member, per ${MEMBER_LIST}, is ${holder.sitting.name}.`;
+}
+
+/* The account the page opens on: the sitting member's when one is, else the first. */
+export function openingAccount(accounts: readonly { name: string }[], holder: SeatHolder | null): number {
+  const sitting = holder?.sitting?.name;
+  const at = sitting ? accounts.findIndex(a => sameName(a.name, sitting)) : -1;
+  return at < 0 ? 0 : at;
+}
+
 export const cr = (v: number): string => '₹' + (v / 1e7).toFixed(2) + ' Cr';
 const clampPct = (pct: number): number => Math.max(0, Math.min(100, Number.isFinite(pct) ? pct : 0));
 
-/* A portal tile is [count?, rupees, "x.xx Crore"]: a count only when it has
-   three entries; the crore string is always last. */
+/* A portal tile as the committed file holds it, [count?, rupees, "x.xx Crore"]:
+   a count only when it has three entries; the crore string is always last. */
 export function tile(doc: MpladsDoc, key: string): { count: string | null; rupees: number | null; crore: string } {
   const a = doc.tiles?.[key] ?? [];
   const rupees = a.length >= 2 ? parseFloat(String(a[a.length - 2]).replace(/,/g, '')) : NaN;
@@ -418,7 +536,34 @@ export type Fund = {
   panels: { k: string; rows: BarRow[] }[];
 };
 
-export function fundModel(doc: MpladsDoc): Fund {
+const CATEGORY_CHART = 'Work Category wise Development Work Recommendation';
+
+/* The categories the portal's chart gives money to, under the portal's own
+   names; when it gives none any, the first, at nought. */
+const categoryRows = (cat: Record<string, number> | undefined): [string, number][] => {
+  const all = Object.entries(cat ?? {});
+  const spent = all.filter(([, value]) => value > 0);
+  return spent.length ? spent : all.slice(0, 1);
+};
+
+export function fundModel(account: FundAccount): Fund {
+  const { allocated, expenditure, recommended: rec, sanctioned: sanc, completed: comp } = account.tiles;
+  const steps: FundStep[] = [
+    { k: 'Allocated limit', v: cr(allocated) },
+    { k: 'Recommended', v: String(rec.works), s: cr(rec.rupees) },
+    { k: 'Sanctioned', v: String(sanc.works), s: cr(sanc.rupees) },
+    { k: 'Completed', v: String(comp.works), s: cr(comp.rupees) },
+    { k: 'Expenditure', v: cr(expenditure) },
+  ];
+  const gauges: Gauge[] = [
+    { id: 'fun', pct: clampPct(allocated ? 100 * expenditure / allocated : 0), cap: 'Fund utilised', sub: `${cr(expenditure)} of ${cr(allocated)}` },
+    { id: 'work', pct: clampPct(rec.works ? 100 * comp.works / rec.works : 0), cap: 'Works completed', sub: `${comp.works} of ${rec.works}` },
+  ];
+  return { steps, gauges, panels: fundPanels(account.charts, rec.rupees, categoryRows(account.charts[CATEGORY_CHART])) };
+}
+
+/* The committed record, in the portal's own crore strings. */
+export function committedFundModel(doc: MpladsDoc): Fund {
   const allocated = tile(doc, 'Allocated Limit for Hon\'ble MPs').crore;
   const expen = tile(doc, 'Expenditure on Completed and On-going Works as on Date').crore;
   const rec = tile(doc, 'Works Recommended');
@@ -435,30 +580,28 @@ export function fundModel(doc: MpladsDoc): Fund {
     { id: 'fun', pct: clampPct(100 * (parseFloat(expen) / parseFloat(allocated))), cap: 'Fund utilised', sub: `${expen} of ${allocated}` },
     { id: 'work', pct: clampPct(100 * (parseFloat(comp.count || '0') / parseFloat(rec.count || '1'))), cap: 'Works completed', sub: `${comp.count ?? ''} of ${rec.count ?? ''}` },
   ];
+  const charts = doc.charts ?? {};
+  const normal: [string, number][] = [['Normal / others', Number(charts[CATEGORY_CHART]?.['Normal and Others']) || 0]];
+  return { steps, gauges, panels: fundPanels(charts, rec.rupees, normal) };
+}
 
-  /* Each bar is its amount's share of the total recommended (the Works
-     Recommended tile, in rupees). Without that total no bar is drawn. */
-  const ch = doc.charts ?? {};
+/* Each bar is its amount's share of the total recommended (the Works
+   Recommended tile, in rupees). Without that total no bar is drawn. */
+function fundPanels(ch: Record<string, Record<string, number | string>>, total: number | null, categories: [string, number][]): Fund['panels'] {
   const num = (o: Record<string, number | string> | undefined, k: string): number => Number(o?.[k]) || 0;
   const loc = ch['Location wise Development Work Recommendation'];
   const st = ch['Development Work Recommendation Status'];
-  const cat = ch['Work Category wise Development Work Recommendation'];
-  const total = rec.rupees;
   const row = (label: string, value: number, cls: BarRow['cls'] = ''): BarRow =>
     ({ label, value, pct: total ? clampPct(100 * value / total) : 0, cls });
-  return {
-    steps,
-    gauges,
-    panels: [
-      { k: 'Location', rows: [row('🏙️ Urban', num(loc, 'Urban')), row('🌾 Rural', num(loc, 'Rural'))] },
-      { k: 'Status', rows: [
-        row('⏳ Unsanctioned', num(st, 'Unsanctioned')),
-        row('🚧 On going', num(st, 'On Going'), 'mid'),
-        row('✅ Completed', num(st, 'Completed'), 'lo'),
-      ] },
-      { k: 'Category', rows: [row('Normal / others', num(cat, 'Normal and Others'))] },
-    ],
-  };
+  return [
+    { k: 'Location', rows: [row('🏙️ Urban', num(loc, 'Urban')), row('🌾 Rural', num(loc, 'Rural'))] },
+    { k: 'Status', rows: [
+      row('⏳ Unsanctioned', num(st, 'Unsanctioned')),
+      row('🚧 On going', num(st, 'On Going'), 'mid'),
+      row('✅ Completed', num(st, 'Completed'), 'lo'),
+    ] },
+    { k: 'Category', rows: categories.map(([label, value]) => row(label, value)) },
+  ];
 }
 
 /* ── works ledger ─────────────────────────────────────────────────────── */

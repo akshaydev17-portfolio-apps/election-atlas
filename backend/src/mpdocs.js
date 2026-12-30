@@ -17,6 +17,11 @@
 //     name, the seat's id on the map and a part (`questions/S19_11.past`):
 //     harvest/mpdocs.py, KIND.
 //
+//   /elections/india/data/mp/v1/fund/<seat id>.<12 hex>.json
+//     One seat's part of a record that is kept seat by seat (harvest/sets.py):
+//     the fund record. The document of the kind `fund` that the manifest names
+//     is the index of these. Named and cached as a document is.
+//
 // The key in the bucket is the path relative to the atlas root, the rule the
 // bill PDFs follow (index.js, r2Key). Nothing else under data/mp/ is served:
 // any other path is 404 without the bucket being asked, the manifests kept for

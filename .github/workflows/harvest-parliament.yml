@@ -11,8 +11,9 @@ name: Harvest Parliament (pre-prod)
 #   the key    The job publishes with an R2 token that can read and write the
 #              objects of the bucket election-atlas-docs-preprod and can do
 #              nothing else in the account. It is kept in two secrets of the
-#              GitHub environment `preprod` that only this workflow names:
-#              MP_HARVEST_R2_ACCESS_KEY_ID and MP_HARVEST_R2_SECRET_ACCESS_KEY.
+#              GitHub environment `preprod` that only this workflow and
+#              harvest-fund.yml name: MP_HARVEST_R2_ACCESS_KEY_ID and
+#              MP_HARVEST_R2_SECRET_ACCESS_KEY.
 #              The job reads no other credential: not CLOUDFLARE_API_TOKEN, the
 #              deploy token, and nothing of the `production` environment.
 #   the guard  harvest/publish.py refuses to run unless the bucket it is given

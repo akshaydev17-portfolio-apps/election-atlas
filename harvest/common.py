@@ -14,6 +14,7 @@ Fetches use curl, because this machine's Python SSL bundle is broken (see
 countries/IN/harvest/README.md). A country's harvesters import this module as `harvest.common`
 with the repository root on sys.path.
 """
+import codecs
 import datetime as dt
 import hashlib
 import io
@@ -40,14 +41,33 @@ class SourceShapeError(RuntimeError):
     """The source did not look the way the harvester expects. Never guess past it."""
 
 
+codecs.register_error('latin-1-bytes', lambda error: (error.object[error.start:error.end].decode('latin-1'), error.end))
+
+
+def portal_text(body):
+    """An MPLADS portal answer as text: UTF-8, and Latin-1 for the bytes that are not (the lone 0xA0 before an amount)."""
+    return body.decode('utf-8', 'latin-1-bytes')
+
+
 def sha256_bytes(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
 
 
-def cache_path(cache: Path, url: str) -> Path:
-    """One file per URL, named by the URL's hash plus a readable tail."""
+def request_key(url: str, request=None) -> str:
+    """What names one request: its URL, and for a request with a body (a source block's
+    `request`: {"method": "POST", "body": "..."}) the method and the body too. Many
+    requests to one address that differ only in what they send are then many requests."""
+    if not request:
+        return url
+    return f"{url}\n{request['method']}\n{request['body']}"
+
+
+def cache_path(cache: Path, url: str, request=None) -> Path:
+    """One file per request, named by the hash of request_key() plus a readable tail of the URL.
+
+    Without `request` that is one file per URL, as it has always been."""
     tail = re.sub(r"[^A-Za-z0-9._-]+", "_", url.rstrip("/").split("/")[-1])[-80:] or "index"
-    return Path(cache) / f"{sha256_bytes(url.encode())[:16]}-{tail}"
+    return Path(cache) / f"{sha256_bytes(request_key(url, request).encode())[:16]}-{tail}"
 
 
 def fetch(url: str, cache: Path, refresh: bool = False, min_bytes: int = 1,
