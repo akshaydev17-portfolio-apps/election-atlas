@@ -42,6 +42,10 @@ subject is a fixed set of sentences in `../boundary-licence-statements.json`.
 
 - It asks Esri India's layer once a state through `harvest/politefetch.py` (one
   request at a time, a gap, the atlas's client string), and sends no credential.
+  `politefetch.py` asks an outside host only from a caller's own workflow on a GitHub
+  runner, and this harvester has none: a run by hand reads the layer from its cache
+  (`--cache`), and is refused a map that is not there (`docs/adr/0011`, "Who may ask
+  the real host").
 - It stops, writing nothing, on seats not numbered 1 to N once each, an answer cut
   short, a row of another state, a name with a control character in it, or a seat
   whose name is not the one the Commission's table gives that number. A spelling

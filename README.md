@@ -519,12 +519,12 @@ on every pull request.
 Who sits for a Lok Sabha seat changes between elections: a member dies or resigns, a by-election
 seats another. The MP page's header is therefore read from the Lok Sabha's own member list
 (sansad.in), which a scheduled Harvester checks once a day, and not from the 2024 result. ADR
-0010 records the decisions and what is still unproven.
+0011 records the decisions and what is still unproven.
 
 **Only pre-prod has this job.** `harvest-parliament.yml` writes pre-prod's bucket
 (`election-atlas-docs-preprod`) and nothing else; no workflow, input or flag makes it write the
 live one. The live site has no manifest, so its MP pages show what they showed before: the 2024
-winner. ADR 0010 says how the live instance is to be added when the owner promotes the job.
+winner. ADR 0011 says how the live instance is to be added when the owner promotes the job.
 
 **Two locks keep it to pre-prod: its key, and a guard in the code.**
 
@@ -615,7 +615,7 @@ and the fixed thresholds (the floor of 500, the three days). The measured counts
 ids of the seats that changed and the names of seats that could not be paired are in the report
 each job writes, which reaches the `record` job as an artifact. A person reads them in the check
 record on the branch `harvest-log` and in the alert issue. What an action prints by itself is
-outside this: the artifact upload prints the size of the zip it uploads (ADR 0010, decision 2).
+outside this: the artifact upload prints the size of the zip it uploads (ADR 0011, decision 2).
 
 **When only the sessions document cannot be built.** The roster takes one thing from the session
 list, the Lok Sabha's number. If that is there but the sessions are not what they were (a sitting

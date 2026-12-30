@@ -1,4 +1,4 @@
-# 10. The MP page names the sitting member from a daily check of the Lok Sabha's member list, published to pre-prod only
+# 11. The MP page names the sitting member from a daily check of the Lok Sabha's member list, published to pre-prod only
 
 Status: Accepted when this change merges. Supersedes what three records say of the whole
 repository, which stay as they were written:
@@ -322,6 +322,11 @@ runner) and by nothing else; a laptop, a test or a validation step gets a refusa
   scheduled run and one started by hand have both. It also says a workflow cannot overwrite them.
 - The older fetch scripts in `countries/IN/harvest/` do not go through `politefetch.py`, so this
   guard does not reach them. No workflow runs them, and this change leaves them as they are.
+- `countries/IN/harvest/harvest-ac-boundaries.py` (ADR 0010) does go through it, for the
+  current assembly maps, and is run by hand with no workflow of its own. The rule holds for every
+  host, so its request for a map that is not in its cache is now refused. The maps it made are
+  committed and unchanged. Fetching one again needs a workflow that runs it on a runner; none is
+  built here.
 
 ## Consequences
 
