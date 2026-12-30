@@ -414,12 +414,15 @@ class TwoHarvestersOneManifest(Weeks):
         self.portal.drop_works('S91_1')
         self.publish(7)
         before = self.bucket.manifest()
-        self.assertEqual(list(before['held']), ['fund'])
+        self.assertIn('fund', before['held'])
         status, report, said = self.publish(8, argv=['--rollback-to', kept.strftime('%Y%m%dT%H%M%SZ'),
                                                      '--only', 'roster', '--only', 'seats', '--only', 'sessions'])
         self.assertEqual(status, 0, said)
         now = self.bucket.manifest()
-        self.assertEqual((now['documents'], now['held']), ({**roster, 'fund': before['documents']['fund']}, before['held']))
+        three = ('roster', 'seats', 'sessions')
+        self.assertEqual((now['documents'], now['held']),
+                         ({**before['documents'], **{kind: roster[kind] for kind in three}}, {kind: held for kind, held in before['held'].items() if kind not in three}))
+        self.assertEqual(now['documents']['fund'], before['documents']['fund'])
 
     def test_what_another_harvester_published_while_this_one_was_writing_is_kept(self):
         self.publish(0)

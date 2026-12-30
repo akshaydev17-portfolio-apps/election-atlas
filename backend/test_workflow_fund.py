@@ -5,7 +5,9 @@
 The class here is TheParliamentHarvestWritesPreProdOnly (backend/test_workflows.py) read against the
 other file: every test of it runs again on harvest-fund.yml, and the few that name what differs (the
 schedule, the script that asks, the Harvester's name, the rollback, the time a pass may take) are
-written again below. So the fund's workflow can write pre-prod's bucket and nothing else for the same
+written again below. The first Harvester has since gained what the fund's has no use for (a full
+pass on request, a rollback of one of two sets, the published manifest handed to the harvest job),
+and the tests of those are written again, or left out, here. So the fund's workflow can write pre-prod's bucket and nothing else for the same
 reasons the first one can: the bucket's name comes from the Worker config for the literal word
 `preprod`, the key is the Harvester's own and only two steps hold it, the job that asks the source
 holds no secret, nothing in the file names the live environment, and no job leaves a pre-prod
@@ -36,13 +38,45 @@ class TheFundHarvestWritesPreProdOnly(base.TheParliamentHarvestWritesPreProdOnly
     NAME = base.FUND
     CHECKS = 'The key is there and reads the pre-prod bucket, before anything is asked of the portal'
 
-    def test_a_daily_schedule_and_a_person_start_it_and_the_only_thing_to_fill_in_is_a_rollback(self):
+    # the fund's pass is always whole and reads nothing that is published: it has no `full` input and no published manifest
+    test_the_harvest_step_asks_for_a_full_pass_only_when_a_person_ticked_it = None
+    test_the_published_manifest_reaches_the_harvest_as_the_file_the_key_check_wrote = None
+
+    def test_a_daily_schedule_and_a_person_start_it_and_the_only_things_to_fill_in_are_a_rollback_and_a_full_pass(self):
         """Weekly here: Saturday 20:43 UTC, away from the start of an hour and from the daily check at 21:17."""
         started_by = triggers(self.NAME)
         self.assertEqual(sorted(started_by), ['schedule', 'workflow_dispatch'])
         self.assertEqual(started_by['schedule'], [{'cron': '43 20 * * 6'}])
         self.assertEqual(started_by['workflow_dispatch'], {'inputs': {'rollback_to': {
             'description': started_by['workflow_dispatch']['inputs']['rollback_to']['description'], 'required': False, 'type': 'string', 'default': ''}}})
+
+    def test_no_script_has_an_expression_written_into_it(self):
+        for job_name, _, step in steps(self.NAME):
+            with self.subTest(job=job_name, step=step.get('name')):
+                self.assertNotIn('${{', step.get('run', ''), 'an input or an output reaches a script through its environment, never as its text')
+        self.assertEqual(jobs(self.NAME)['publish']['env'], {'ROLLBACK_TO': '${{ inputs.rollback_to }}'})
+
+    def test_nothing_in_the_file_names_the_live_environment_or_anything_of_it(self):
+        doc = workflow(self.NAME)
+        self.assertEqual([value for value in base.values(doc) if 'production' in value], [])
+        self.assertEqual({job_name: job['environment'] for job_name, job in doc['jobs'].items() if 'environment' in job},
+                         {'ready': {'name': 'preprod', 'deployment': False}, 'publish': {'name': 'preprod', 'deployment': False}})
+        self.assertEqual([value for value in base.values(doc) if 'inputs.' in value and 'inputs.rollback_to' not in value], [])
+        self.assertEqual([value for value in base.values(doc) if 'vars.' in value], [], 'no repository or environment variable decides anything')
+        self.assertNotIn('env', doc)
+
+    def test_only_the_built_documents_the_published_manifest_and_the_reports_leave_the_jobs(self):
+        """The built documents and the reports: this Harvester hands on no published manifest."""
+        uploads = [(job_name, step) for job_name, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/upload-artifact@')]
+        (documents,) = [(job_name, step) for job_name, step in uploads if step['with']['name'] == 'mp-documents']
+        self.assertEqual(documents[0], 'harvest')
+        self.assertEqual(documents[1]['with'], {'name': 'mp-documents', 'path': '${{ runner.temp }}/mp/documents', 'if-no-files-found': 'error', 'retention-days': 7})
+        self.assertNotIn('if', documents[1], 'no document is handed on from a harvest that failed')
+        self.assertEqual([(job_name, step['with']['name']) for job_name, step in uploads],
+                         [('ready', 'ready-report'), ('harvest', 'harvest-report'), ('harvest', 'mp-documents'), ('publish', 'publish-report')])
+        downloads = [(job_name, step['with']) for job_name, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/download-artifact@')]
+        self.assertEqual(downloads, [('publish', {'name': 'mp-documents', 'path': '${{ runner.temp }}/mp/documents'}),
+                                     ('record', {'pattern': '*-report', 'path': '${{ runner.temp }}/mp', 'merge-multiple': True})])
 
     def test_the_job_that_asks_sansad_holds_no_secret_and_can_only_read_the_repository(self):
         """The job that asks the portal: harvest/fund.py, in this job and in no other job of any workflow."""
@@ -107,28 +141,31 @@ class TheFundHarvestWritesPreProdOnly(base.TheParliamentHarvestWritesPreProdOnly
                 self.assertNotIn('continue-on-error', step)
 
     def test_it_differs_from_the_first_harvesters_file_only_in_what_is_its_own(self):
-        """Step for step the two files are one, but for the script that asks, the name of the Harvester, the kinds each
-        rollback names, two step names and two time limits. A rule added to one and not the other shows here."""
+        """Job for job and step for step the two files are one, once what only the first Harvester has is set aside: the
+        hand-over of the published manifest, `full` and `rollback_of`. The scripts that ask and publish have tests of
+        their own above; every other script is the same but for the Harvester's name. A rule added to one and not the
+        other shows here."""
         def shape(name):
             found = {}
             for job_name, job in jobs(name).items():
-                found[job_name] = {key: value for key, value in job.items() if key not in ('steps', 'timeout-minutes')}
-                found[job_name]['steps'] = [{key: value for key, value in step.items() if key not in ('name', 'run')} for step in job['steps']]
+                found[job_name] = {key: value for key, value in job.items() if key not in ('steps', 'timeout-minutes', 'env')}
+                found[job_name]['env'] = {key: value for key, value in job.get('env', {}).items() if key != 'ROLLBACK_OF'}
+                found[job_name]['steps'] = [{key: value for key, value in step.items() if key not in ('name', 'run') and not (key == 'env' and set(value) == {'FULL'})}
+                                            for step in job['steps'] if step.get('with', {}).get('name') != 'mp-published']
             return found
         self.assertEqual(shape(self.NAME), shape(base.HARVEST))
-        own = {'harvest/fund.py': 'harvest/parliament.py', 'fund': 'parliament'}
 
-        def ran(name, renamed):
+        def ran(name):
             found = []
-            for _, _, step in steps(name):
-                if 'run' not in step:
+            for job_name, _, step in steps(name):
+                if 'run' not in step or job_name == 'harvest' or step.get('name') == self.PUBLISHES:
                     continue
                 found.append([])
                 for words in commands(step['run']):
                     words = iter(words)
-                    found[-1].append([renamed.get(word, word) for word in words if word != '--only' or not next(words)])
+                    found[-1].append(['parliament' if word == 'fund' else word for word in words if word != '--published' or not next(words)])
             return found
-        self.assertEqual(ran(self.NAME, own), ran(base.HARVEST, {}))
+        self.assertEqual(ran(self.NAME), ran(base.HARVEST))
 
 
 if __name__ == '__main__':
