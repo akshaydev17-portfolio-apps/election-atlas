@@ -52,12 +52,14 @@ class Registry(unittest.TestCase):
         self.assertIsNotNone(eci['licence_checked'])
 
     def test_every_election_names_a_registered_publisher_and_a_cross_check(self):
-        doc = registry.registries()['IN']
+        docs = registry.registries()
         ids = set(registry.publishers())
-        for e in doc['elections']:
-            self.assertIn(e['publisher'], ids, e['id'])
-            self.assertTrue(e['cross_check'], e['id'])
-            self.assertTrue((REPO / e['harvester']).is_file(), e['harvester'])
+        for doc in docs.values():
+            for e in doc.get('elections') or []:
+                self.assertIn(e['publisher'], ids, e['id'])
+                self.assertTrue(e['cross_check'], e['id'])
+                self.assertTrue((REPO / e['harvester']).is_file(), e['harvester'])
+        doc = docs['IN']
         for c in doc['councils']:
             self.assertTrue(set(c['publishers']) <= ids, c['id'])
             self.assertTrue((REPO / c['harvester']).is_file(), c['harvester'])
@@ -96,7 +98,7 @@ class GatesReadTheRegistry(unittest.TestCase):
         self.assertEqual(validate.validate(record('eci', 'https://old.eci.gov.in/x.xlsx')), [])
 
     def test_validate_refuses_an_unregistered_publisher(self):
-        problems = validate.validate(record('gb-parliament', 'https://electionresults.parliament.uk/x.csv'))
+        problems = validate.validate(record('nobody-registered', 'https://example.org/x.csv'))
         self.assertTrue(any("not on the allow-list" in p for p in problems), problems)
 
     def test_validate_refuses_another_publishers_host(self):

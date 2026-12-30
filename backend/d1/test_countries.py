@@ -16,8 +16,8 @@ migrations, each under its own published source:
     votes and its two leading candidates).
 
 The two countries beside India are here to show that the one query reads a
-country it has never heard of; neither is in the atlas, and their publishers
-exist only in these test databases, not in any countries/<CC>/sources.json. Their
+country it has never heard of; the publishers these fixtures give them exist
+only in these test databases. Their
 rows replace any a migration writes. The one fixture that is not an excerpt is the
 two-ballot house of `add_two_ballots`, whose country code (ZZ) is no country's.
 

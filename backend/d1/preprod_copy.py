@@ -18,8 +18,8 @@ workflow writes them out and backend/test_workflows.py holds the two to the same
 What makes a copy unnecessary. After a green deploy the last step of the job writes one small
 table into the pre-prod database, `atlas_preprod_copy`, that says three things:
 
-  * the pins of the commit it was built from: the data (backend/atlas-source.json's commit and
-    countries/IN/inputs), the migrations (backend/migrations), and the recipe (deploy.yml, this
+  * the pins of the commit it was built from: the data (backend/atlas-source.json's commit,
+    countries/IN/inputs and every countries/<CC>/inputs/manifest.json), the migrations (backend/migrations), and the recipe (deploy.yml, this
     script, backend/d1/ingest.py and what it imports, and the files of preprod/ that the tool's
     copy reads);
   * the state of the live database it was copied from, read before the copy;
@@ -76,6 +76,8 @@ KEYS = COMPARED + ('commit', 'recorded_at')
 
 DATA_PIN = REPO / 'backend' / 'atlas-source.json'
 INPUTS = REPO / 'countries' / 'IN' / 'inputs'
+# the national records a commit names (backend/national_store.py): data too
+MANIFESTS = 'countries/*/inputs/manifest.json'
 MIGRATIONS = REPO / 'backend' / 'migrations'
 # What builds the pre-prod database from a copy: the steps (the tool's version is in them), the
 # import and what it imports, this script, and the two files of preprod/ the tool's own copy
@@ -84,6 +86,7 @@ MIGRATIONS = REPO / 'backend' / 'migrations'
 # to the declaration alone has to reach pre-prod, and it reaches it only through a copy.
 RECIPE = ('.github/workflows/deploy.yml', 'backend/d1/ingest.py', 'backend/d1/preprod_copy.py',
           'harvest/__init__.py', 'harvest/validate.py', 'harvest/common.py', 'harvest/registry.py',
+          'backend/national_store.py', 'backend/d1/ingest_national.py', 'harvest/national_record.py',
           'preprod/contact-columns.json', 'preprod/after-seed.sql')
 RECIPE_GLOBS = ('countries/*/sources.json',)
 
@@ -179,7 +182,8 @@ def pins(root=REPO):
     source = json.loads((root / DATA_PIN.relative_to(REPO)).read_text(encoding='utf-8'))
     pinned = json.dumps([source.get('repository'), source.get('commit'), source.get('path')])
     inputs = root / INPUTS.relative_to(REPO)
-    data = hashlib.sha256((pinned + digest_of(inputs.rglob('*'), root)).encode()).hexdigest()
+    named = set(inputs.rglob('*')) | set(root.glob(MANIFESTS))
+    data = hashlib.sha256((pinned + digest_of(named, root)).encode()).hexdigest()
     recipe = [root / rel for rel in RECIPE] + [path for pattern in RECIPE_GLOBS for path in root.glob(pattern)]
     return {
         'data_pin': data,

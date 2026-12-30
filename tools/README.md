@@ -37,7 +37,7 @@ checks the registry's shape and that both gates read it.
   every source must be in it.
 - `check_provenance.py`: the repository-wide gate CI runs. It fails if anything
   but published data is in `data/`:
-  - every `results/**`, `cabinet/**` and `members/**` file must carry `"provenance": "published"`
+  - every `results/**`, `cabinet/**`, `members/**` and `national/**` file must carry `"provenance": "published"`
     and an https source URL on a registered publisher's host
   - no metadata field (`note*`, `source*`, `_note`, `caveat`, `provenance`)
     may say synthetic, dummy, invented, placeholder, fake or mock

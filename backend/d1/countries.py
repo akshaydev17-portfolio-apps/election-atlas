@@ -31,7 +31,13 @@ one ballot:
     figure and nothing here chooses between them: votesPolled, votes and share
     are null, and votes break no tie in seats. The page builder has no wording
     for a card without votes yet, so it stops on one rather than print a number;
-  * the source is the one the counted rows cite.
+  * the source is the one the counted rows cite;
+  * where the election came in as a national record (a `document` of family
+    'national': backend/d1/ingest_national.py), the record's own header adds what
+    the source's licence asks of a page that shows it: `source.licence` (its name,
+    url and attribution statement), and each headline party's abbreviation as the
+    source prints it (`abbr`; its code in D1 carries the country's ISO code).
+    An election with no such record, India's, gets neither key.
 
 India's card is what the national page derives from the files export.py writes.
 
@@ -156,6 +162,24 @@ def source_of(con, source_id):
     return {'publisher': publisher, 'url': url}
 
 
+def national_head(con, term_id):
+    """The header of the term's national record, or None when it has none."""
+    row = con.execute("SELECT head FROM document WHERE term_id = ? AND family = 'national' ORDER BY path LIMIT 1",
+                      (term_id,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def cite(election, head):
+    """Adds a national record's licence and its parties' printed abbreviations to a card's election."""
+    licence = head.get('licence') or {}
+    if all(licence.get(k) for k in ('name', 'url', 'attribution')):
+        election['source']['licence'] = {k: licence[k] for k in ('name', 'url', 'attribution')}
+    printed = {p['code']: p['abbreviation'] for p in head.get('parties') or [] if p.get('abbreviation')}
+    for t in election['top']:
+        if t['code'] in printed:
+            t['abbr'] = printed[t['code']]
+
+
 def colours_of(con, codes):
     return {code: colour for code, colour in con.execute(
         f'SELECT code, colour FROM party WHERE code IN ({",".join("?" * len(codes))})', sorted(codes))} if codes else {}
@@ -167,10 +191,10 @@ def country(con, code, name, slug):
     for house, system, term_id, year, label in con.execute(ELECTIONS, (code,)):
         counted = result(con, term_id)
         if counted:
-            elections.append((house, system, year, label, counted))
+            elections.append((house, system, year, label, counted, term_id))
     if not elections:
         return None
-    house, system, year, label, (party, total, source_id, winners) = elections[0]
+    house, system, year, label, (party, total, source_id, winners), term_id = elections[0]
     out = {
         'code': code,
         'name': name,
@@ -188,6 +212,9 @@ def country(con, code, name, slug):
     }
     if winners:
         out['seats'] = {'winners': winners, 'colours': colours_of(con, set(winners.values()))}
+    head = national_head(con, term_id)
+    if head:
+        cite(out['election'], head)
     return out
 
 

@@ -186,6 +186,23 @@ jobs:
           cp -R exported/. data/
           python3 -m unittest discover -s tools -p 'test_*.py' -v
           python3 -m unittest discover -s countries/IN/tests -p 'test_*.py' -v
+          python3 -m unittest discover -s countries/GB/tests -p 'test_*.py' -v
+
+      # A national record imported into a copy of the database above: no row,
+      # data file or card that was there may move. Then a second site from that
+      # copy, with the country's page and card, gated and its country list
+      # tested. The record is the committed excerpt (seven constituencies), so
+      # this shows the chain, not an election.
+      - name: A national record over a copy of the import — nothing that was there moves, and its page is built
+        run: |
+          python3 backend/d1/national_proof.py --db d1.sqlite --site dist --work national-proof \
+            --records countries/GB/tests/fixtures/bucket --manifest countries/GB/tests/fixtures/manifest.json --allow-excerpt
+          python3 backend/build_site.py --out dist-national --data-from exported --db national-proof/d1.sqlite \
+            --complete-against atlas-source/work/election-atlas/data --national-manifest countries/GB/tests/fixtures/manifest.json
+          for data in dist-national/elections/*/data; do
+            python3 tools/check_provenance.py "$data" --db national-proof/d1.sqlite
+          done
+          cd frontend && LANDING_DIST="$GITHUB_WORKSPACE/dist-national" npm run test:landing && npm run test:country
 
       # The /elections page: pagination and its address, the search index, the
       # card, the builder's refusals, the pictures, and the built list itself

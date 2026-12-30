@@ -1,0 +1,48 @@
+{
+ "schema": 1,
+ "country": "GB",
+ "name": "United Kingdom",
+ "slug": "united-kingdom",
+ "note": "The United Kingdom's source registry. `publishers` is read by the provenance gate exactly as India's is (harvest/validate.py, tools/check_provenance.py) and mirrored into D1 by backend/migrations/0004_publishers_gb.sql, which also writes the country row (`name` and `slug` above). `elections` names, per election, the official file its harvester reads and each second official table it is cross-checked against before anything is written; the harvester reads those URLs from here. The normalized record of each election is stored in R2 and named, with its sha256, in countries/GB/inputs/manifest.json.",
+ "publishers": [
+  {
+   "id": "gb-parliament",
+   "name": "UK Parliament (House of Commons Library)",
+   "hosts": ["electionresults.parliament.uk"],
+   "licence": "open-parliament-licence-v3.0",
+   "licence_url": "https://www.parliament.uk/site-information/copyright-parliament/open-parliament-licence/",
+   "licence_checked": "2026-12-28",
+   "licence_name": "Open Parliament Licence v3.0",
+   "attribution": "Contains Parliamentary information licensed under the Open Parliament Licence v3.0.",
+   "licence_note": "The footer of every page of electionresults.parliament.uk reads: \"© House of Commons 2026. Re-use our content freely and flexibly with only a few conditions under the Open Parliament Licence.\", linking licence_url. The licence text, read on 2026-12-28 (version 3.0), grants \"a worldwide, royalty-free, perpetual, non-exclusive licence\" to \"copy, publish, distribute and transmit the information\", \"adapt the information\" and \"exploit the information commercially and non-commercially\", on one condition: \"acknowledge the source of the information in your product or application by including the following attribution statement and, where possible, provide a link to this licence: Contains Parliamentary information licensed under the Open Parliament Licence v3.0.\" It \"does not cover the use of: personal data in the information\", and it grants no right to suggest official status or endorsement. www.parliament.uk answers curl and headless Chrome with a Cloudflare challenge (HTTP 403), so the licence text was read in a visible browser; electionresults.parliament.uk itself answers curl."
+  }
+ ],
+ "elections": [
+  {
+   "id": "commons-2024",
+   "name": "House of Commons general election, 4 July 2024",
+   "house": "GB:commons",
+   "year": 2024,
+   "publisher": "gb-parliament",
+   "harvester": "countries/GB/harvest/commons.py",
+   "writes": ["national/GB/commons/2024.json"],
+   "status": "certified",
+   "status_note": "The United Kingdom has no certification step after the count: each constituency's returning officer declares its result, and that declaration is the legal result. This file is the House of Commons Library's verified compilation of those declarations (electionresults.parliament.uk/meta/verification: each result is checked against the returning officer's published result notice, by two teams). The site's page named uncertified-candidacies lists the candidates no party nominated; it says nothing about the count.",
+   "source": "Candidate-level results of the general election: one row per candidacy, with each constituency's electorate, valid and invalid votes, and each candidate's party, votes and result position.",
+   "source_url": "https://electionresults.parliament.uk/general-elections/6/candidacies.csv",
+   "second_tables": [
+    {
+     "check": "seats-by-party",
+     "url": "https://electionresults.parliament.uk/general-elections/6/political-parties.csv",
+     "compares": "For every party the table lists: constituencies won, votes and constituencies contested, against the same three figures rebuilt from the candidacies. The table lists registered parties only (\"This list does not include candidates standing as independents or the candidate standing as House of Commons Speaker\"), so it accounts for the seats parties won and not for the seats of independents or the Speaker."
+    },
+    {
+     "check": "seat-winners",
+     "url": "https://electionresults.parliament.uk/general-elections/6/majority.csv",
+     "compares": "For every constituency: the winning candidate, the winner's party (or that the winner stood as an independent or as the Speaker), the majority and the valid vote count, against the same figures rebuilt from the candidacies. One row per constituency, so it accounts for every seat."
+    }
+   ],
+   "cross_check": "Both second tables must agree with the candidacies in every figure compared, or the harvester stops and writes nothing: the party table (political-parties.csv) on each party's seats, votes and constituencies contested, and the winners table (majority.csv) on each constituency's winner, party, majority and valid votes."
+  }
+ ]
+}

@@ -98,6 +98,11 @@ name: Deploy
 #     imports nothing and goes on, and a commit that changes the content of a
 #     document already imported is not supported (step 8 fails it). The step
 #     says "documents imported: yes" or "none needed" and prints no count.
+#     Then preprod only, the national records (countries/<CC>/inputs/manifest.json)
+#     the twin lacks, from the pre-prod bucket (put there first when it has
+#     none), in one `wrangler d1 execute --file`. A record that cannot be
+#     brought is a warning, and step 14 then records nothing. A release imports
+#     no national record (docs/adr/0015).
 #  8. Exports this environment's database, refuses to go on unless the data
 #     files written from it are what the pinned github.io commit committed,
 #     builds the frontend, assembles the site, and runs the provenance gate over
@@ -175,7 +180,7 @@ name: Deploy
 # commit runs today's steps over that commit's files.
 #
 # What a run may write, and nothing else: preprod, the twin (steps 5c, 6, 7
-# and 14); production, the live database (steps 6 and 7, after the gate). A
+# and 14) and, for a national record it lacks, the pre-prod bucket; production, the live database (steps 6 and 7, after the gate). A
 # pre-prod run that needs no copy writes nothing at all. If a release
 # fails after step 7, the live database is ahead of the live Worker until the
 # release is run again: no page changes, because the Worker reads no database
@@ -611,6 +616,64 @@ jobs:
           echo "documents imported: yes (into $D1_DATABASE)"
           echo "imported=yes" >> "$GITHUB_OUTPUT"
 
+      # Pre-prod only: the national records the commit's manifests name
+      # (countries/<CC>/inputs/manifest.json, one election of one country each)
+      # that the twin does not hold, so a merge alone shows them on pre-prod. A
+      # release does not run this step, so nothing here reaches the live
+      # database or bucket (docs/adr/0015).
+      #
+      # 1. backend/national_store.py brings each missing record from the
+      #    pre-prod bucket. One the bucket lacks is rebuilt from its official
+      #    files, which must be the very bytes the manifest names, and put
+      #    there first. It asks only for what the paths the step above listed
+      #    do not include, so with nothing missing it reaches no bucket and no
+      #    official host.
+      # 2. backend/d1/ingest_national.py checks each record against its
+      #    manifest entry and both gates and writes its SQL.
+      # 3. The restore point, then one `wrangler d1 execute --file`.
+      #
+      # A record that cannot be brought (its official host does not answer, or
+      # serves other bytes than the manifest names) is a warning, not a failure:
+      # another publisher's site must not stop pre-prod, and with it every
+      # release. Nothing is imported then, the deploy goes on without that
+      # country, and the last step records nothing (`complete` is no), so the
+      # next deploy copies the live database and tries again.
+      - name: Import the national records the pre-prod database lacks (preprod)
+        id: national
+        if: inputs.environment == 'preprod'
+        working-directory: backend
+        run: |
+          set -o pipefail
+          work="$RUNNER_TEMP/atlas-national"
+          mkdir -p "$work"
+          present="$RUNNER_TEMP/atlas-import/present.txt"
+          if ! python3 national_store.py --records "$work/records" --bucket "$R2_BUCKET" --remote --skip-present "$present"; then
+            echo "::warning title=National records not imported::a national record could not be brought from $R2_BUCKET or rebuilt from its official files (above). Nothing was imported, and pre-prod is deployed without it."
+            echo "complete=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! python3 d1/ingest_national.py --records "$work/records" --skip-present "$present" --out "$work/national.sql" \
+                 > "$work/plan.txt" 2> "$work/refused.txt"; then
+            cat "$work/refused.txt"
+            echo "::error title=Nothing imported::backend/d1/ingest_national.py refused a national record (above). No SQL was written and the database was not touched."
+            exit 1
+          fi
+          if ! grep -q '^INSERT INTO document ' "$work/national.sql"; then
+            echo "national records imported: none needed ($D1_DATABASE holds every record a manifest names)"
+            exit 0
+          fi
+          # shellcheck disable=SC2086
+          $WRANGLER d1 time-travel info "$D1_DATABASE" $WRANGLER_ENV \
+            || echo "::warning::could not read the Time Travel bookmark; to undo this import, restore with --timestamp set to a moment before this step"
+          # shellcheck disable=SC2086
+          if ! $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --file "$work/national.sql" --yes > "$work/import.log" 2>&1; then
+            grep -v -i -E 'rows? (read|written)' "$work/import.log" | tail -n 40 || true
+            echo "::error title=Import failed::wrangler did not complete the national import into $D1_DATABASE (its last lines are above). Run the job again."
+            exit 1
+          fi
+          echo "national records imported: yes (into $D1_DATABASE)"
+          echo "imported=yes" >> "$GITHUB_OUTPUT"
+
       # D1's analytics for the database (the 24-hour figures `wrangler d1 info`
       # shows), taken before the export below; the step "D1 rows read by this deploy" takes them again. For
       # preprod they are the twin's, after the copy, the migrations and the import.
@@ -671,7 +734,10 @@ jobs:
         run: npm run test:landing
 
       - name: Provenance gate over the export and over D1
-        run: python3 tools/check_provenance.py dist/elections/india/data --db d1.sqlite
+        run: |
+          for data in dist/elections/*/data; do
+            python3 tools/check_provenance.py "$data" --db d1.sqlite
+          done
 
       - name: Provenance gate, asked of D1 directly
         working-directory: backend
@@ -787,7 +853,11 @@ jobs:
           BASE: ${{ steps.target.outputs.base }}
           CF_ACCESS_CLIENT_ID: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_ID || '' }}
           CF_ACCESS_CLIENT_SECRET: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_SECRET || '' }}
-        run: python3 tools/check_provenance.py dist/elections/india/data --remote "$BASE/elections/india/"
+        run: |
+          for data in dist/elections/*/data; do
+            country=$(basename "$(dirname "$data")")
+            python3 tools/check_provenance.py "$data" --remote "$BASE/elections/$country/"
+          done
 
       # What this deploy read from D1, in D1's own numbers: each query's response
       # metadata, and the database's analytics before and after (the only figure
@@ -799,7 +869,7 @@ jobs:
         working-directory: backend
         env:
           COPY: ${{ steps.copy.outputs.copy }}
-          IMPORTED: ${{ steps.import.outputs.imported }}
+          IMPORTED: ${{ (steps.import.outputs.imported == 'yes' || steps.national.outputs.imported == 'yes') && 'yes' || steps.import.outputs.imported }}
         run: |
           # shellcheck disable=SC2086
           $WRANGLER d1 info "$D1_DATABASE" $WRANGLER_ENV --json > ../d1-info-after.json \
@@ -858,7 +928,7 @@ jobs:
       # A deploy that goes red before this step leaves the record as the copy
       # left it: gone if the run copied, untouched if it did not.
       - name: Record what the pre-prod database holds, for the next deploy's decision (preprod)
-        if: inputs.environment == 'preprod'
+        if: inputs.environment == 'preprod' && steps.national.outputs.complete != 'no'
         working-directory: backend
         env:
           COPY: ${{ steps.copy.outputs.copy }}

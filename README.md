@@ -57,6 +57,8 @@ history, no bill PDFs and no stored portraits. `CONTEXT.md` defines the terms us
 | `frontend/landing/` | the `/elections` country list: its renderer, card pictures, outlines (`outlines.json`, keyed by ISO code), search aliases and font; `backend/build_site.py --db` runs it over the countries `backend/d1/countries.py` derives from D1 |
 | `data/` | data the pages read that is not in D1: geometry, regions, parties, MPLADS, Sansad records, member directory, bill indexes, `manifest.json`, `availability.json` |
 | `countries/IN/` | everything India-specific: `sources.json` (the publisher registry and each election's source and cross-check), `harvest/` (the harvesters, `countries/IN/harvest/README.md`), `inputs/` (import inputs) and `tests/` |
+| `countries/GB/` | the United Kingdom: `sources.json`, the harvester of the 2024 House of Commons result, the manifest of its national record and `tests/` |
+| `frontend/country/` | the one national-result page, built for every country D1 holds a national record of |
 | `harvest/` | country-neutral harvest code: fetch-and-hash plumbing, the registry reader and the per-record gate `harvest/validate.py`; `topology.py`, which builds the assembly maps from a publisher's polygons; `politefetch.py`, the requests of the scheduled Harvesters (one at a time per host, 1.5 s apart, a request retried 3 times when it got no complete answer or 408, 429 or 5xx, which can pass, and not when the host refused it, as with 403 or 404, so as not to press a host that said no; a host left alone after five failed requests in a row, under the one client string of `config.json`); `probe.py`, which asks sansad.in and the MPLADS portal twelve things and says whether each answered as expected, had nothing published yet or failed; and the Parliament-record Harvester: `parliament.py` (the daily check), `seatmatch.py`, `mpdocs.py`, `publish.py` and `record.py` (below, "The MP documents") |
 | `tools/` | the repo-wide gates and builders: the provenance gate and its negative tests, `build-availability.py` (`tools/README.md`) |
 | `backend/` | the Cloudflare Worker, its D1 schema, import and export, and the deploy checks |
@@ -68,7 +70,8 @@ history, no bill PDFs and no stored portraits. `CONTEXT.md` defines the terms us
 ## Where the data lives
 
 - **D1 `election-atlas` is the system of record for results and councils of ministers.** `backend/migrations/` is the schema, applied in file order. Every fact row is `provenance = 'published'` by a CHECK constraint and names a `source` row: a publisher in the `publisher` table (the mirror of the registry below), an https URL, the sha256 of the fetched file and when it was fetched.
-- **The schema carries many countries; the data is India's.** Migration 0003 added `country` and `publisher`, a country on every region and party, a name, electoral system and `national` flag on every house, and the tables a list or two-round election needs (`allocation`, `contest_round`, `round_tally`, `party_line`, `party_link`, `list_member`, `cross_check`). India keeps the ids it had (`ls`, `vs:IN-UP`, party codes as the Election Commission prints them), so two conventions stand side by side: India's unprefixed ids, and `<CC>:<id>` (`GB:commons`, `GB:Lab`) for any other country. `backend/d1/migration_proof.py`, which CI runs, proves that it and every later migration change no row, no id and no byte of India's exported files.
+- **The schema carries many countries.** India's results are documents of the pinned data; another country's election is a *national record* (below, [National records](#national-records)).
+- **What the schema holds for them.** Migration 0003 added `country` and `publisher`, a country on every region and party, a name, electoral system and `national` flag on every house, and the tables a list or two-round election needs (`allocation`, `contest_round`, `round_tally`, `party_line`, `party_link`, `list_member`, `cross_check`). India keeps the ids it had (`ls`, `vs:IN-UP`, party codes as the Election Commission prints them), so two conventions stand side by side: India's unprefixed ids, and `<CC>:<id>` (`GB:commons`, `GB:Lab`) for any other country. `backend/d1/migration_proof.py`, which CI runs, proves that it and every later migration change no row, no id and no byte of India's exported files.
 - **A local copy of D1 is built with `backend/d1/migrations.py`,** which applies each migration file in one transaction with foreign keys on, as D1 does. Run statement by statement, a migration that rebuilds a table other rows name fails.
 - **The JSON under `data/results/` and `data/cabinet/` is a build artifact.** The deploy exports it from D1 (`backend/d1/export.py`) at the same paths and in the same shape the pages have always read.
 - **Import inputs.** The import reads the data of the pinned github.io commit, except where `countries/IN/inputs/` holds a file at the same path. `countries/IN/inputs/README.md` lists what is there and why.
@@ -87,7 +90,7 @@ Nothing but published data reaches D1, the exported files or the site:
 3. `tools/check_provenance.py <data> --db <D1 copy>` runs over the export and over D1 before every deploy, and fails if D1's `publisher` table differs from the registry in any publisher or any mirrored field.
 4. CI runs the negative tests on every pull request: planted synthetic or dummy data must fail each check.
 
-The publisher allow-list lives in one place, `countries/<CC>/sources.json` (today `countries/IN/sources.json`), which both gates read; its fields and how each gate matches a host are in `tools/README.md`. Adding a publisher is an edit there plus a migration, never an edit to a gate.
+The publisher allow-list lives in one place, `countries/<CC>/sources.json`, which both gates read; its fields and how each gate matches a host are in `tools/README.md`. Adding a publisher is an edit there plus a migration, never an edit to a gate.
 
 ## Pre-prod
 
@@ -809,11 +812,23 @@ what the import reads: a new commit in `backend/atlas-source.json`, or files und
    documents, from the released commit and the data files it pins. Then the export, the
    comparison, the build and the live deploy.
 
-The two steps are `deploy.yml`'s, one of each for both environments, and the only way to either
-database: the workflow that imported by hand (`d1-import.yml`) is gone, and no other workflow
+The two steps are `deploy.yml`'s, one of each for both environments, and the only way to the live
+database (a third, for [national records](#national-records), writes pre-prod only): the workflow that imported by hand (`d1-import.yml`) is gone, and no other workflow
 runs a D1 command (`backend/test_workflows.py` holds both). Each does nothing when there is
 nothing to do, so a job that failed after them can be run again: `migrate` finds no migration
 pending, and the import prints `documents imported: none needed`.
+
+#### National records
+
+A country other than India comes in as one *national record* an election: built from official files
+by `countries/<CC>/harvest/`, checked there against a second official table, never committed, kept
+in R2 under `national-records/<sha256>.json` and named by
+`countries/<CC>/inputs/manifest.json`. A pre-prod deploy imports each record the manifests name and
+the twin lacks, putting it in the pre-prod bucket first when it is not there
+(`backend/national_store.py`, `backend/d1/ingest_national.py`), so a merge alone shows the country
+on pre-prod. A record that cannot be brought is a warning and the deploy goes on without it. **A
+release imports no national record**: the live site lists the country only after a further change
+(`docs/adr/0015-national-records-reach-pre-prod-on-the-merge-and-not-yet-the-live-database.md`).
 
 What the import does and does not do:
 
@@ -874,9 +889,9 @@ copy of the live database into the pre-prod database: not needed: it holds what 
 | `needed, because this run was started by hand with copy_live` | a person asked |
 | `needed, because the pre-prod database is not in the state the last green deploy left it` | its tables, indexes, applied migrations or documents are not the ones recorded: something outside a deploy wrote it |
 | `needed, because the live database has changed since the pre-prod database was copied from it` | a release has applied a migration or imported documents since, or the live database was restored |
-| `needed, because this commit's data pin differs from the one the pre-prod database was built from` | the merge moved `backend/atlas-source.json`'s commit or changed a file under `countries/IN/inputs/` |
+| `needed, because this commit's data pin differs from the one the pre-prod database was built from` | the merge moved `backend/atlas-source.json`'s commit, or changed a file under `countries/IN/inputs/` or a `countries/<CC>/inputs/manifest.json` |
 | `needed, because this commit's migrations are not the ones the pre-prod database was built with` | a migration file was edited or removed with none pending |
-| `needed, because the steps that build the pre-prod database have changed since it was built …` | `deploy.yml`, `backend/d1/ingest.py` or a file it loads, `backend/d1/preprod_copy.py`, a `countries/*/sources.json`, or `preprod/contact-columns.json` changed. A new version of the tool's actions is a change to `deploy.yml`. The declaration in `preprod/` is there because the tool replaces the email addresses of the columns it names while it copies, so a change to it reaches pre-prod only through a copy |
+| `needed, because the steps that build the pre-prod database have changed since it was built …` | `deploy.yml`, `backend/d1/ingest.py`, `backend/d1/ingest_national.py`, `backend/national_store.py` or a file they load, `backend/d1/preprod_copy.py`, a `countries/*/sources.json`, or `preprod/contact-columns.json` changed. A new version of the tool's actions is a change to `deploy.yml`. The declaration in `preprod/` is there because the tool replaces the email addresses of the columns it names while it copies, so a change to it reaches pre-prod only through a copy |
 | `not needed: …` | none of the above. No copy is made, the migrations step finds none pending, the import prints `none needed`, and the run writes no row to any database |
 
 How it knows. The last step of a green pre-prod deploy that copied writes a small table into the
@@ -1318,6 +1333,7 @@ python3 -m unittest discover -s backend/d1 -p 'test_*.py'
 python3 -m unittest discover -s backend -p 'test_*.py'   # the smoke check, environment names, published files, workflow rules (needs PyYAML, from requirements.txt)
 npm --prefix backend ci                    # the Worker's dependencies: the OpenFeature SDK
 node --experimental-strip-types --test backend/src/test_index.mjs backend/src/flags.test.mjs
+python3 -m unittest discover -s countries/GB/tests -p 'test_*.py'
 python3 tools/check_provenance.py data
 python3 -m unittest discover -s tools -p 'test_*.py'     # the gates' own tests, politefetch, the probe, and the Parliament-record Harvester against a stand-in sansad.in, bucket and GitHub
 
@@ -1326,6 +1342,7 @@ npm --prefix frontend ci
 npm --prefix frontend run test:config      # the Worker config as wrangler resolves it, live and pre-prod
 npm --prefix frontend run build            # type-checks; static export in frontend/out
 npm --prefix frontend run test:export
+npm --prefix frontend run test:country     # the national-result page
 python3 backend/build_site.py --out dist --data-from <exported data dir> --db <D1 copy>
 npm --prefix frontend run test:landing     # the /elections country list, then the built one in dist/
 cp -R <exported data dir>/. data/           # the library tests read the exported results
