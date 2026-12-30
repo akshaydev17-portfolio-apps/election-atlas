@@ -230,7 +230,7 @@ writes one record per seat, `--summary` appends the counts as a Markdown table,
 `--states IN-WB,IN-PB` keeps it to some states, and `--direct` has the browser ask the host itself
 (below).
 
-**It runs after every pre-prod deploy**, as the last step of `deploy.yml`'s job, with the
+**It runs after every pre-prod deploy**, as the last check of `deploy.yml`'s job, with the
 service token of the `preprod` environment (the token never leaves GitHub), held to
 `states=36,links=543,opened=543`, and writes the counts to the job summary. When it fails, the
 job fails, so GitHub's `preprod` deployment record of the commit ends in `failure` and the
@@ -729,7 +729,7 @@ bills $1.00 for each million after. Before any step that can write a database, t
 asks Cloudflare's analytics for the rows written by every D1 database of the account over the
 trailing 31 days, adds what this run plans to write, and compares the sum with one constant,
 `MONTHLY_ROWS_WRITTEN_THRESHOLD` in `backend/d1/rows_guard.py`, set well under the 50 million
-(the number and the reasoning for it are written there, and nowhere else). It prints one line
+(the number in force and the reasoning for it are written there). It prints one line
 and no figure:
 
 ```
@@ -829,7 +829,7 @@ What the run checks, in this order, stopping at the first that fails:
    release record holds the commit under exactly the version the run was given, with live's record
    holding it under that version or able to take it. A commit pre-prod is not running is
    refused, and so is one whose pre-prod deploy failed, which includes one whose MP page sweep
-   failed: the sweep is the last step of that job.
+   failed: the sweep is a step of that job.
    **The fourth rule is what makes the release the one the owner read.** Refused, with nothing
    deployed: a version that is not `v`, three plain numbers and two dots (`1.0.0`, `v1.0`,
    `v1.0.0-rc.1`); a version never recorded on pre-prod for this commit; a commit pre-prod holds

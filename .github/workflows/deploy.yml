@@ -161,9 +161,9 @@ name: Deploy
 #     it was and writes nothing. It fails the job in three cases, each a
 #     contradiction between what the run decided and what the twin holds: a
 #     record still there after a copy; a record still there when step 6 was to
-#     copy; a twin that changed in a run that made no copy. When the record
-#     only cannot be read or written, it warns, the deploy stands, and the next
-#     run copies.
+#     copy; a twin that changed, or lost its record, in a run that made no
+#     copy. When the record only cannot be read or written, it warns, the
+#     deploy stands, and the next run copies.
 #
 # Steps 2, 3, 4, 5c, 6 and 10 are the portfolio-app tool's actions
 # (akshaydev17-portfolio-apps/my-skills-package), the same for every app. After
@@ -848,8 +848,9 @@ jobs:
       # - This run copied nothing: the record is as it was, the database is in
       #   the state it names, and nothing is written.
       # - What the database holds contradicts what the run decided (a record
-      #   still there after a copy; a database that changed in a run that made
-      #   no copy): the job fails. The deploy is not what its record would say.
+      #   still there after a copy; a database that changed, or lost its
+      #   record, in a run that made no copy): the job fails. The deploy is not
+      #   what its record would say.
       # - The record cannot be read or written: a warning. The deploy stands,
       #   and the next one, finding no record that matches, copies again.
       #
