@@ -60,6 +60,9 @@ Sabha and about 36,000 questions.
 
 6. **The page shows each section from its own document**, only for the member the roster says
    sits. A section whose document cannot be read says it is not available right now.
+   Where no bill in the list is matched to the member, the page says that and gives no count.
+   It says there is no question on record only when every questions document the manifest names for
+   the seat was read.
 
 7. **No release takes a record off a page.** The two files collected by hand stay in the
    repository, with their script (`data/parliament/`,

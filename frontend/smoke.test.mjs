@@ -562,8 +562,8 @@ test('MP page, a record published: a section whose document is missing or anothe
   assert.match(surat.attendance, /The register of 1 sitting day is not out yet\./i);
   assert.equal(surat.questions, 'This member’s questions are not available right now.');
   assert.deepEqual([surat.billCount, surat.signed, surat.questionCount], ['0', '0', null]);
-  assert.match(surat.bills, /Private members’ bills introduced: 0/i);
-  assert.match(surat.bills, /No private members’ bill in this Lok Sabha\./);
+  assert.match(surat.bills, /No bill in the list could be matched to this member by name\./);
+  assert.doesNotMatch(surat.bills, /introduced/i);
   // Nagaon: the questions document is still the member's before: none of that member's questions is shown as the sitting member's
   const nagaon = await record('/elections/india/mp/?s=IN-AS&c=nagaon');
   assert.equal(nagaon.questions, 'This member’s questions are not available right now.');

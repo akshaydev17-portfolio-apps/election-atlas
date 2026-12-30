@@ -107,7 +107,7 @@ async function loadPublished(uid: string): Promise<Published | null> {
     const refs = Object.values(kinds).map(kind => ({ kind, ref: docRef(manifest, kind) }));
     const docs = await Promise.all(refs.map(async ({ kind, ref: r }) => ({ kind, ref: r, doc: await readDoc(r) })));
     const of = (...names: string[]) => docs.filter(d => names.includes(d.kind));
-    const questions = questionsModel(of(kinds.questionsOpen, kinds.questionsPast), mpsno, loksabha);
+    const questions = questionsModel(of(kinds.questionsOpen, kinds.questionsPast).filter(d => d.ref), mpsno, loksabha);
     const attendance = attendanceModel(of(kinds.attendanceOpen, kinds.attendancePast).filter(d => d.ref), mpsno, loksabha);
     const bills = billsModel(of(kinds.bills)[0]?.doc ?? null, mpsno, loksabha);
     // the documents a section was drawn from
@@ -516,7 +516,9 @@ export default function MpView() {
                 {record && (record.bills ? (
                   <>
                     <div className="qhead">
-                      <span className="qhead-label" id="bills-label">{billsHeading(record.bills.rows.length)}{record.bills.statusLine && ` · ${record.bills.statusLine}`}</span>
+                      <span className="qhead-label" id="bills-label">
+                        {record.bills.rows.length ? `${billsHeading(record.bills.rows.length)} · ${record.bills.statusLine}` : 'Bills'}
+                      </span>
                       <a className="src" href="https://sansad.in/ls/legislation/bills" target="_blank" rel="noopener">bills on sansad.in ↗</a>
                     </div>
                     <div className="bills" id="bills">

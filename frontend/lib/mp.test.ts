@@ -568,6 +568,8 @@ test('questions: one document alone is shown as what it is, and another member\'
   assert.equal(questionsModel([{ doc: broken, kind: KINDS.questionsOpen }], 9001, 18), null, 'never part of a document');
   const none = published(KINDS.questionsOpen, { loksabha: 18, seat: GORAKHPUR, mpsno: 9001, sessions: [9], questions: [] });
   assert.deepEqual(questionsModel([{ doc: none, kind: KINDS.questionsOpen }], 9001, 18), { rows: [], starred: 0, unstarred: 0, sessions: [9] });
+  assert.equal(questionsModel([{ doc: none, kind: KINDS.questionsOpen }, { doc: null, kind: KINDS.questionsPast }], 9001, 18), null,
+    'no question in the one that was read says nothing of the one that was not');
 });
 
 const MARKS = ['S', 'S*', 'S#', 'NS', 'NS@', 'NR'];
@@ -620,8 +622,8 @@ test('bills: the private members\' bills attributed to the member, with their st
   assert.deepEqual(b.rows.map(r => r.number), ['6', '4', '1', '3']);
   assert.equal(b.statusLine, '2 pending · 1 removed · 1 with no status given');
   assert.equal(billsHeading(b.rows.length), 'Private members’ bills introduced: 4');
-  assert.deepEqual(billsModel(doc, 9003, 18), { rows: [], statusLine: '' }, 'a member with none: the page says so');
-  assert.equal(NO_BILLS, 'No private members’ bill in this Lok Sabha.');
+  assert.deepEqual(billsModel(doc, 9003, 18), { rows: [], statusLine: '' }, 'no bill matched to the member');
+  assert.equal(NO_BILLS, 'No bill in the list could be matched to this member by name.');
   assert.equal(GOVERNMENT_BILLS, 'Government bills are listed by ministry on sansad.in, not by member, so they are not shown here.');
   assert.equal(billsModel(null, 9001, 18), null);
   assert.equal(billsModel(doc, 9001, 19), null, 'bills of another Lok Sabha than the roster\'s');

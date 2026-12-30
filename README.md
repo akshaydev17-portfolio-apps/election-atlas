@@ -638,11 +638,14 @@ the documents the manifest names; the attendance section says when its registers
 the register on N of M sitting days", counted from the marks; dates on which the register did not
 ask the member to sign are in neither figure and are counted beside them. *Private members' bills*:
 "Private members' bills introduced: N", a status line counted from the list, each bill linked to
-its text, or "No private members' bill in this Lok Sabha."; and always the line "Government bills
+its text; where no bill is matched to the member, no count and "No bill in the list could be matched to
+this member by name."; and always the line "Government bills
 are listed by ministry on sansad.in, not by member, so they are not shown here." *Questions*: the
 count, starred and unstarred, each question linked to its official document on sansad.in, never
 its text. A document that is missing, unreadable or another member's leaves its own section
-saying "not available right now" and the other two as they are. A member who has no row in the
+saying "not available right now" and the other two as they are. Questions documents that give no
+question say "No question on record in this Lok Sabha." only when every one the manifest names for
+the seat was read; otherwise that section too says "not available right now". A member who has no row in the
 registers that were read is told "No register with this member in it yet", with the count of
 registers not out. A seat nobody sits for says so
 and shows no record. Where nothing is published for a seat the one section shows the file collected

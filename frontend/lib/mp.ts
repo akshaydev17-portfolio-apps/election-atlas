@@ -498,7 +498,7 @@ export function pageOf<T>(rows: readonly T[], page: number, size: number): { pag
 export const GOOD_ATTENDANCE = 85;
 export const NO_RECORD_VACANT = 'This seat has no sitting member, so there is no Parliament record to show.';
 export const sectionUnavailable = (what: string): string => `This member’s ${what} not available right now.`;
-export const NO_BILLS = 'No private members’ bill in this Lok Sabha.';
+export const NO_BILLS = 'No bill in the list could be matched to this member by name.';
 export const GOVERNMENT_BILLS = 'Government bills are listed by ministry on sansad.in, not by member, so they are not shown here.';
 export const NO_QUESTIONS = 'No question on record in this Lok Sabha.';
 
@@ -525,8 +525,10 @@ export function sessionsText(sessions: readonly number[]): string {
 
 export type QuestionsModel = { rows: AskedQuestion[]; starred: number; unstarred: number; sessions: number[] };
 
-/* A member's questions, newest first, from the seat's questions documents
-   (either may be absent). null when none of them is a document of this member. */
+/* A member's questions, newest first, from the questions documents the
+   manifest names for the seat (`doc` null when one could not be read). null
+   when none of them is a document of this member, or when they give no question
+   and one of them was not read. */
 export function questionsModel(docs: readonly { doc: unknown; kind: string }[], mpsno: number, loksabha: number): QuestionsModel | null {
   const rows: AskedQuestion[] = [];
   const sessions: number[] = [];
@@ -545,7 +547,7 @@ export function questionsModel(docs: readonly { doc: unknown; kind: string }[], 
       subject: (q.subject as string).trim(), ministry: (q.ministry as string).trim(), pdf: officialLink(q.pdf),
     })));
   }
-  if (!read) return null;
+  if (!read || (!rows.length && read < docs.length)) return null;
   rows.sort((a, b) => b.date.localeCompare(a.date) || a.type.localeCompare(b.type) || a.number - b.number);
   const starred = rows.filter(q => q.type === 'STARRED').length;
   return { rows, starred, unstarred: rows.length - starred, sessions: [...new Set(sessions)].sort((a, b) => a - b) };
