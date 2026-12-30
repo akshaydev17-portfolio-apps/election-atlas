@@ -158,10 +158,14 @@ page draws that map unfilled and says the result is not available yet.
   ([ADR 0006](0006-new-data-reaches-pre-prod-on-the-merge-and-the-live-database-inside-the-release.md)).
   The committed `data/availability.json` lists them, and is checked against the export made after
   that import.
-- An import of the new documents alone is an estimated 45,037 rows written: on every pre-prod
-  deploy until the release, and once into the live database. A database built from nothing with
-  them is an estimated 45,037 rows larger. ADR 0006 sets these figures against the account's
-  allowance.
+- An import of the new documents alone is 45,307 rows written. A database built from nothing with
+  them is 44,762 rows larger: 165,094 against 120,332. These are estimates, printed by
+  `backend/d1/ingest.py` at this commit, not readings from D1. The import runs once into pre-prod,
+  on the merge; again there only when a later deploy makes a new copy of the live database before
+  the release; and once into the live database. ADR 0006 sets the rows written against the
+  account's allowance, and
+  [ADR 0008](0008-the-pre-prod-database-is-copied-only-when-needed-and-a-guard-on-rows-written.md)
+  says when a copy is made and sets the guard on rows written.
 - The repository grows by 25 map files, 775,007 bytes together, and 48 result files, about 1.7 MB.
   A state page loads one map file, the largest new one being Maharashtra's 81,992 bytes (Uttar
   Pradesh's, already there, is 119,730), and a second only when a visitor chooses an election held
