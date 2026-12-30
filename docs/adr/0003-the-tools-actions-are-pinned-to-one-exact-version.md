@@ -77,6 +77,9 @@ version's step changed here.
 **Added 2026-12-30.** ADR 0009 moves them to `@v9.0.0` and adds one rule to the test below: no
 line names a version of the tool before `v9.0.0`. It still holds no number above that.
 
+**Added 2026-12-30.** ADR 0010 adds an eleventh line, `check-env` in `harvest-parliament.yml`, at
+the same version. The actions are still eight.
+
 ## Consequences
 
 - The code of the tool that runs here changes only when a line in this repository changes.

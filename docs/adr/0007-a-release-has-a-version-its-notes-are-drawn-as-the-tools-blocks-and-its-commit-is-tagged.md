@@ -3,9 +3,8 @@
 Status: Accepted. That the tag job is the only job of any workflow that may write (decision 5) is
 superseded by
 [ADR 0008](0008-the-pre-prod-database-is-copied-only-when-needed-and-a-guard-on-rows-written.md)
-and [ADR 0009](0009-the-mp-page-names-the-sitting-member-from-a-daily-check-published-to-pre-prod-only.md)
-(2026-12-30): `deploy.yml`'s alert job may write issues, and the `record` job of
-`harvest-parliament.yml` may write contents and issues.
+(2026-12-30): it is still the only one that may write the repository's contents, and `deploy.yml`'s
+alert job may write issues.
 Date: 2026-12-30
 
 ## Context
@@ -37,9 +36,8 @@ and this change takes it before it merges ("What `v7.0.0` could not be asked", b
 
 ## Decision
 
-1. **Every `uses:` line of the tool names `@v8.0.0`.** Eleven lines and eight actions now, in
-   five workflow files (the eleventh is `harvest-parliament.yml`'s, ADR 0009), all one version
-   (ADR 0003). The steps each version asks for, and what
+1. **Every `uses:` line of the tool names `@v8.0.0`.** Ten lines and eight actions now, in
+   four workflow files, all one version (ADR 0003). The steps each version asks for, and what
    each changed here:
 
    | version | what it brought | what changed here |
@@ -108,10 +106,10 @@ and this change takes it before it merges ("What `v7.0.0` could not be asked", b
    it runs only when the whole deploy job passed, its smoke check and provenance gate over the
    live Worker included. Its steps are a checkout of the released commit with all history and
    tags, Node, and the tool's `release-tag` action with the release's own `sha` and `version`.
-   - **Its permission is `contents: write`, and the only other job here that may write contents
-     is the `record` job of `harvest-parliament.yml` (ADR 0009).** GitHub has no narrower
-     permission for pushing a tag. That permission would also allow a push to a branch no rule
-     protects; the step does not do that. `main` has its ruleset.
+   - **Its permission is `contents: write`, and it is the only job of any workflow here that may
+     write.** GitHub has no narrower permission for pushing a tag. That permission would also
+     allow a push to a branch no rule protects; the step does not do that. `main` has its
+     ruleset.
    - **The step can create a tag and can never move one.** It reads the remote's tags first and
      refuses a tag of that name on another commit; it creates an annotated tag and pushes that
      one ref without force, which git refuses if the tag has appeared meanwhile; it deletes
@@ -155,12 +153,12 @@ the tag step two more reasons to refuse than are named here.
   `releases` of the two stores. The tool's README says the deploy token's key-value permission
   covers them, and that no release has run them; nothing was added for them here, and only the
   first release shows it (below).
-- The tag job's token can write to the repository. `backend/test_workflows.py` holds that only
-  it and the harvest's `record` job can write contents, that its steps are exactly the three, that none is a script of this
+- The tag job's token can write to the repository. `backend/test_workflows.py` holds that it is
+  the only one, that its steps are exactly the three, that none is a script of this
   repository's, and that no workflow script runs `git tag` or `git push`.
 - A re-run of a pre-prod deploy still must not follow a newer merge (README); nothing here
   changes that.
-- The next version of the tool comes as Dependabot's pull request, every line in one.
+- The next version of the tool comes as Dependabot's pull request, ten lines in one.
 
 ## What the tests show, and what only pre-prod and the first release can show
 

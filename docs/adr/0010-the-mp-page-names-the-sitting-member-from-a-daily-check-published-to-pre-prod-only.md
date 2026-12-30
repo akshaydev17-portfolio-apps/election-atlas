@@ -1,6 +1,14 @@
-# 9. The MP page names the sitting member from a daily check of the Lok Sabha's member list, published to pre-prod only
+# 10. The MP page names the sitting member from a daily check of the Lok Sabha's member list, published to pre-prod only
 
-Status: Accepted when this change merges
+Status: Accepted when this change merges. Supersedes what three records say of the whole
+repository, which stay as they were written:
+[ADR 0007](0007-a-release-has-a-version-its-notes-are-drawn-as-the-tools-blocks-and-its-commit-is-tagged.md)
+(decision 5) and
+[ADR 0008](0008-the-pre-prod-database-is-copied-only-when-needed-and-a-guard-on-rows-written.md),
+that the release's tag job is the only one that may write the repository's contents, and that two
+jobs may write anything on GitHub (decision 7 here makes a third, `record`); and ADR 0007 and
+[ADR 0009](0009-the-tool-moves-to-v9-0-0-before-the-first-versioned-release.md) (decision 1 of
+each), that the tool's `uses:` lines are ten in four workflow files (decision 7 adds the eleventh).
 Date: 2026-12-30
 
 ## Context
@@ -107,7 +115,11 @@ What was known when this was built:
    secret and no write permission and hands on only the documents and its report. `publish` writes. Both
    `ready` and `publish` run in the GitHub environment `preprod` with `deployment: false` and give
    the key to the one step that uses it. `record` has the job token with `contents: write` and
-   `issues: write` and nothing else. The credential is its own section, below.
+   `issues: write` and nothing else. With the release's tag job (contents) and `deploy.yml`'s
+   alert job (issues) that makes three jobs of any workflow here whose token may write;
+   `backend/test_workflows.py` names all three. `publish` also runs the tool's `check-env`, at the
+   version every other line names (ADR 0003): eleven lines over eight actions, in five workflow
+   files. The credential is its own section, below.
 
 8. **A record and an alert.** A run that published leaves one small file on the branch
    `harvest-log`: the manifest's time and hash, each document's hash before and after, the ids of
