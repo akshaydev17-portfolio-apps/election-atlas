@@ -918,11 +918,12 @@ with the version pre-prod's record does hold, if the wrong one was typed.
 
 **When the tag step refuses,** the release has run and the live site is on the new commit, with
 no tag. A version pre-prod's record does not hold no longer gets this far: the gate refuses it
-before the deploy. What is left is a record that changed between the gate and the tag, in the
-minutes the deploy takes: the version was moved to another commit on pre-prod, or live recorded
-another release. While pre-prod still runs the commit, record it there again (`flags release --env
-preprod --sha <sha> --version vX.Y.Z …`, below), then run the failed job again (`gh run rerun <run
-id> --failed`), and record the release on live. If pre-prod has moved on to another commit, either
+before the deploy. What is left is a refusal over a record's copies (the next paragraph), or a
+record that changed between the gate and the tag, in the minutes the deploy takes: the version was
+moved to another commit on pre-prod, or live recorded another release. For a record that changed:
+while pre-prod still runs the commit, record it there again (`flags release --env preprod --sha
+<sha> --version vX.Y.Z …`, below), then run the failed job again (`gh run rerun <run id>
+--failed`), and record the release on live. If pre-prod has moved on to another commit, either
 put it back on the released commit first (`portfolio-app rollback --env preprod --to <sha>
 --apply`) and do the same, or leave that release without a version: it stays live with no tag and
 no entry in live's record, and its notes go with the next release. No command records a version
@@ -1070,9 +1071,10 @@ green run and step 3 the live site is on the new commit and its page still says 
 yet.". Steps 2 and 3 wait for the store as on pre-prod, and are answered the same way when one
 ends with `written, but not confirmed` or refuses (with `--env production` and the owner's
 words). **Before the owner is told that the release notes are live, step 4 must print the
-version's line and `before` with all six lines, and no line that starts with `!`.** The day in live's heading is the day of step 3, so it can differ from pre-prod's. Every
-later release is the pre-prod `flags release`, the workflow and the live `flags release`, with the
-next version; `before-notes` is not run again.
+version's line and `before` with all six lines, and no line that starts with `!`.** The day in
+live's heading is the day of step 3, so it can differ from pre-prod's. Every later release is the
+pre-prod `flags release`, the workflow and the live `flags release`, with the next version;
+`before-notes` is not run again.
 
 **Rollback.** A live release that turns out broken is rolled back at once, without waiting for
 anyone's word, and the owner is told after. The live Worker goes back to the version a past release deployed from a commit.
