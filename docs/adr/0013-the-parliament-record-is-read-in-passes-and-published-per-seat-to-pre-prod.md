@@ -30,6 +30,11 @@ Sabha and about 36,000 questions.
    earlier sessions are not that member's: whole lists and every register. No Lok Sabha, session
    or date is written in the code. The harvest job holds no key, so `ready` hands it the
    published manifest, whose entries say what each document covers.
+   A failed seat or register is not remembered, and no state is added for it. A session pass asks
+   again for the latest session only. A whole list, or the earlier register, is asked for again
+   when what is published of the earlier sessions is not what is called for, on a 28th day, or
+   with `full=true`. So outside a session with the total unchanged, one published before that
+   failed on a full pass is not retried by the following days' runs.
 
 3. **Documents.** `attendance.open` and `.past`, `questions/<seat id>.open` and `.past`, `bills`
    and `question-total`, under ADR 0011's naming and publishing rules. A question is kept as

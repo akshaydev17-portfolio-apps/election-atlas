@@ -490,8 +490,8 @@ test('a page against the record documents it names: each figure counted again fo
   assert.deepEqual(againstRecord(other, named, figures, 18), [
     'the page shows 2 for questions asked; the documents it names give none for member 9001',
     'the page shows 1 for private members\' bills; the documents it names give 0 for member 9001',
-    'the page shows 2 for sitting dates signed; the documents it names give none for member 9001',
-    'the page shows 3 for sitting dates the register asked for; the documents it names give none for member 9001',
+    'the page shows 2 for sitting dates signed; the documents it names give 0 for member 9001',
+    'the page shows 3 for sitting dates the register asked for; the documents it names give 0 for member 9001',
   ]);
   assert.deepEqual(againstRecord(VACANT, named, figures, 18), ['the page shows a Parliament record, and the roster has no sitting member for this seat']);
   assert.deepEqual(againstRecord(undefined, named, figures, 18), ['the page shows a Parliament record, and the roster has no sitting member for this seat']);

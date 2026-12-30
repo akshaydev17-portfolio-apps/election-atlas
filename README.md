@@ -613,7 +613,7 @@ India):
 |---|---|---|
 | the daily check | every run | 4: the sessions, the member list, the bills (one more for each further 500), the question total |
 | a session pass | the latest session is on, or ended within 3 days; or the question total is not the published one; or a seat has a new sitting member | one for each sitting member (that session's questions) and one for each sitting date of that session up to today |
-| a full pass | every 28th day of the calendar; a run with `full` ticked; and for any seat whose published questions of earlier sessions are not that member's (the first run, a new session, a new member, a seat that failed the day before) | one or more for each such member (the whole list, 600 a page) and one for each sitting date of the Lok Sabha |
+| a full pass | every 28th day of the calendar; a run with `full` ticked; and for any seat whose published questions of earlier sessions are not that member's (the first run, a new session, a new member, a seat never published) | one or more for each such member (the whole list, 600 a page) and one for each sitting date of the Lok Sabha |
 
 The harvest job holds no key, so it cannot read the bucket: the `ready` job, which holds it, hands
 the published manifest on as an artifact, and each entry there says what it covers (which member,
@@ -634,7 +634,7 @@ sansad.in: a run that finds the list unchanged publishes nothing, so the date do
 days when the list was checked and was the same.
 
 **What the page shows of the record** (`frontend/components/MpView.tsx`): three sections, each from
-the documents the manifest names and each saying when its source was read. *Attendance*: "Signed
+the documents the manifest names; the attendance section says when its registers were read. *Attendance*: "Signed
 the register on N of M sitting days", counted from the marks; dates on which the register did not
 ask the member to sign are in neither figure and are counted beside them. *Private members' bills*:
 "Private members' bills introduced: N", a status line counted from the list, each bill linked to
@@ -642,7 +642,9 @@ its text, or "No private members' bill in this Lok Sabha."; and always the line 
 are listed by ministry on sansad.in, not by member, so they are not shown here." *Questions*: the
 count, starred and unstarred, each question linked to its official document on sansad.in, never
 its text. A document that is missing, unreadable or another member's leaves its own section
-saying "not available right now" and the other two as they are. A seat nobody sits for says so
+saying "not available right now" and the other two as they are. A member who has no row in the
+registers that were read is told "No register with this member in it yet", with the count of
+registers not out. A seat nobody sits for says so
 and shows no record. Where nothing is published for a seat the one section shows the file collected
 by hand, where there is one, and otherwise says the record has not been added. A seat with such a
 file switches to the three sections only once its member's questions and attendance are both
@@ -652,8 +654,7 @@ published, for the latest session and the earlier ones (ADR 0013).
 publish job fails, and the alert says which part and why. Bills that cannot be read leave the
 published bills as they were; so do the registers of a pass. A seat whose questions cannot be read
 (an HTML page where JSON is expected, a row without a field, a question of another session than
-the one asked for) is left out of that run, keeps what was published for it, and is read again
-the next day, whole. **More than 11 seats** failing in one run is taken for a block or a changed
+the one asked for) is left out of that run and keeps what was published for it. **More than 11 seats** failing in one run is taken for a block or a changed
 answer and not for the world: the job stops asking, and no seat's questions are published from
 that run. A document with **fewer** of something than the version published before it (a member's
 questions in a session, the rows of a register that was out) is held like a short roster: not
@@ -662,6 +663,18 @@ three different days. When more than 11 seats have a document held or not built,
 document and no new question total is published. A run that does not hand on a moved question total
 fails and alerts that same day; if a session is on and the total has then been ahead of the published
 one for three days, the alert also says that the passes are not keeping up.
+
+**When a failed seat or register is asked for again.** A failure is not remembered; each run
+decides its passes afresh from what is published. A session pass (a session on or ended within 3
+days, a question total that is not the published one, a new sitting member) asks for every seat's
+latest session and that session's registers, not the earlier ones. A seat's whole list, and the
+register of the earlier sessions, are asked for when what is published of the earlier sessions is
+not what is called for (never published, a new member, a new session), on a 28th day, or with
+`full`. So a moved total that was not handed on brings a session pass every day until every seat is
+read; but outside a session, with the total unchanged, a seat or register published before that
+failed on a 28th-day or `full` run is **not** asked for again by the following days' runs, which
+succeed and close the alert. It waits for the next 28th day, a session pass (its latest session
+only) or a run with `full=true`, which reads it again at once.
 
 **When a run stops.** Nothing is published, the pages keep the last good roster, the run fails,
 and the `record` job opens the issue "Harvester: Parliament record is failing (pre-prod)" (or

@@ -559,25 +559,31 @@ export type AttendanceModel = {
   good: boolean;
   pending: number;       // sitting dates whose register is not out yet
   sessions: number[];
+  readAt: string;        // the newest reading of the register documents it is counted from
 };
 const SIGNED = ['S', 'S*', 'S#'];
 
-/* A member's attendance from the two register documents (either may be absent).
-   null when neither has a row for the member. */
-export function attendanceModel(docs: readonly { doc: unknown; kind: string }[], mpsno: number, loksabha: number): AttendanceModel | null {
-  let signed = 0, days = 0, notRequired = 0, read = 0;
+/* A member's attendance from the register documents the manifest names (`doc`
+   null when one could not be read). null when none of this Lok Sabha could be
+   read, or when the member has no row and one could not be read. */
+export function attendanceModel(docs: readonly { doc: unknown; kind: string; ref?: DocRef | null }[], mpsno: number,
+  loksabha: number): AttendanceModel | null {
+  let signed = 0, days = 0, notRequired = 0, rows = 0, unread = false;
+  const readAt: string[] = [];
   const sessions: number[] = [];
   const counted = new Set<unknown>(), out = new Set<unknown>(), pending = new Set<unknown>();
-  for (const { doc, kind } of docs) {
-    const data = recordData(doc, kind, loksabha);
-    if (!data || !Array.isArray(data.marks) || !isObject(data.members) || !Array.isArray(data.sessions)) continue;
+  for (const { doc, kind, ref } of docs) {
+    const data = dataOf(doc, kind);
+    if (!data || !Array.isArray(data.marks) || !isObject(data.members) || !Array.isArray(data.sessions)) { unread = true; continue; }
+    if (data.loksabha !== loksabha) continue;
+    readAt.push(ref?.fetchedAt ?? '');
     const marks = data.marks as unknown[];
     const dates = data.sessions.flatMap(x => (isObject(x) && Array.isArray(x.dates) ? x.dates : []));
     for (const date of dates) out.add(date);
     for (const date of Array.isArray(data.pending) ? data.pending : []) pending.add(date);
     const row = Object.hasOwn(data.members, String(mpsno)) ? data.members[String(mpsno)] : null;
     if (typeof row !== 'string') continue;
-    read++;
+    rows++;
     [...row].forEach((ch, i) => {
       const mark = ch === '-' ? null : marks[Number(ch)];
       if (typeof mark !== 'string' || counted.has(dates[i])) return;      // no row for the member on that date, or counted already
@@ -587,10 +593,10 @@ export function attendanceModel(docs: readonly { doc: unknown; kind: string }[],
     });
     sessions.push(...data.sessions.flatMap(x => (isObject(x) && isWhole(x.number) && Array.isArray(x.dates) && x.dates.length ? [x.number] : [])));
   }
-  if (!read) return null;
+  if (!readAt.length || (!rows && unread)) return null;
   const pct = days ? 100 * signed / days : 0;
   const notOut = [...pending].filter(date => !out.has(date)).length;
-  return { signed, days, notRequired, pct, good: pct >= GOOD_ATTENDANCE, pending: notOut, sessions: [...new Set(sessions)].sort((a, b) => a - b) };
+  return { signed, days, notRequired, pct, good: pct >= GOOD_ATTENDANCE, pending: notOut, sessions: [...new Set(sessions)].sort((a, b) => a - b), readAt: readAt.sort().pop()! };
 }
 
 /* What the page says of a member's attendance, counted from the registers. */

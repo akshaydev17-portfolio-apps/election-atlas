@@ -46,7 +46,7 @@ type Query = { S: string; C: string; text: string };
    documents it was read from, and when the newest of them was read. */
 type Rec = {
   questions: QuestionsModel | null; attendance: AttendanceModel | null; bills: BillsModel | null;
-  keys: string[]; readAt: string;
+  keys: string[];
   whole: boolean;                  // questions and attendance drawn, each from its open and its past document
   named: boolean;                  // whether the manifest names any record document for the seat
 };
@@ -108,9 +108,9 @@ async function loadPublished(uid: string): Promise<Published | null> {
     const docs = await Promise.all(refs.map(async ({ kind, ref: r }) => ({ kind, ref: r, doc: await readDoc(r) })));
     const of = (...names: string[]) => docs.filter(d => names.includes(d.kind));
     const questions = questionsModel(of(kinds.questionsOpen, kinds.questionsPast), mpsno, loksabha);
-    const attendance = attendanceModel(of(kinds.attendanceOpen, kinds.attendancePast), mpsno, loksabha);
+    const attendance = attendanceModel(of(kinds.attendanceOpen, kinds.attendancePast).filter(d => d.ref), mpsno, loksabha);
     const bills = billsModel(of(kinds.bills)[0]?.doc ?? null, mpsno, loksabha);
-    // the documents a section was drawn from, and the newest reading among them
+    // the documents a section was drawn from
     const used = docs.filter(d => d.ref && recordData(d.doc, d.kind, loksabha) && (
       (questions && (d.kind === kinds.questionsOpen || d.kind === kinds.questionsPast))
       || (attendance && (d.kind === kinds.attendanceOpen || d.kind === kinds.attendancePast))
@@ -118,9 +118,9 @@ async function loadPublished(uid: string): Promise<Published | null> {
     return {
       rosterKey: ref.key, fetchedAt: ref.fetchedAt, holder,
       record: {
-        questions, attendance, bills, keys: used.map(d => d.ref!.key), readAt: used.map(d => d.ref!.fetchedAt).sort().pop() ?? '',
+        questions, attendance, bills, keys: used.map(d => d.ref!.key),
         named: refs.some(r => r.ref),
-        whole: !!questions && !!attendance && [kinds.questionsOpen, kinds.questionsPast, kinds.attendanceOpen, kinds.attendancePast]
+        whole: !!questions && !!attendance && attendance.days + attendance.notRequired > 0 && [kinds.questionsOpen, kinds.questionsPast, kinds.attendanceOpen, kinds.attendancePast]
           .every(kind => used.some(d => d.kind === kind)),
       },
     };
@@ -238,7 +238,7 @@ export default function MpView() {
   const hand = shown === 'committed' ? byHand : null;
   const handView = hand ? pageOf(filterQuestions(hand.questions, qFilter), qPage, QUESTIONS_PAGE) : null;
   const qView = record?.questions ? pageOf(filterQuestions(record.questions.rows, qFilter), qPage, QUESTIONS_PAGE) : null;
-  const recordRead = record ? readOn(record.readAt) : '';
+  const attendanceRead = record?.attendance ? readOn(record.attendance.readAt) : '';
   const acs = useMemo(() => (data ? assemblySeats(data.acTopo, data.seat) : null), [data]);
   const sharedKeys = useMemo(() => sharedSeatKeys(data?.acTopo ?? null), [data]);
 
@@ -485,7 +485,7 @@ export default function MpView() {
                 {record && (record.attendance ? (
                   <>
                     <p className="srcrow">
-                      Counted from the Lok Sabha’s attendance registers, {sessionsText(record.attendance.sessions)}{recordRead && `, read ${recordRead}`} ·{' '}
+                      Counted from the Lok Sabha’s attendance registers{record.attendance.sessions.length > 0 && `, ${sessionsText(record.attendance.sessions)}`}{attendanceRead && `, read ${attendanceRead}`} ·{' '}
                       <a className="src" href="https://sansad.in/ls/members/attendance" target="_blank" rel="noopener">attendance on sansad.in ↗</a>
                     </p>
                     <div className="ls-stats" id="ls-stats">

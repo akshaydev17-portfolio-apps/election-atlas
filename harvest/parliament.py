@@ -40,11 +40,19 @@ before this one, which holds the key; this job holds none):
   a full pass      on every 28th day of the calendar; with --full; and for any
                    seat whose published questions of earlier sessions are not
                    that member's for exactly the sessions before the latest
-                   (so: the first run, a new session, a new member, a seat
-                   that failed the day before). The register of every sitting
+                   (so: the first run, a new session, a new member, or a seat
+                   whose earlier sessions were never published). The register of every sitting
                    date of this Lok Sabha, and each such member's whole list
                    of questions, page by page.
   neither          nothing more is asked.
+
+A seat or a register that failed is not remembered. A later run asks for it
+again only when one of the above calls for it: a session pass asks for the
+latest session alone; a seat's whole list is asked for when what is published of
+its earlier sessions is not what is called for, on a 28th day or with --full;
+the register of the earlier sessions likewise. So outside a session, with the
+question total unchanged, one that was published before and failed on a full
+pass waits for the next 28th day or a run with --full.
 
 A document the publisher is holding back (the manifest's `held`) is built again
 whatever the day, since it is released only when the same document has been

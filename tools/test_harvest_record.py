@@ -426,7 +426,7 @@ class ARollbackThatFailed(Recorded):
             self.run_it(publish='failure', published=published)
             body = self.hub.issues[0]['body']
             self.assertIn(says, body)
-            self.assertIn('The next scheduled run tries again', body)
+            self.assertIn('The next scheduled run makes the daily check again', body)
             self.assertNotIn('rollback', body)
 
 

@@ -596,7 +596,12 @@ test('attendance: signed days of the days the register asked for, counted from t
   assert.deepEqual([twice.signed, twice.days, twice.pending, twice.sessions], [4, 6, 0, [8, 9]], 'a sitting date both documents have counts once');
   const unopened = registers('attendance.open', [{ number: 10, dates: [] }], {}, ['2027-02-01', '2027-02-02']);
   assert.equal(attendanceModel([unopened, past], 9001, 18)!.pending, 2, 'a session none of whose registers is out');
-  assert.equal(attendanceModel([open, past], 9009, 18), null, 'a member neither register has');
+  const absent = attendanceModel([unopened, past], 9009, 18)!;
+  assert.deepEqual([absent.signed, absent.days, absent.notRequired, absent.pending, absent.sessions], [0, 0, 0, 2, []], 'a member neither register has');
+  assert.equal(attendanceLine(absent), 'No register with this member in it yet');
+  assert.equal(attendanceModel([open, { doc: null, kind: 'attendance.past' }], 9009, 18), null, 'a register that could not be read may have the member');
+  assert.equal(attendanceModel([{ ...open, ref: { key: 'o', fetchedAt: '2026-08-13T21:17:00Z' } }, { ...past, ref: { key: 'p', fetchedAt: '2026-08-12T21:17:00Z' } }], 9001, 18)!.readAt,
+    '2026-08-13T21:17:00Z', 'the newest reading of the registers');
   const later = { kind: 'attendance.open', doc: published('attendance.open', { loksabha: 19, sessions: [{ number: 1, dates: ['2029-06-25'] }], marks: MARKS, pending: [], members: { 9001: '0' } }) };
   const next = attendanceModel([later, past], 9001, 19)!;
   assert.equal(attendanceModel([open, past], 9001, 19), null, 'registers of another Lok Sabha than the roster\'s');

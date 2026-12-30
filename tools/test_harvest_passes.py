@@ -274,7 +274,7 @@ class WhatAFaultStops(unittest.TestCase):
         self.assertEqual(sum(1 for kind in docs if kind.startswith('questions/')), len(self.seats) - 3)
         for uid in bad:
             self.assertNotIn(f'questions/{uid}.open', docs)
-        self.assertNotIn('question-total', docs, 'so that the next run reads the seats that failed')
+        self.assertNotIn('question-total', docs, 'so that a moved total still calls for a session pass')
         self.assertEqual(report['pass']['seats_failed'], index['unbuilt'] and {uid: 'an HTML page where JSON is expected (text/html)' for uid in bad})
         self.assertEqual([r['what'] for r in report['requests'][4:]], ['questions'] * 3, 'each request that failed is in the report')
         self.assertIn('some seats failed, no more than 11', said)

@@ -272,7 +272,7 @@ def what_failed(ready_result, harvest_result, publish_result, ready, harvested, 
         left = f'The publish job ended as `{publish_result}` and left no report that could be read'
         lines.append(f'{left}. {unknown} See the run\'s log.' if rollback_to else
                      f'{left}, so it is **not known whether the manifest was written**. '
-                     'The next run settles it: it finds nothing new if the set was published, and publishes if it was not. See the run\'s log.')
+                     'The next run settles it: it finds nothing new if the set was published, and publishes what it builds if it was not. See the run\'s log.')
     return lines
 
 
@@ -301,7 +301,10 @@ def alert(github, harvester, instance, results, reports, env, rollback_to=None):
         after = ('This run was a rollback, and the next scheduled run does not retry it: it publishes what sansad.in says then, which undoes a rollback '
                  'that did take effect. To put the set back for as long as you want it, run the rollback again and disable the workflow right after it; '
                  if rollback_to else
-                 f'The pages of {INSTANCES[instance]} keep the last set that was published. The next scheduled run tries again; ')
+                 f'The pages of {INSTANCES[instance]} keep the last set that was published. The next scheduled run makes the daily check again. '
+                 'A member\'s questions or a register that failed are asked for again only when its passes call for them: a session pass '
+                 '(the latest session only), what is published not being what is called for, or a 28th day; a run with `full=true` reads '
+                 'every one again; ')
         body = '\n\n'.join([f'Run: {run}', *failed, after + 'this issue is closed by the first run whose three jobs all succeed.'])
         if issue:
             github.call('POST', f'/issues/{issue["number"]}/comments', {'body': body})

@@ -35,7 +35,10 @@ name: Harvest Parliament (pre-prod)
 #   gh workflow run harvest-parliament.yml --ref main -f rollback_to=20261230T212000Z -f rollback_of=record
 #
 # `full=true` asks for every register and every member's whole list of
-# questions, whatever the day: what refills a bucket that was emptied.
+# questions, whatever the day: what refills a bucket that was emptied, and
+# what reads again at once a seat or register that failed. Without it a later
+# run asks for one only when its passes call for it (README, "When a failed
+# seat or register is asked for again").
 #
 # A schedule runs the file on main, at main's newest commit. Every job refuses
 # any other branch.

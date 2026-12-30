@@ -554,13 +554,14 @@ test('MP page, a record published: Wayanad shows its sitting member\'s attendanc
   assert.match(seen.caveat, /the Lok Sabha’s questions, attendance registers and bills \(sansad\.in\)/);
 });
 
-test('MP page, a record published: a section whose document is missing or another member\'s says it is not available right now; the rest stands', async () => {
+test('MP page, a record published: a section whose document is missing or another member\'s says it is not available right now, a member in no register is said to be in none; the rest stands', async () => {
   // Surat: no questions document and no row in a register; the bills document has none of this member's
   const surat = await record('/elections/india/mp/?s=IN-GJ&c=surat');
-  assert.deepEqual(surat.documents, [recordKey('bills')]);
-  assert.equal(surat.attendance, 'This member’s attendance is not available right now.');
+  assert.deepEqual(surat.documents, ['attendance.open', 'attendance.past', 'bills'].map(recordKey).sort());
+  assert.match(surat.attendance, /No register with this member in it yet/i);
+  assert.match(surat.attendance, /The register of 1 sitting day is not out yet\./i);
   assert.equal(surat.questions, 'This member’s questions are not available right now.');
-  assert.deepEqual([surat.billCount, surat.signed, surat.questionCount], ['0', null, null]);
+  assert.deepEqual([surat.billCount, surat.signed, surat.questionCount], ['0', '0', null]);
   assert.match(surat.bills, /Private members’ bills introduced: 0/i);
   assert.match(surat.bills, /No private members’ bill in this Lok Sabha\./);
   // Nagaon: the questions document is still the member's before: none of that member's questions is shown as the sitting member's
