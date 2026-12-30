@@ -639,7 +639,7 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
                     with self.subTest(workflow=name, uses=uses):
                         # Three numbers: a moving tag (`v1`), a branch and a bare sha are all refused.
                         self.assertRegex(uses, '^' + re.escape(TOOL) + r'(release-gate|check-env|check-access|seed|migrate|verify-deploy|release-tag|flags-check)@v\d+\.\d+\.\d+$')
-        self.assertEqual(len(versions), 10)
+        self.assertEqual(len(versions), 11)
         self.assertEqual(len(set(versions)), 1, 'every line names the same version')
         # A floor, and not the number: before v9.0.0 the tool read a store's document from its
         # key alone, which can answer with what the key held before the last write, and the
@@ -795,10 +795,11 @@ class TheLiveSiteMovesOnlyByARelease(unittest.TestCase):
         for name in ALL:
             self.assertEqual(workflow(name)['permissions'], {'contents': 'read'}, f'{name}: no job gets more by default')
 
-    def test_the_two_tokens_that_may_write_are_the_alert_jobs_for_issues_and_the_tag_jobs_for_contents(self):
-        """Every job of every workflow reads only, but two: the job that opens the one issue of the guard
-        on rows written, and the job that tags a release (AReleaseIsTaggedWithItsVersion). The two jobs that call deploy.yml are granted that write for it and run no
-        step of their own."""
+    def test_the_three_tokens_that_may_write_are_the_alert_jobs_the_tag_jobs_and_the_harvests_record_jobs(self):
+        """Every job of every workflow reads only, but three: the job that opens the one issue of the guard
+        on rows written, the job that tags a release (AReleaseIsTaggedWithItsVersion), and the harvest's job
+        that writes a check record on a side branch and the alert issue. The two jobs that call deploy.yml
+        are granted the first one's write for it and run no step of their own."""
         writers = {}
         for name in ALL:
             for job_name, job in jobs(name).items():
@@ -823,7 +824,7 @@ class AReleaseIsTaggedWithItsVersion(unittest.TestCase):
     Which versions the gate refuses is the tool's rule, tested there; what is held here is that
     the version a release is started with reaches the gate unchanged, that a release cannot be
     started with none, and that the gate is asked before every other step that reaches Cloudflare.
-    The tag job is the only job of any workflow whose token may write contents. What the step then does
+    Its token may write contents, as only the harvest's record job's may besides. What the step then does
     with it (one annotated tag, one ref pushed without force, never a move) is the tool's too;
     what GitHub lets that token do, only the first release shows
     (docs/adr/0007-a-release-has-a-version-its-notes-are-drawn-as-the-tools-blocks-and-its-commit-is-tagged.md)."""
@@ -902,11 +903,12 @@ class AReleaseIsTaggedWithItsVersion(unittest.TestCase):
         # the commit tagged is the commit deployed
         self.assertEqual(tag['with']['sha'], jobs('release.yml')['production']['with']['sha'])
 
-    def test_only_the_tag_job_may_write_the_repositorys_contents_and_it_may_write_nothing_else(self):
+    def test_only_the_tag_job_and_the_harvests_record_job_may_write_contents_and_the_tag_job_nothing_else(self):
         writers = {(name, job_name): job['permissions'] for name in ALL for job_name, job in jobs(name).items()
                    if any(level != 'read' for level in job.get('permissions', {}).values())}
         self.assertEqual(writers, {
             ('release.yml', 'tag'): {'contents': 'write'},
+            (HARVEST, 'record'): {'contents': 'write', 'issues': 'write'},
             # the alert of the guard on rows written, and the two calls of deploy.yml that grant it that
             ('deploy.yml', ALERT): {'issues': 'write'},
             ('ci.yml', 'deploy-preprod'): {**GATE_READS, 'issues': 'write'},

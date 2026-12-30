@@ -1,4 +1,4 @@
-# 7. The MP page names the sitting member from a daily check of the Lok Sabha's member list, published to pre-prod only
+# 9. The MP page names the sitting member from a daily check of the Lok Sabha's member list, published to pre-prod only
 
 Status: Accepted when this change merges
 Date: 2026-12-30

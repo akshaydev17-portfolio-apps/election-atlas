@@ -9,8 +9,9 @@ every pre-prod deploy, so on every merge", two copies whenever a migration is pe
 "The copy on every pre-prod deploy is ADR 0001's decision and is not changed here", and the
 consequence "Until a bump is released, every pre-prod deploy imports it again". Supersedes, in
 [ADR 0007](0007-a-release-has-a-version-its-notes-are-drawn-as-the-tools-blocks-and-its-commit-is-tagged.md):
-that the release's tag job is the only job of any workflow that may write (decision 5). It is
-still the only one that may write the repository's contents; the alert job here may write issues.
+that the release's tag job is the only job of any workflow that may write (decision 5). The
+alert job here may write issues; the one other job that may write contents is the `record` job of
+[ADR 0009](0009-the-mp-page-names-the-sitting-member-from-a-daily-check-published-to-pre-prod-only.md).
 Date: 2026-12-30
 
 ## Context
@@ -249,8 +250,8 @@ for by what their source says they do:
 `backend/test_workflows.py` holds the shape: the copy step runs only on the decision's word,
 the one command that names the live database from a pre-prod job is a single `SELECT`, the
 record is the last step and pre-prod only, the guard precedes every writing step, and the only
-two tokens that may write anything on GitHub are the alert job's, for issues, and the release's
-tag job's, for contents (ADR 0007).
+three tokens that may write anything on GitHub are the alert job's, for issues, the release's
+tag job's, for contents (ADR 0007), and the harvest's `record` job's, for both (ADR 0009).
 `backend/d1/test_preprod_copy.py` and `test_rows_guard.py` hold the pieces, among them that the
 window covers the billing month for every renewal day of two years.
 

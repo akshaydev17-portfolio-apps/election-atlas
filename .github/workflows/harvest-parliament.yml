@@ -2,7 +2,7 @@ name: Harvest Parliament (pre-prod)
 
 # The Parliament-record Harvester's daily check, for PRE-PROD ONLY: who sits for
 # each Lok Sabha seat today, read from sansad.in and published to the pre-prod
-# bucket, where the pre-prod MP pages read it. docs/adr/0007 says why it is
+# bucket, where the pre-prod MP pages read it. docs/adr/0009 says why it is
 # built this way.
 #
 # There is no live instance, and two locks keep this one to pre-prod:
@@ -18,12 +18,12 @@ name: Harvest Parliament (pre-prod)
 #              is the pre-prod instance's own (harvest/instances.py), which the
 #              Worker config must bind for pre-prod and must not bind for live.
 #
-# Until the owner has made that token and its two secrets (docs/adr/0007, "The
+# Until the owner has made that token and its two secrets (docs/adr/0009, "The
 # credential"), every run fails in its first job, saying which secret is
 # missing, asks sansad.in nothing and publishes nothing.
 #
 # The live instance is to be a second workflow file, with a key of its own,
-# added on the owner's word when this one is promoted (docs/adr/0007, "How the
+# added on the owner's word when this one is promoted (docs/adr/0009, "How the
 # live instance is added").
 #
 # Started by its schedule, daily at 21:17 UTC (02:47 in India), and by hand:
@@ -75,7 +75,7 @@ name: Harvest Parliament (pre-prod)
 # data and without a seat. Those are in the report each job writes, which
 # reaches `record` as an artifact and never through an output or an `env:`
 # value: GitHub prints a step's environment in its log. What an action prints by
-# itself is outside that (docs/adr/0007, decision 2).
+# itself is outside that (docs/adr/0009, decision 2).
 #
 # `ready` and `publish` run in the GitHub environment `preprod`, with
 # `deployment: false`: the environment's secrets, and no deployment record.
@@ -84,7 +84,7 @@ name: Harvest Parliament (pre-prod)
 # deploy.yml's job may make one. GitHub's documentation of `deployment: false`
 # (read 2026-12-29) says it is to "use an environment's secrets and variables
 # without creating a deployment object".
-# The first run shows whether that holds here (docs/adr/0007 says how to look).
+# The first run shows whether that holds here (docs/adr/0009 says how to look).
 #
 # One run at a time. A run in progress is never cancelled; GitHub keeps one
 # waiting run for the group, so of two runs started while a third is running,
@@ -203,7 +203,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Refuse a config whose pre-prod environment could touch a live resource
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v8.0.0
         with:
           domain: akshayprabhakant.com
           path: |

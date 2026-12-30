@@ -47,6 +47,7 @@ import { REGIME_TIERS } from './lib/regime.ts';
 const DIST = process.env.SMOKE_DIST ?? fileURLToPath(new URL('../dist/', import.meta.url));
 const CHROME = process.env.CHROME_PATH
   ?? ['/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync);
+
 /* ── the roster these tests publish ───────────────────────────────────────
    Seven seats of the map, by the map's ids, with made-up members: a seat whose
    member died (Shillong), one with two former members and nobody sitting
@@ -78,7 +79,6 @@ const PUBLISHED = {
     documents: { roster: { key: ROSTER_KEY, content: 'c'.repeat(64), sha256: 'd'.repeat(64), bytes: 0, fetched_at: LIST_READ } } }),
   [ROSTER_KEY]: JSON.stringify(ROSTER),
 };
-
 
 /* The assembled site served as the Worker's asset layer serves it. The MP
    documents are the Worker's to serve, from the bucket: here they are answered

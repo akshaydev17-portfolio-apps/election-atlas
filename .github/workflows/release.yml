@@ -47,10 +47,11 @@ name: Release
 #               another commit. A tag that already names this commit is left as
 #               it is and the step passes, so the job can be run again.
 #
-# The tag job is one of the two jobs of any workflow here whose token may write;
-# the other is deploy.yml's `rows-guard-alert`, which may write issues only and
-# never runs in a release. The tag job has `contents: write`, which a push of a
-# tag needs, and is the only one that has it. The step uses it to create one
+# The tag job is one of the three jobs of any workflow here whose token may
+# write. The others are deploy.yml's `rows-guard-alert`, which may write issues
+# only and never runs in a release, and harvest-parliament.yml's `record`, which
+# may write contents and issues. The tag job has `contents: write`, which a push
+# of a tag needs, and nothing else. The step uses it to create one
 # tag. It never moves or deletes a tag and never forces a push: a tag of that
 # name on another commit is refused before anything is pushed, and git itself
 # refuses a plain push over an existing tag. The job checks out the released
@@ -121,7 +122,7 @@ jobs:
     # records with it. It writes nothing on Cloudflare.
     environment: production
     permissions:
-      contents: write # to push the one tag; no other job of any workflow may write contents
+      contents: write # to push the one tag; no other job of this file may write contents
     steps:
       # The released commit, with main and every tag: the step checks that the
       # commit is on origin/main and that no such tag exists. The job needed the
