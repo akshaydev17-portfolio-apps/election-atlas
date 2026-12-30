@@ -147,6 +147,43 @@ first 8 never did:
   seat of the map with no shape; under the map the page says so, says that
   the seat is counted in the table of seats won, and links its MLA page, where its result is.
 
+### Seats too small to read
+
+Measured on the built state page, in a browser, with every map shown whole in one frame: at 1440 px
+no legislature but Delhi's had every seat as wide as 12 px, none had every seat as wide as 24, and
+at 360 px Uttar Pradesh's 403 seats shared a frame 320 px wide. Two things are done about it, both
+in the one map component the state page draws its two maps with (`frontend/lib/mapview.ts` holds
+the arithmetic).
+
+- **Puducherry is drawn as four named insets.** Its territory lies in four parts hundreds of
+  kilometres apart (Puducherry, Karaikal, Mahe, Yanam). In one frame its 30 seats covered 0.04% of
+  the frame, the widest of them 1.9% of its width. Each part now has its own frame, fitted to that
+  part alone, under its name, as a printed atlas draws it. `data/geo/areas.json` lists the parts,
+  with the Government of Puducherry's page as the source of their names; a state absent from that
+  file is drawn in one frame as before. Insets were chosen over a zoom alone here because the parts
+  are few, named and far apart: a zoom alone leaves the first view a scatter of specks that a
+  visitor has to find before anything can be read.
+- **Every map zooms.** Insets cannot do this for the rest: every large state has city seats a
+  few pixels wide (Mumbai's draw under 1 px at 360), an inset a city would need a hand-kept list of
+  cities and several frames a state, and on a phone no arrangement of frames gives 403 seats 24 px
+  each. So a click or tap on a seat drawn smaller than 24 CSS px zooms in on that seat instead of
+  acting on it, buttons under the map zoom in, out and back to the whole map, and a zoomed map is
+  moved by a drag. 24 CSS px is the minimum target size of WCAG 2.2 (success criterion 2.5.8): a
+  circle that wide must fit inside the seat as drawn. Each map zooms as close as its own smallest
+  seat needs and no closer. A Lok Sabha seat is a link: under 24 px the first click zooms, and at
+  size it opens its page; a key press on the link opens it at any size.
+
+What the tests hold the page to, in a browser on the built site at 1440 px and at 360 px, for both
+maps of all 31 mapped legislatures: shown whole, the seats cover at least a tenth of the frame (one
+frame's emptiest, Andhra Pradesh, covers a quarter; Puducherry's insets 12% at the least); at the
+closest zoom the buttons reach, a 24 px circle fits inside every seat; and tapping where each
+legislature's smallest seat is, again as the map zooms, arrives at that seat at size, in the frame.
+
+Not done, and said here so it is not taken as done: the Lok Sabha map and the map of states this
+repository holds have no shape for Mahe, so on the Lok Sabha map Mahe's inset is drawn empty and
+says "Not on this map"; the national map of Lok Sabha seats is as it was, with its own small seats;
+and an assembly seat still opens nothing from the state page's map, as before.
+
 Jammu and Kashmir 2014 is published only as PDF. It is listed as an election on the 1995 map, the
 page draws that map unfilled and says the result is not available yet.
 

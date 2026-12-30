@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "note": "A state or union territory whose territory lies in parts far apart. On one frame every part of such a map is a speck, so the state page draws it as one labelled inset a part, each to its own scale (frontend/lib/mapview.ts). A part has a name and one point inside it, as [longitude, latitude]; every piece of a map of that state, its assembly seats and its Lok Sabha seats alike, belongs to the part whose point is nearest. The first part listed takes the large frame. A state absent here is drawn in one frame.",
+  "regions": {
+    "IN-PY": {
+      "source": {
+        "publisher": "Government of Puducherry",
+        "url": "https://www.py.gov.in/about-puducherry",
+        "read": "2026-12-30",
+        "says": "The Union Territory of Puducherry comprises the former French establishments of Puducherry, Karaikal, Mahe and Yanam, which lie scattered in South India."
+      },
+      "note": "The names are the source's. Each point is a place inside that part, read from this repository's own map of the territory (data/geo/ac/IN-PY.json), not from the source.",
+      "areas": [
+        { "name": "Puducherry", "at": [79.78, 11.92] },
+        { "name": "Karaikal", "at": [79.8, 10.92] },
+        { "name": "Mahe", "at": [75.54, 11.73] },
+        { "name": "Yanam", "at": [82.24, 16.73] }
+      ]
+    }
+  }
+}

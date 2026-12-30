@@ -21,6 +21,9 @@
 // outline, filled with the latest result and credited to its publisher; an
 // election held on a map since redrawn is drawn on that map; and an assembly
 // seat opens its MLA page from its Lok Sabha seat's list.
+// Every seat of both maps of every state page can be brought to a size a finger
+// can land on with the map's own zoom, and Puducherry, whose territory lies in
+// four parts far apart, is drawn as four named insets.
 // On a phone (360, 390 and 412 px) every page must also lay out at exactly the
 // screen's width, so the browser never zooms the whole page out.
 import assert from 'node:assert/strict';
@@ -31,6 +34,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { APP, SHELL, serveFile, shellAssetBase, siteThemes, startSession, zoneFront } from './shell-contract/session.mjs';
+import { TAP } from './lib/mapview.ts';
 import { REGIME_TIERS } from './lib/regime.ts';
 
 const DIST = process.env.SMOKE_DIST ?? fileURLToPath(new URL('../dist/', import.meta.url));
@@ -592,6 +596,382 @@ test('the legislatures mapped first still draw, now with their credit; a union t
     assert.doesNotMatch(seen.panel, /licensed for viewing/);
   }
 });
+
+/* ── every seat can be read and acted on ──────────────────────────────────
+   No one view holds every seat of a state at a size a finger can land on: at
+   360 px Uttar Pradesh's 403 seats share a frame 320 px wide. So the map zooms,
+   and a territory lying in parts far apart is drawn as one inset a part. These
+   measure the drawing in the browser, as built, not the map files:
+   - shown whole, the seats cover at least FILL of the map's box: no map is a
+     scatter of specks in an empty frame;
+   - at the closest zoom the map's own buttons reach, a circle TAP px across
+     fits inside every seat, on both maps of the state page of every mapped
+     legislature, on a desktop screen and on the narrowest phone;
+   - a visitor who taps where a state's smallest seat is, and again as the map
+     zooms in on whatever the tap landed on, arrives at that seat at tap size,
+     inside the frame, with its result open, and without leaving the page.
+   TAP is lib/mapview.ts's: 24 CSS px, the minimum target size of WCAG 2.2
+   (success criterion 2.5.8). FILL is a tenth. Measured on the site as built:
+   the emptiest map drawn in one frame, Andhra Pradesh's, covers a quarter of
+   its box; Puducherry in its insets covers 12% at the least (its Lok Sabha map
+   on a phone); Puducherry in one frame, as it was first drawn, covered 0.04%. */
+const FILL = 0.1;
+const MAP_VIEWS = [
+  ['a desktop screen, 1440 px', { width: 1440, height: 900 }],
+  ['a phone, 360 px', { width: 360, height: 800, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }],
+];
+/* These pages are opened with reduced motion asked for, which the map honours:
+   a zoom lands at once, so a test waits a moment, not the 280 ms of the glide.
+   The glide itself is looked at by eye, not tested. */
+const settle = () => new Promise((r) => setTimeout(r, 60));
+
+async function openState(state, viewport) {
+  const page = await browser.newPage();
+  await page.setViewport(viewport);
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  const problems = [];
+  page.on('console', (m) => { if (isProblem(m)) problems.push(`console: ${m.text()}`); });
+  page.on('pageerror', (e) => problems.push(`exception: ${e.message}`));
+  await page.goto(`${origin}/elections/india/state/?s=${state}`, { waitUntil: 'networkidle0' });
+  await page.waitForSelector('#map-ac path.ac', { timeout: 15000 });
+  await page.waitForSelector('#map-pc path.pc', { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelector('#panels.ready'), { timeout: 15000 });
+  await new Promise((r) => setTimeout(r, 250));
+  return { page, problems };
+}
+
+/* The share of a map's box its seats cover, as drawn now. */
+const filled = (page, id) => page.evaluate((id) => {
+  const svg = document.getElementById(id);
+  const pt = svg.createSVGPoint();
+  const paths = [...svg.querySelectorAll('path[data-key]')];
+  const boxes = paths.map((p) => p.getBBox());
+  const { width, height } = svg.viewBox.baseVal;
+  const N = 40;
+  let hit = 0;
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      pt.x = (width * (i + 0.5)) / N; pt.y = (height * (j + 0.5)) / N;
+      if (paths.some((p, n) => {
+        const b = boxes[n];
+        return pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height && p.isPointInFill(pt);
+      })) hit++;
+    }
+  }
+  return hit / (N * N);
+}, id);
+
+/* The seats of a map inside which no circle `size` CSS px across fits, as drawn
+   now: the circle's centre and 24 points round its rim must all lie in the
+   seat's fill. The centre is looked for on a grid that halves down to 1 px.
+   With `key`, only that seat is measured. */
+const tooSmall = (page, id, size, key = null) => page.evaluate((id, size, key) => {
+  const svg = document.getElementById(id);
+  const pt = svg.createSVGPoint();
+  const paths = [...svg.querySelectorAll('path[data-key]')].filter((p) => key === null || p.getAttribute('data-key') === key);
+  const small = [];
+  for (const p of paths) {
+    const m = p.getScreenCTM();
+    const k = Math.hypot(m.a, m.b);
+    const b = p.getBBox();
+    const rad = size / 2 / k;
+    const inside = (x, y) => { pt.x = x; pt.y = y; return p.isPointInFill(pt); };
+    let fits = false;
+    for (let step = Math.max(b.width, b.height) / 4; !fits; step /= 2) {
+      for (let y = b.y + rad; y <= b.y + b.height - rad && !fits; y += step) {
+        for (let x = b.x + rad; x <= b.x + b.width - rad && !fits; x += step) {
+          if (!inside(x, y)) continue;
+          fits = true;
+          for (let i = 0; i < 24 && fits; i++) fits = inside(x + rad * Math.cos((i * Math.PI) / 12), y + rad * Math.sin((i * Math.PI) / 12));
+        }
+      }
+      if (step * k <= 1) break;
+    }
+    if (!fits) small.push(p.getAttribute('aria-label') ?? p.parentNode.getAttribute('aria-label'));
+  }
+  return { seats: paths.length, small };
+}, id, size, key);
+
+/* Press the map's own "zoom in" until it will go no closer. A map whose seats
+   are all large has no zoom buttons, and is measured as it is. */
+async function zoomClosest(page, id) {
+  for (let presses = 0; presses < 12; presses++) {
+    const button = await page.$(`#${id} + .zoom .zoom-in:not([disabled])`);
+    if (!button) return presses;
+    await button.click();
+    await settle();
+  }
+  assert.fail(`${id}: still zooming in after 12 presses`);
+}
+
+for (const [where, viewport] of MAP_VIEWS) {
+  test(`every mapped legislature on ${where}: shown whole each map fills its frame, and zoomed closest every seat holds a ${TAP} px circle`, async () => {
+    const states = Object.keys(coverageDoc().checked).sort();
+    assert.equal(states.length, 31);
+    const wrong = [];
+    let seats = 0;
+    for (const state of states) {
+      const { page, problems } = await openState(state, viewport);
+      for (const id of ['map-ac', 'map-pc']) {
+        const share = await filled(page, id);
+        if (share < FILL) wrong.push(`${state} ${id}: shown whole, its seats cover ${(share * 100).toFixed(1)}% of the frame`);
+        await zoomClosest(page, id);
+        const seen = await tooSmall(page, id, TAP);
+        seats += seen.seats;
+        if (!seen.seats) wrong.push(`${state} ${id}: no seat drawn`);
+        for (const name of seen.small) wrong.push(`${state} ${id}: ${name} is under ${TAP} px at the closest zoom`);
+        // and the way back: one press shows the whole map again
+        const whole = await page.$(`#${id} + .zoom .zoom-whole:not([disabled])`);
+        if (whole) {
+          await whole.click();
+          await settle();
+          const k = await page.$eval(`#${id} .view`, (g) => new DOMMatrix(getComputedStyle(g).transform).a);
+          if (Math.abs(k - 1) > 1e-6) wrong.push(`${state} ${id}: "Whole map" left the map at ${k} times`);
+        }
+      }
+      await page.close();
+      if (problems.length) wrong.push(`${state}: ${problems.join('; ')}`);
+    }
+    assert.deepEqual(wrong, []);
+    assert.ok(seats > 4000 + 543 - 10, `${seats} seats measured`);
+  });
+}
+
+/* Where a seat is now, and what the page shows. `at` is where a finger aims: the
+   point of the seat farthest from its edge, on a 24 by 24 grid over its box, in
+   viewport coordinates (near an edge a tap lands on the neighbour as often). */
+const seatNow = async (page, id, key, size) => ({
+  fits: (await tooSmall(page, id, size, key)).small.length === 0,
+  ...await page.evaluate((id, key) => {
+    const svg = document.getElementById(id);
+    const p = svg.querySelector(`path[data-key="${key}"]`);
+    const m = p.getScreenCTM();
+    const b = p.getBBox();
+    const pt = svg.createSVGPoint();
+    const inside = (x, y) => { pt.x = x; pt.y = y; return p.isPointInFill(pt); };
+    const N = 24, unit = Math.min(b.width, b.height) / N;
+    let at = null, deepest = -1;
+    for (let i = 1; i < N; i++) {
+      for (let j = 1; j < N; j++) {
+        const x = b.x + (b.width * i) / N, y = b.y + (b.height * j) / N;
+        if (!inside(x, y)) continue;
+        let depth = 0;
+        const ring = (r) => [0, 1, 2, 3, 4, 5, 6, 7].every((d) => inside(x + r * Math.cos((d * Math.PI) / 4), y + r * Math.sin((d * Math.PI) / 4)));
+        while (depth < N && ring((depth + 1) * unit)) depth++;
+        if (depth > deepest) { deepest = depth; pt.x = x; pt.y = y; const s = pt.matrixTransform(m); at = { x: s.x, y: s.y }; }
+      }
+    }
+    const frame = svg.getBoundingClientRect();
+    return {
+      at, k: Math.hypot(m.a, m.b),
+      inFrame: !!at && at.x >= frame.left && at.x <= frame.right && at.y >= frame.top && at.y <= frame.bottom,
+      card: document.querySelector('#card.on h3')?.textContent ?? null,
+      address: location.pathname + location.search,
+    };
+  }, id, key),
+});
+
+/* The seat of a map drawn smallest when the map is shown whole. */
+const smallestSeat = (page, id) => page.evaluate((id) => {
+  let best = null;
+  for (const p of document.querySelectorAll(`#${id} path[data-key]`)) {
+    const b = p.getBoundingClientRect();
+    const side = Math.min(b.width, b.height);
+    if (!best || side < best.side) {
+      const link = p.closest('a');
+      best = { side, key: p.getAttribute('data-key'), href: link?.getAttribute('href') ?? null,
+        name: (p.getAttribute('aria-label') ?? link.getAttribute('aria-label')).replace(/, (assembly|Lok Sabha) constituency$/, '') };
+    }
+  }
+  return best;
+}, id);
+
+/* Tap (a phone) or click (a desktop) where the seat is, until it is at tap size:
+   each tap that lands on a seat too small to act on zooms in on that seat. */
+async function homeIn(page, id, key, touch) {
+  await page.$eval(`#${id}`, (svg) => svg.scrollIntoView({ block: 'center' }));
+  const taps = [];
+  for (let n = 0; n < 6; n++) {
+    const now = await seatNow(page, id, key, TAP);
+    taps.push(now);
+    if (now.fits || !now.at) break;
+    if (touch) await page.touchscreen.tap(now.at.x, now.at.y); else await page.mouse.click(now.at.x, now.at.y);
+    await settle();
+  }
+  return taps;
+}
+
+test('a phone: tapping where the smallest assembly seat of each legislature is zooms in until that seat is at tap size, in the frame, with its result open', async () => {
+  const [, viewport] = MAP_VIEWS[1];
+  const wrong = [];
+  for (const state of Object.keys(coverageDoc().checked).sort()) {
+    const { page, problems } = await openState(state, viewport);
+    const seat = await smallestSeat(page, 'map-ac');
+    const taps = await homeIn(page, 'map-ac', seat.key, true);
+    const last = taps.at(-1);
+    const label = `${state}: ${seat.name}, drawn ${seat.side.toFixed(1)} px across`;
+    if (!last.fits) wrong.push(`${label}: still under ${TAP} px after ${taps.length - 1} taps`);
+    else if (!last.inFrame) wrong.push(`${label}: at tap size, but outside the frame`);
+    else if (last.card !== seat.name) {
+      // the last tap landed on a neighbour, whose result is open: at tap size a tap on the seat opens its own, and zooms no more
+      await page.touchscreen.tap(last.at.x, last.at.y);
+      await settle();
+      const after = await seatNow(page, 'map-ac', seat.key, TAP);
+      if (after.card !== seat.name) wrong.push(`${label}: tapped at tap size, the card open is ${after.card}`);
+      if (Math.abs(after.k - last.k) > 1e-6) wrong.push(`${label}: a tap at tap size zoomed again`);
+    }
+    if (last.address !== `/elections/india/state/?s=${state}`) wrong.push(`${label}: the page left for ${last.address}`);
+    await page.close();
+    if (problems.length) wrong.push(`${state}: ${problems.join('; ')}`);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+test('a small Lok Sabha seat: the first tap or click zooms in instead of opening a page, and at tap size it opens its MP page', async () => {
+  for (const [state, [where, viewport]] of [['IN-MH', MAP_VIEWS[1]], ['IN-UP', MAP_VIEWS[1]], ['IN-TG', MAP_VIEWS[1]], ['IN-MH', MAP_VIEWS[0]]]) {
+    const touch = !!viewport.hasTouch;
+    const { page, problems } = await openState(state, viewport);
+    const seat = await smallestSeat(page, 'map-pc');
+    assert.ok(seat.side < TAP, `${state} on ${where}: ${seat.name} starts under tap size (${seat.side.toFixed(1)} px)`);
+    const taps = await homeIn(page, 'map-pc', seat.key, touch);
+    const last = taps.at(-1);
+    assert.ok(taps.length > 1 && last.fits && last.inFrame, `${state} on ${where}: ${seat.name} is brought to tap size in the frame (${taps.length - 1} taps)`);
+    assert.ok(taps.every((t) => t.address === `/elections/india/state/?s=${state}`), `${state} on ${where}: no page opened on the way`);
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: 'networkidle0' }),
+      touch ? page.touchscreen.tap(last.at.x, last.at.y) : page.mouse.click(last.at.x, last.at.y),
+    ]);
+    await page.waitForSelector('.page[data-loaded]', { timeout: 15000 });
+    const opened = await page.evaluate(() => [location.pathname + location.search, document.querySelector('#p-const')?.textContent]);
+    await page.close();
+    assert.deepEqual(problems, [], `${state} on ${where}`);
+    assert.equal(opened[0], seat.href, `${state} on ${where}: the seat's own MP page`);
+    assert.equal(opened[1].toLowerCase(), seat.name.toLowerCase(), `${state} on ${where}`);
+  }
+});
+
+test('a zoomed map is moved by a drag, which opens no page; "Whole map" brings it back', async () => {
+  const { page, problems } = await openState('IN-MH', MAP_VIEWS[0][1]);
+  await page.$eval('#map-pc', (svg) => svg.scrollIntoView({ block: 'center' }));
+  await (await page.$('#map-pc + .zoom .zoom-in')).click();
+  await settle();
+  const read = () => page.$eval('#map-pc .view', (g) => { const m = new DOMMatrix(getComputedStyle(g).transform); return { k: m.a, x: m.e, y: m.f }; });
+  const before = await read();
+  const box = await (await page.$('#map-pc')).boundingBox();
+  const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 60, from.y + 40, { steps: 6 });
+  await page.mouse.up();
+  await settle();
+  const after = await read();
+  assert.equal(before.k, 2);
+  assert.deepEqual([after.k, Math.round(after.x - before.x), Math.round(after.y - before.y)], [2, 60, 40]);
+  assert.equal(await page.evaluate(() => location.pathname), '/elections/india/state/', 'the drag ended over a seat and opened nothing');
+  // a drag never shows past the map's own edge
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 30, from.y + 30, { steps: 5 });
+  await page.mouse.move(from.x + 5000, from.y + 5000, { steps: 4 });
+  await page.mouse.up();
+  await settle();
+  assert.deepEqual(await read(), { k: 2, x: 0, y: 0 });
+  await (await page.$('#map-pc + .zoom .zoom-whole')).click();
+  await settle();
+  assert.deepEqual(await read(), { k: 1, x: 0, y: 0 });
+  assert.equal(await page.$eval('#map-pc + .zoom .zoom-out', (b) => b.disabled), true);
+  await page.close();
+  assert.deepEqual(problems, []);
+});
+
+/* Puducherry lies in four parts hundreds of kilometres apart. Each is drawn in
+   its own named frame; Mahe, which the Lok Sabha map holds no shape for, keeps
+   its frame there, and the frame says so. */
+for (const [where, viewport] of MAP_VIEWS) {
+  test(`Puducherry on ${where}: four named insets, every seat inside its own, the result on hover or tap and the Lok Sabha seat's link in each`, async () => {
+    const touch = !!viewport.hasTouch;
+    const { page, problems } = await openState('IN-PY', viewport);
+    const read = (id) => page.evaluate((id) => {
+      const svg = document.getElementById(id);
+      const frames = [...svg.querySelectorAll('rect.inset')].map((r) => r.getBoundingClientRect());
+      const names = [...svg.querySelectorAll('.inset-name')].map((t) => t.textContent);
+      const within = (b, f) => b.left >= f.left - 1 && b.right <= f.right + 1 && b.top >= f.top - 1 && b.bottom <= f.bottom + 1;
+      const count = frames.map(() => 0);
+      let astray = 0;
+      const seats = [...svg.querySelectorAll('path.ac')];
+      for (const p of seats) {
+        const home = frames.findIndex((f) => within(p.getBoundingClientRect(), f));
+        if (home < 0) astray++; else count[home]++;
+      }
+      const box = svg.getBoundingClientRect();
+      return {
+        names, count, astray, seats: seats.length,
+        framesInBox: frames.every((f) => within(f, box)),
+        apart: frames.every((a, i) => frames.slice(i + 1).every((b) => a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1)),
+        namesInFrames: [...svg.querySelectorAll('.inset-name')].every((t, i) => within(t.getBoundingClientRect(), frames[i])),
+        voids: [...svg.querySelectorAll('.inset-void')].map((t) => t.textContent),
+        smallestText: Math.min(...[...svg.querySelectorAll('text')].map((t) => parseFloat(getComputedStyle(t).fontSize))),
+      };
+    }, id);
+    const ac = await read('map-ac');
+    assert.deepEqual(ac.names, ['Puducherry', 'Karaikal', 'Mahe', 'Yanam']);
+    assert.deepEqual([ac.seats, ac.count, ac.astray], [30, [23, 5, 1, 1], 0], 'every seat inside its own inset');
+    assert.ok(ac.framesInBox && ac.apart && ac.namesInFrames, 'the insets lie inside the map, apart, each under its name');
+    assert.deepEqual(ac.voids, []);
+    if (touch) assert.ok(ac.smallestText >= 12, `no text under 12 px on a phone (${ac.smallestText})`);
+    assert.ok(await filled(page, 'map-ac') >= FILL);
+    // the result of a seat in each inset: under the pointer on a desktop, on a tap on a phone
+    for (const name of ['Yanam', 'Mahe', 'Karaikal South', 'Bahour']) {
+      const key = await page.$eval(`#map-ac path[aria-label="${name}, assembly constituency"]`, (p) => p.getAttribute('data-key'));
+      if (touch) {
+        const taps = await homeIn(page, 'map-ac', key, true);
+        assert.ok(taps.at(-1).fits && taps.at(-1).inFrame, `${name} is at tap size in the frame`);
+        if (taps.length === 1) { await page.touchscreen.tap(taps[0].at.x, taps[0].at.y); await settle(); }
+      } else {
+        await page.$eval('#map-ac', (svg) => svg.scrollIntoView({ block: 'center' }));
+        const at = (await seatNow(page, 'map-ac', key, TAP)).at;
+        await page.mouse.move(at.x, at.y, { steps: 3 });
+      }
+      assert.equal(await page.evaluate(() => document.querySelector('#card.on h3')?.textContent), name, `${name}: its result card`);
+      const whole = await page.$('#map-ac + .zoom .zoom-whole:not([disabled])');
+      if (whole) { await whole.click(); await settle(); }
+    }
+    // the Lok Sabha map: the one seat is drawn in three insets, and Mahe's says it is not on this map
+    const pc = await read('map-pc');
+    assert.deepEqual(pc.names, ['Puducherry', 'Karaikal', 'Mahe', 'Yanam']);
+    assert.deepEqual(pc.voids, ['Not onthis map']);
+    assert.ok(pc.framesInBox && pc.apart && pc.namesInFrames);
+    const href = await page.$eval('#map-pc a', (a) => a.getAttribute('href'));
+    assert.match(href, /^\/elections\/india\/mp\/\?s=IN-PY&c=/);
+    await page.close();
+    assert.deepEqual(problems, []);
+    // the seat's link works from each inset that holds a piece of it
+    for (const inset of [0, 1, 3]) {
+      const again = await openState('IN-PY', viewport);
+      await again.page.$eval('#map-pc', (svg) => svg.scrollIntoView({ block: 'center' }));
+      const at = await again.page.evaluate((inset) => {
+        const svg = document.getElementById('map-pc');
+        const f = svg.querySelectorAll('rect.inset')[inset].getBoundingClientRect();
+        const path = svg.querySelector('path.pc');
+        for (let i = 1; i < 40; i++) {
+          for (let j = 1; j < 40; j++) {
+            const x = f.left + (f.width * i) / 40, y = f.top + (f.height * j) / 40;
+            if (document.elementFromPoint(x, y) === path) return { x, y };
+          }
+        }
+        return null;
+      }, inset);
+      assert.ok(at, `inset ${pc.names[inset]} holds a piece of the Lok Sabha seat`);
+      await Promise.all([
+        again.page.waitForNavigation({ waitUntil: 'networkidle0' }),
+        touch ? again.page.touchscreen.tap(at.x, at.y) : again.page.mouse.click(at.x, at.y),
+      ]);
+      assert.equal(await again.page.evaluate(() => location.pathname + location.search), href, `from the ${pc.names[inset]} inset`);
+      await again.page.close();
+      assert.deepEqual(again.problems, []);
+    }
+  });
+}
 
 /* The country list: India's card opens India's page; search, on the device over
    the small index, finds a country by an alias and jumps to its card; a page the

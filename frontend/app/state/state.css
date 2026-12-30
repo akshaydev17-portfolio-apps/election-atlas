@@ -118,6 +118,31 @@ site-theme-picker::part(select){font-family:var(--mono);font-size:.6875rem;lette
   width:min(100%, calc(var(--map-h) * var(--aspect)));
   aspect-ratio:var(--aspect);
 }
+/* A drawn map sits in a box of the same size, with its zoom buttons under it.
+   The drawing is one group, scaled and moved (lib/mapview): lines keep their
+   width at any zoom, a zoomed map is dragged rather than scrolling the page,
+   and the names of a map's insets stay one size. */
+.map-box{position:relative;width:min(100%, calc(var(--map-h) * var(--aspect)))}
+.map-box.zoomed svg{touch-action:none;cursor:grab}
+.map-box.dragging svg,.map-box.dragging .ac,.map-box.dragging .pc{cursor:grabbing}
+.view{transform-origin:0 0}
+.view .ac,.view .pc,.view .edge,.view .inset{vector-effect:non-scaling-stroke}
+.panels.ready .view,.panels.ready .inset-name,.panels.ready .inset-void{transition:transform .28s var(--ease)}
+.map-box.dragging .view,.map-box.dragging .inset-name,.map-box.dragging .inset-void{transition:none}
+@media (prefers-reduced-motion:reduce){
+  .panels.ready .view,.panels.ready .inset-name,.panels.ready .inset-void{transition:none}
+}
+.inset{fill:none;stroke:var(--rule);stroke-width:1;pointer-events:none}
+.inset-name{font-family:var(--mono);font-size:.625rem;letter-spacing:.15em;text-transform:uppercase;
+  fill:var(--muted);pointer-events:none}
+.inset-void{font-family:var(--mono);font-size:.6875rem;fill:var(--muted);pointer-events:none}
+.zoom{display:flex;justify-content:flex-end;gap:4px;margin-top:var(--s2)}
+.zoom button{
+  appearance:none;min-width:32px;height:32px;padding:0 10px;border:1px solid var(--rule);border-radius:2px;
+  background:none;color:var(--ink);font-family:var(--mono);font-size:.75rem;letter-spacing:.04em;cursor:pointer;
+}
+.zoom button[disabled]{opacity:.35;cursor:default}
+.zoom button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .pc,.ac{fill:var(--c);stroke:none;cursor:pointer}
 #map-pc .pc{stroke:var(--paper);stroke-width:.75;stroke-linejoin:round}
 #map-ac .ac{stroke:var(--paper);stroke-width:.5;stroke-linejoin:round}
@@ -417,7 +442,8 @@ td .d{font-weight:500;letter-spacing:.02em}
    Only sizes change here; the desktop declarations above stay as they are. */
 @media (max-width:640px){
   .lbl,.back,.tier,.search-count,.search-clear,
-  #card .sub,#card th,#card .bye-title,.reset,th,.belt-asof,.find-label,.photo-link,.credits{font-size:.75rem}
+  #card .sub,#card th,#card .bye-title,.reset,th,.belt-asof,.find-label,.photo-link,.credits,.inset-name,.inset-void{font-size:.75rem}
+  .zoom button{min-width:40px;height:40px;font-size:.8125rem}
   .caveat,site-theme-picker::part(select),#card .meta,#card table,#card .bye table,#card .vacant-note,
   table,.pager button,.pager-ell,.reset.loud,.void p{font-size:.8125rem}
 }

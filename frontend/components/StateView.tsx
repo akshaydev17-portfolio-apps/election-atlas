@@ -5,8 +5,9 @@
    state council of ministers under the assembly. Every Lok Sabha seat on the map
    is a link to its member's page. The two panels never share a
    year, a selection or a focus: they are different elections on different
-   cycles. */
-import { geoMercator, geoPath } from 'd3-geo';
+   cycles. Each map zooms, and a territory that lies in parts far apart is drawn
+   as one inset a part (lib/mapview). */
+import { geoMercator, geoPath, type GeoPath, type GeoProjection } from 'd3-geo';
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
 import { feature, merge } from 'topojson-client';
 import type { Topology } from 'topojson-specification';
@@ -20,6 +21,10 @@ import {
 } from '@/lib/atlas';
 import { DATA, pageURL } from '@/lib/base';
 import { UNOPPOSED_NOTE, cardModel, type Candidate, type CardFoot, type CardHead, type SeatResolved } from '@/lib/card';
+import {
+  FRAME_LABEL, TAP, WHOLE, areasOf, clampView, closestZoom, frameBoxes, polygonsOf, splitByArea, tapZoom, widestOf,
+  zoomBy, zoomTo, type Area, type AreasDoc, type Box, type Poly, type Pt, type View, type Widest,
+} from '@/lib/mapview';
 import { seatLink, sharedSeatKeys, type AcTopoDoc } from '@/lib/mla';
 import { memberMatches, regionLeader, seatLabel, sortMinisters, type Sort, type SortKey, type Tense } from '@/lib/national';
 import { partyAt } from '@/lib/parties';
@@ -61,6 +66,7 @@ type Core = {
   symbols: SymbolsDoc;
   stateFeature: GeoFeature;
   aspect: number;
+  areas: Area[] | null;       // the parts a territory lying far apart is drawn in; null: one frame
   pcShapes: Shape[];
   acShapes: Shape[] | null;   // the current assembly map; null: the assembly is not mapped
   acOutline: GeoFeature | null;
@@ -134,9 +140,10 @@ async function loadCore(search: string): Promise<{ core: Core } | { fatal: strin
   if (!core.every(r => r.ok)) return { fatal: 'the atlas data could not be loaded' };
   const [manifest, regionsDoc, partiesDoc, statesTopo] = core.map(r => (r as { doc: unknown }).doc) as
     [Manifest, RegionsDoc, PartiesDoc, Topology];
-  const [coverageRes, avail, symbolsRes] = await Promise.all([
+  const [coverageRes, avail, symbolsRes, areasRes] = await Promise.all([
     fetchOptional<Coverage>(DATA + 'geo/ac/coverage.json'), loadAvailability(DATA),
     fetchOptional<SymbolsDoc>(DATA + 'parties-symbols.json'),
+    fetchOptional<AreasDoc>(DATA + 'geo/areas.json'),
   ]);
   const coverage: Coverage = coverageRes.ok ? coverageRes.doc : { checked: {} };
   const regionByCode = new Map(regionsDoc.regions.map(r => [r.code, r]));
@@ -162,6 +169,7 @@ async function loadCore(search: string): Promise<{ core: Core } | { fatal: strin
   if (!stateFeature) return { fatal: 'the Lok Sabha map could not be loaded', region };
 
   const pb = geoPath(geoMercator().fitSize([1000, 1000], stateFeature)).bounds(stateFeature);
+  const areas = areasOf(areasRes.ok ? areasRes.doc : null, stateCode);
   const uidToSeat = new Map(pcs.features.map(f => [String(f.properties.unique_id), String(f.properties.ls_seat_code)]));
   // the member record is keyed by geometry unique_id; the card is keyed by ls_seat_code
   const seatToUid = new Map<string, string>();
@@ -173,7 +181,9 @@ async function loadCore(search: string): Promise<{ core: Core } | { fatal: strin
       parties: partiesDoc.parties,
       fallback: partiesDoc.fallback,
       symbols: symbolsRes.ok ? symbolsRes.doc : { symbols: {} },
-      aspect: (pb[1][0] - pb[0][0]) / Math.max(1e-6, pb[1][1] - pb[0][1]),
+      /* One frame takes the territory's own shape; a map of insets is square. */
+      aspect: areas ? 1 : (pb[1][0] - pb[0][0]) / Math.max(1e-6, pb[1][1] - pb[0][1]),
+      areas,
       /* Each seat of the Lok Sabha map links to its MP page, under the key that
          page resolves through the same map (lib/mp.ts findSeat), whether or not
          a fund or Lok Sabha record has been added for it. */
@@ -599,6 +609,7 @@ export default function StateView() {
                   <StateMap
                     which="ac" svgId="map-ac" groupClass="acs" label="Legislative assembly constituencies of this state."
                     stateFeature={acData?.earlier?.outline ?? core.acOutline ?? core.stateFeature} shapes={acShown} paint={acPaint} wholeFill={null}
+                    areas={core.areas}
                     focus={focus.ac} onOver={onShapeOver} onMove={onShapeMove} onLeave={onShapeLeave}
                   />
                 ) : (
@@ -645,6 +656,7 @@ export default function StateView() {
                 <StateMap
                   which="pc" svgId="map-pc" groupClass="pcs" label="Lok Sabha constituencies of this state."
                   stateFeature={core.stateFeature} shapes={core.pcShapes} paint={pcPaint} wholeFill={wholeFill}
+                  areas={core.areas}
                   focus={focus.pc} onOver={onShapeOver} onMove={onShapeMove} onLeave={onShapeLeave}
                 />
               ) : (
@@ -663,13 +675,27 @@ export default function StateView() {
 }
 
 /* ── one map ──────────────────────────────────────────────────────────── *
- * The svg's CSS fixes its box (the state's own aspect ratio, bound by the map
+ * The map's CSS fixes its box (the state's own aspect ratio, bound by the map
  * height); the drawing is projected to whatever size that comes to and redrawn
  * on resize. Focus + context: one mask whose hole is the focused shape (or the
  * union of a party's seats) holds a paper wash off it and casts a blurred
  * shadow under it, so moving the focus is two `d` writes. A shape that opens a
  * page is drawn inside a link to it, so the browser does the navigating (a
- * click, Enter, or a new tab); the others are focusable and open nothing. */
+ * click, Enter, or a new tab); the others are focusable and open nothing.
+ *
+ * Frames: a map is drawn in one frame, or, where the territory lies in parts far
+ * apart (`areas`), in one named frame a part, each fitted to its own part. A
+ * part this map holds no shape for keeps its frame, which says so.
+ *
+ * Zoom: the drawing sits in one group that is scaled and moved. A click or tap
+ * on a seat drawn smaller than TAP zooms in on that seat instead of acting on
+ * it; the buttons under the map zoom in and out about the middle; a drag moves a
+ * zoomed map. The closest zoom is the one at which the map's smallest seat
+ * clears TAP. A key press on a link still opens it at any size. */
+type Frame = { name: string | null; box: Box; proj: GeoProjection; path: GeoPath };
+/* A part the map holds no shape for: its frame is drawn, named, and says so. */
+type NamedFrame = { name: string; box: Box; empty: boolean };
+
 const StateMap = memo(function StateMap(props: {
   which: Which;
   svgId: string;
@@ -680,14 +706,20 @@ const StateMap = memo(function StateMap(props: {
   paint: Map<string, { fill: string; bye: boolean; vacant: boolean }>;
   /* A state-level year: the whole state in one fill, and no constituency drawn. */
   wholeFill: string | null;
+  areas: Area[] | null;
   focus: ReadonlySet<string>;
   onOver: (which: Which, key: string, x: number, y: number) => void;
   onMove: (x: number, y: number) => void;
   onLeave: (which: Which) => void;
 }) {
-  const { which, shapes, paint, focus, wholeFill, stateFeature } = props;
+  const { which, shapes, paint, focus, wholeFill, stateFeature, areas } = props;
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState<{ W: number; H: number } | null>(null);
+  const [view, setView] = useState<View>(WHOLE);
+  const [dragging, setDragging] = useState(false);
+  const drag = useRef<{ id: number; x: number; y: number; from: View; moved: boolean } | null>(null);
+  /* A drag ends in a click on whatever lies under the pointer: that click is not one. */
+  const dragged = useRef(false);
 
   useLayoutEffect(() => {
     const el = svg.current;
@@ -707,13 +739,49 @@ const StateMap = memo(function StateMap(props: {
   const geom = useMemo(() => {
     if (!size) return null;
     const { W, H } = size;
-    const pathGen = geoPath(geoMercator().fitExtent([[2, 2], [W - 2, H - 2]], stateFeature));
-    return {
-      W, H,
-      edge: pathGen(stateFeature) || '',
-      d: new Map(shapes.map(s => [s.key, pathGen(s.f) || ''])),
+    /* The outline's pieces, one list a frame; each frame is fitted to its own. */
+    const outline = areas ? splitByArea(stateFeature.geometry, areas) : [polygonsOf(stateFeature.geometry)];
+    const boxes = frameBoxes(outline.length, W, H);
+    const frames: (Frame | null)[] = outline.map((polys, i) => {
+      if (!polys.length) return null;
+      const b = boxes[i];
+      const inner: [[number, number], [number, number]] = areas
+        ? [[b.x + 6, b.y + FRAME_LABEL + 4], [b.x + b.w - 6, b.y + b.h - 6]]
+        : [[2, 2], [W - 2, H - 2]];
+      const proj = geoMercator().fitExtent(inner, { type: 'MultiPolygon', coordinates: polys } as Geometry);
+      return { name: areas ? areas[i].name : null, box: b, proj, path: geoPath(proj) };
+    });
+    /* A geometry as drawn: its path, and its pieces in the frame's own px. */
+    const drawn = (g: Geometry) => {
+      const pieces = areas ? splitByArea(g, areas) : [polygonsOf(g)];
+      let d = '';
+      const px: Poly[] = [];
+      pieces.forEach((polys, i) => {
+        const f = frames[i];
+        if (!f || !polys.length) return;
+        d += f.path({ type: 'MultiPolygon', coordinates: polys } as Geometry) || '';
+        for (const poly of polys) px.push(poly.map(ring => ring.map(c => f.proj(c) as Pt)));
+      });
+      return { d, px };
     };
-  }, [size, shapes, stateFeature]);
+    const d = new Map<string, string>();
+    const widest = new Map<string, Widest>();
+    for (const s of shapes) {
+      const g = drawn(s.f.geometry);
+      d.set(s.key, g.d);
+      widest.set(s.key, widestOf(g.px));
+    }
+    return {
+      W, H, d, widest,
+      edge: drawn(stateFeature.geometry).d,
+      frames: areas ? areas.map((a, i): NamedFrame => ({ name: a.name, box: boxes[i], empty: !frames[i] })) : [],
+      /* The closest zoom: the one at which the smallest seat clears TAP. */
+      K: closestZoom([...widest.values()].map(w => w.d)),
+    };
+  }, [size, shapes, stateFeature, areas]);
+
+  /* Another map, or the same one at another size, is shown whole. */
+  useEffect(() => { setView(WHOLE); }, [geom]);
 
   const focusD = useMemo(() => {
     if (!geom || wholeFill !== null) return '';
@@ -727,62 +795,134 @@ const StateMap = memo(function StateMap(props: {
     return el ? el.getAttribute('data-key') : null;
   };
   const mask = `m-${which}`;
-  const blur = geom ? Math.max(3.5, geom.W / 145) : 3.5;
-  const drop = geom ? Math.max(4, geom.W / 105) : 4;
+  const k = view.k;
+  const zoomable = !!geom && wholeFill === null && geom.K > 1;
+  /* The shadow is drawn inside the zoomed group: sized so it looks the same at any zoom. */
+  const blur = (geom ? Math.max(3.5, geom.W / 145) : 3.5) / k;
+  const drop = (geom ? Math.max(4, geom.W / 105) : 4) / k;
+  /* Shown whole, the drawing may run a little past its box (a marked seat's
+     outline, the shadow); zoomed, it is cut at the box. */
+  const spill = k > 1 ? 0 : 14;
+  const zoom = (to: number) => { if (geom) setView(v => zoomBy(v, to, geom.W, geom.H, geom.K)); };
 
   return (
-    <svg
-      id={props.svgId} ref={svg} role="group" aria-label={props.label}
-      viewBox={geom ? `0 0 ${geom.W} ${geom.H}` : undefined}
-      onPointerOver={e => { const k = keyOf(e.target); if (k) props.onOver(which, k, e.clientX, e.clientY); }}
-      onPointerMove={e => { if (keyOf(e.target)) props.onMove(e.clientX, e.clientY); }}
-      onPointerLeave={() => props.onLeave(which)}
-      onFocus={e => {
-        const k = keyOf(e.target);
-        if (!k) return;
-        const r = (e.target as Element).getBoundingClientRect();
-        props.onOver(which, k, r.left + r.width / 2, r.top + r.height / 2);
-      }}
-      onBlur={() => props.onLeave(which)}
-    >
-      {geom && (
-        <>
-          <defs>
-            <mask id={mask} maskUnits="userSpaceOnUse" x="0" y="0" width={geom.W} height={geom.H}>
-              <rect x="0" y="0" width={geom.W} height={geom.H} fill="#fff" />
-              <path className="hole" fill="#000" d={focusD} />
-            </mask>
-            <filter id={`f${mask}`} x="-30%" y="-30%" width="160%" height="160%">
-              <feGaussianBlur stdDeviation={blur.toFixed(2)} />
-            </filter>
-          </defs>
-          <g className={props.groupClass}>
-            {wholeFill !== null
-              ? <path className="stf" d={geom.edge} style={{ '--c': wholeFill } as CSSProperties} />
-              : shapes.map(s => {
-                  const p = paint.get(s.key);
-                  const cls = (which === 'ac' ? 'ac' : 'pc') + (p?.bye ? ' bye' : '') + (p?.vacant ? ' vacant' : '')
-                    + (focus.has(s.key) ? ' marked' : '');
-                  const style = { '--c': p?.fill ?? 'var(--paper-2)' } as CSSProperties;
-                  return s.href ? (
-                    <a key={s.key} href={s.href} data-key={s.key} aria-label={s.label}>
-                      <path d={geom.d.get(s.key)} className={cls} data-key={s.key} style={style} />
-                    </a>
-                  ) : (
-                    <path
-                      key={s.key} d={geom.d.get(s.key)} className={cls} data-key={s.key}
-                      tabIndex={0} role="button" aria-label={s.label} style={style}
-                    />
-                  );
-                })}
-          </g>
-          <rect className="scrim" x="0" y="0" width={geom.W} height={geom.H} mask={`url(#${mask})`} />
-          <path className="lift" d={focusD} mask={`url(#${mask})`} filter={`url(#f${mask})`}
-            transform={`translate(0,${drop.toFixed(1)})`} />
-          <path className="edge" d={geom.edge} />
-        </>
+    <div className={'map-box' + (k > 1 ? ' zoomed' : '') + (dragging ? ' dragging' : '')}>
+      <svg
+        id={props.svgId} ref={svg} role="group" aria-label={props.label}
+        viewBox={geom ? `0 0 ${geom.W} ${geom.H}` : undefined}
+        onPointerOver={e => {
+          if (drag.current?.moved) return;
+          const key = keyOf(e.target);
+          if (key) props.onOver(which, key, e.clientX, e.clientY);
+        }}
+        onPointerDown={e => {
+          dragged.current = false;
+          if (k > 1 && e.button === 0) drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, from: view, moved: false };
+        }}
+        onPointerMove={e => {
+          const g = drag.current;
+          if (g && g.id === e.pointerId && geom) {
+            const dx = e.clientX - g.x, dy = e.clientY - g.y;
+            if (!g.moved && Math.hypot(dx, dy) < 6) return;
+            if (!g.moved) {
+              g.moved = true; dragged.current = true;
+              setDragging(true);
+              svg.current?.setPointerCapture(e.pointerId);
+              props.onLeave(which);
+            }
+            setView(clampView({ k: g.from.k, x: g.from.x + dx, y: g.from.y + dy }, geom.W, geom.H, geom.K));
+            return;
+          }
+          if (keyOf(e.target)) props.onMove(e.clientX, e.clientY);
+        }}
+        onPointerUp={e => { if (drag.current?.id === e.pointerId) { drag.current = null; setDragging(false); } }}
+        onPointerCancel={e => { if (drag.current?.id === e.pointerId) { drag.current = null; setDragging(false); } }}
+        onClickCapture={e => {
+          if (dragged.current) { dragged.current = false; e.preventDefault(); e.stopPropagation(); return; }
+          /* A key press on a link (a click with no pointer) opens it at any size. */
+          if (!geom || !zoomable || e.detail === 0) return;
+          const key = keyOf(e.target);
+          const w = key ? geom.widest.get(key) : undefined;
+          if (!w || w.d * k >= TAP) return;
+          e.preventDefault();
+          setView(zoomTo(w.x, w.y, Math.max(k, tapZoom(w.d)), geom.W, geom.H, geom.K));
+        }}
+        onPointerLeave={() => props.onLeave(which)}
+        onFocus={e => {
+          const key = keyOf(e.target);
+          if (!key) return;
+          const r = (e.target as Element).getBoundingClientRect();
+          props.onOver(which, key, r.left + r.width / 2, r.top + r.height / 2);
+        }}
+        onBlur={() => props.onLeave(which)}
+      >
+        {geom && (
+          <>
+            <defs>
+              <mask id={mask} maskUnits="userSpaceOnUse" x="0" y="0" width={geom.W} height={geom.H}>
+                <rect x="0" y="0" width={geom.W} height={geom.H} fill="#fff" />
+                <path className="hole" fill="#000" d={focusD} />
+              </mask>
+              <filter id={`f${mask}`} x="-30%" y="-30%" width="160%" height="160%">
+                <feGaussianBlur stdDeviation={blur.toFixed(3)} />
+              </filter>
+              <clipPath id={`c${mask}`}>
+                <rect x={-spill} y={-spill} width={geom.W + 2 * spill} height={geom.H + 2 * spill} />
+              </clipPath>
+            </defs>
+            <g clipPath={`url(#c${mask})`}>
+              <g className="view" style={{ transform: `translate(${view.x}px,${view.y}px) scale(${k})` }}>
+                {geom.frames.map(f => (
+                  <rect key={f.name} className="inset" x={f.box.x + 0.5} y={f.box.y + 0.5} width={f.box.w - 1} height={f.box.h - 1} />
+                ))}
+                <g className={props.groupClass}>
+                  {wholeFill !== null
+                    ? <path className="stf" d={geom.edge} style={{ '--c': wholeFill } as CSSProperties} />
+                    : shapes.map(s => {
+                        const p = paint.get(s.key);
+                        const cls = (which === 'ac' ? 'ac' : 'pc') + (p?.bye ? ' bye' : '') + (p?.vacant ? ' vacant' : '')
+                          + (focus.has(s.key) ? ' marked' : '');
+                        const style = { '--c': p?.fill ?? 'var(--paper-2)' } as CSSProperties;
+                        return s.href ? (
+                          <a key={s.key} href={s.href} data-key={s.key} aria-label={s.label}>
+                            <path d={geom.d.get(s.key)} className={cls} data-key={s.key} style={style} />
+                          </a>
+                        ) : (
+                          <path
+                            key={s.key} d={geom.d.get(s.key)} className={cls} data-key={s.key}
+                            tabIndex={0} role="button" aria-label={s.label} style={style}
+                          />
+                        );
+                      })}
+                </g>
+                <rect className="scrim" x="0" y="0" width={geom.W} height={geom.H} mask={`url(#${mask})`} />
+                <path className="lift" d={focusD} mask={`url(#${mask})`} filter={`url(#f${mask})`}
+                  transform={`translate(0,${drop.toFixed(3)})`} />
+                <path className="edge" d={geom.edge} />
+              </g>
+              {/* A part's name stays one size: it is placed where the zoom puts its frame's corner. */}
+              {geom.frames.map(f => (
+                <text key={f.name} className="inset-name" x="0" y="0"
+                  style={{ transform: `translate(${view.x + (f.box.x + 7) * k}px,${view.y + (f.box.y + 13) * k}px)` }}>{f.name}</text>
+              ))}
+              {geom.frames.filter(f => f.empty).map(f => (
+                <text key={f.name} className="inset-void" x="0" y="0" textAnchor="middle"
+                  style={{ transform: `translate(${view.x + (f.box.x + f.box.w / 2) * k}px,${view.y + (f.box.y + f.box.h / 2) * k}px)` }}>
+                  <tspan x="0">Not on</tspan><tspan x="0" dy="1.3em">this map</tspan>
+                </text>
+              ))}
+            </g>
+          </>
+        )}
+      </svg>
+      {zoomable && (
+        <div className="zoom" role="group" aria-label={`Zoom the ${which === 'ac' ? 'assembly' : 'Lok Sabha'} map`}>
+          <button type="button" className="zoom-out" aria-label="Zoom out" disabled={k <= 1} onClick={() => zoom(k / 2)}>−</button>
+          <button type="button" className="zoom-in" aria-label="Zoom in" disabled={k >= geom.K} onClick={() => zoom(k * 2)}>+</button>
+          <button type="button" className="zoom-whole" disabled={k <= 1} onClick={() => setView(WHOLE)}>Whole map</button>
+        </div>
       )}
-    </svg>
+    </div>
   );
 });
 
