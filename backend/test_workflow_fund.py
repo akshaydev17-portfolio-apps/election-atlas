@@ -56,10 +56,11 @@ class TheFundHarvestWritesPreProdOnly(base.TheParliamentHarvestWritesPreProdOnly
         self.assertEqual(asks, [['python3', 'harvest/fund.py', '--out', '$RUNNER_TEMP/mp/documents', '--report', '$RUNNER_TEMP/mp/harvest-report.json']])
         for name in base.ALL:
             for job_name, job, step in steps(name):
+                ran = [word for words in commands(step.get('run', '')) for word in words]
                 if (name, job_name) != (self.NAME, 'harvest'):
-                    self.assertNotIn('harvest/fund.py', step.get('run', ''), f'{name} {job_name}: a second place the requests are sent from')
+                    self.assertNotIn('harvest/fund.py', ran, f'{name} {job_name}: a second place the requests are sent from')
                 if name == self.NAME:
-                    self.assertNotIn('harvest/parliament.py', step.get('run', ''), 'the fund\'s run asks sansad.in nothing')
+                    self.assertNotIn('harvest/parliament.py', ran, 'the fund\'s run asks sansad.in nothing')
 
     def test_the_record_job_runs_whatever_happened_and_can_write_contents_and_issues_only(self):
         job = jobs(self.NAME)['record']
