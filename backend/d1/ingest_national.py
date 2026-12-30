@@ -2,7 +2,7 @@
 """Turn national records into SQL for the election-atlas D1 database.
 
     python3 backend/d1/ingest_national.py --records <dir> --out national.sql
-        [--manifest countries/GB/inputs/manifest.json ...] 
+        [--manifest countries/GB/inputs/manifest.json ...]
         [--skip-present present.txt]
 
 A national record is one election of one country's national house, in the one

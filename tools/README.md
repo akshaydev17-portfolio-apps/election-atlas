@@ -13,10 +13,11 @@ below are relative to it). A country's own harvesters live under
 
 ## The source registry
 
-`countries/<CC>/sources.json` (today `countries/IN/sources.json`) is the one
+`countries/<CC>/sources.json`, one file a country, together form the one
 allow-list: each publisher's `id`, `hosts`, `licence`, `licence_url` and
-`licence_checked`, and per election the official table its harvester reads and
-the second table it cross-checks before writing. `harvest/registry.py` reads
+`licence_checked` (and, where a licence asks for a credit, the
+`licence_name` and `attribution` a national record carries), and per election the official table its harvester reads and
+each second table it cross-checks before writing. `harvest/registry.py` reads
 every country's file. `harvest/validate.py` passes a source URL whose host is
 one of its publisher's hosts or a subdomain of one; `check_provenance.py` drops a
 leading `www.` and requires the host to be exactly a registered host. Adding a publisher is an edit there plus a migration that
@@ -26,7 +27,8 @@ checks the registry's shape and that both gates read it.
 ## The two gates
 
 - `harvest/validate.py`: the per-record gate every harvester runs before writing
-  and `backend/d1/ingest.py` runs before any SQL is written.
+  `backend/d1/ingest.py` and
+  `backend/d1/ingest_national.py` run before any SQL is written.
   `python3 harvest/validate.py [--cache DIR] <files or dirs>` exits non-zero and
   lists every record that is not published, names a publisher or host the
   registry does not hold, has a sha256 that does not match the cached source, or
