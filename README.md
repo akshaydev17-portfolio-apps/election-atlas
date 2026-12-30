@@ -610,7 +610,7 @@ pre-prod's. None of them reaches Cloudflare.
 records the first decisions and what the first pre-prod deploy showed;
 `docs/adr/0007-a-release-has-a-version-its-notes-are-drawn-as-the-tools-blocks-and-its-commit-is-tagged.md`
 records versions, the tag, the move to the tool's version 8.0.0 and what is still not shown;
-`docs/adr/0008-the-tool-moves-to-v9-0-0-before-the-first-versioned-release.md` records the move
+`docs/adr/0009-the-tool-moves-to-v9-0-0-before-the-first-versioned-release.md` records the move
 to 9.0.0, what it changes for the atlas and what only the real stores can show.
 
 ## Workflows (GitHub Actions, environments `preprod` and `production`)

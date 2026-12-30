@@ -74,7 +74,7 @@ names commit `39c475ecc4457c8918d89682534ec841cdb868ed`, the commit the moving `
 made the move to version 2, and ADR 0007 the move from 2 to 8, with what each version's step
 changed here.
 
-**Added 2026-12-30.** ADR 0008 moves them to `@v9.0.0` and adds one rule to the test below: no
+**Added 2026-12-30.** ADR 0009 moves them to `@v9.0.0` and adds one rule to the test below: no
 line names a version of the tool before `v9.0.0`. It still holds no number above that.
 
 ## Consequences

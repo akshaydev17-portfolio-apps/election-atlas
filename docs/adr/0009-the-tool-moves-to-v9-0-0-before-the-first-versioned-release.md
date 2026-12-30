@@ -1,4 +1,4 @@
-# 8. The tool moves to v9.0.0 before the first versioned release
+# 9. The tool moves to v9.0.0 before the first versioned release
 
 Status: Accepted
 Date: 2026-12-30
@@ -104,7 +104,7 @@ with `v9.0.0`, `flags notes --env preprod` must print `before` with all six line
 
 **What the first pre-prod deploy on `v9.0.0` shows:** that the five actions of that job
 (`check-env`, `check-access`, `seed`, `migrate`, `verify-deploy`) resolve at `@v9.0.0` on a
-runner and do what they did at `v8.0.0`; `ci.yml` shows the same for `check-env` and
+runner and do what they did at `v8.0.0` (`seed` only if that deploy makes a copy, ADR 0008); `ci.yml` shows the same for `check-env` and
 `flags-check` on the pull request. **It shows nothing about a store.** No step of that job reads
 or writes one, so a green pre-prod deploy is not evidence that `v9.0.0` works on pre-prod's
 store.
