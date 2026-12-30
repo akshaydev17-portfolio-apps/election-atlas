@@ -312,8 +312,8 @@ step gets a refusal. So does a request to any other host, with one named excepti
   a host that is not this machine (127.0.0.0/8, ::1, localhost) is refused before any connection is
   made, and is not tried again, unless `GITHUB_ACTIONS` is `true` and `GITHUB_WORKFLOW_REF` names
   the workflow file that the calling script writes down as its own. No flag, argument or other
-  variable turns it off or adds a host. The message says why and names the stand-in, `tools/mp_standin.py`; the
-  script exits 1 having built nothing.
+  variable turns it off or adds a host. The message says why and names the stand-in,
+  `tools/mp_standin.py`; the script exits 1 having built nothing.
 - GitHub documents both among its default environment variables ("Variables reference",
   https://docs.github.com/en/actions/reference/workflows-and-actions/variables, read 2026-12-30):
   `GITHUB_ACTIONS` is "Always set to `true` when GitHub Actions is running the workflow", and
@@ -403,8 +403,9 @@ step gets a refusal. So does a request to any other host, with one named excepti
   paired, two sitting members, a document the gate refuses.
 - The guard on the real host: refused with no runner variables, with another workflow's ref and with
   `GITHUB_ACTIONS` unset, nothing sent and nothing retried; allowed with both right, through an
-  opener that sends nothing; this machine always allowed; both scripts, run with no runner
-  variables, exit 1 with the message and try no connection.
+  opener that sends nothing; this machine always allowed; the one exempt host allowed with no runner
+  variables, through the same opener, and names that only look like it refused; both scripts, run
+  with no runner variables, exit 1 with the message and try no connection.
 - The publish job against a bucket in memory: a first publish, nothing changed, one document
   changed, the manifest last, a read-back that differs, an object already there with other
   bytes, a held roster and its release on the third day, the same count with other seats empty
