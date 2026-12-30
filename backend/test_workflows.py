@@ -1767,6 +1767,8 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
         self.assertEqual(started_by['schedule'], [{'cron': '17 21 * * *'}], 'once a day, and not at the start of an hour')
         self.assertEqual(started_by['workflow_dispatch'], {'inputs': {
             'rollback_to': {'description': started_by['workflow_dispatch']['inputs']['rollback_to']['description'], 'required': False, 'type': 'string', 'default': ''},
+            'rollback_of': {'description': started_by['workflow_dispatch']['inputs']['rollback_of']['description'], 'required': False, 'type': 'choice',
+                            'options': ['roster', 'record'], 'default': 'roster'},
             'full': {'description': started_by['workflow_dispatch']['inputs']['full']['description'], 'required': False, 'type': 'boolean', 'default': False}}})
 
     def test_it_is_the_only_workflow_a_schedule_starts(self):
@@ -1801,8 +1803,9 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
         self.assertEqual([value for value in values(doc) if 'production' in value], [])
         self.assertEqual({job_name: job['environment'] for job_name, job in doc['jobs'].items() if 'environment' in job},
                          {'ready': {'name': 'preprod', 'deployment': False}, 'publish': {'name': 'preprod', 'deployment': False}})
-        self.assertEqual([value for value in values(doc) if 'inputs.' in value and 'inputs.rollback_to' not in value], ['${{ inputs.full }}'],
-                         'the one other input says how much is asked of sansad.in, and reaches no step that writes')
+        self.assertEqual([value for value in values(doc) if 'inputs.' in value and 'inputs.rollback_to' not in value],
+                         ['${{ inputs.full }}', '${{ inputs.rollback_of }}'],
+                         'the other inputs say how much is asked of sansad.in, which reaches no step that writes, and what a rollback puts back')
         self.assertEqual([value for value in values(doc) if 'vars.' in value], [], 'no repository or environment variable decides anything')
         self.assertNotIn('env', doc)
 
@@ -1947,7 +1950,7 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
         for job_name, _, step in steps(self.NAME):
             with self.subTest(job=job_name, step=step.get('name')):
                 self.assertNotIn('${{', step.get('run', ''), 'an input or an output reaches a script through its environment, never as its text')
-        self.assertEqual(jobs(self.NAME)['publish']['env'], {'ROLLBACK_TO': '${{ inputs.rollback_to }}'})
+        self.assertEqual(jobs(self.NAME)['publish']['env'], {'ROLLBACK_TO': '${{ inputs.rollback_to }}', 'ROLLBACK_OF': '${{ inputs.rollback_of }}'})
 
     def test_no_checkout_leaves_the_token_behind(self):
         checkouts = [step for _, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/checkout@')]
@@ -2010,13 +2013,17 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
 
     def test_both_ways_of_running_the_publish_step_reach_the_script(self):
         job, step = named(self.NAME, self.PUBLISHES)
-        for rollback, want in (('', ['--documents', '{tmp}/mp/documents']), ('20261230T212000Z', ['--rollback-to', '20261230T212000Z'])):
-            with self.subTest(rollback=rollback), tempfile.TemporaryDirectory() as tmp:
+        back = ['--rollback-to', '20261230T212000Z']
+        only = lambda *names: [word for name in names for word in ('--only', name)]     # noqa: E731
+        roster = back + only('seats', 'sessions', 'roster')
+        for rollback, of, want in (('', 'roster', ['--documents', '{tmp}/mp/documents']), ('20261230T212000Z', 'roster', roster), ('20261230T212000Z', '', roster),
+                                   ('20261230T212000Z', 'record', back + only('bills', 'question-total', 'attendance', 'questions'))):
+            with self.subTest(rollback=rollback, of=of), tempfile.TemporaryDirectory() as tmp:
                 stub = Path(tmp) / 'bin'
                 stub.mkdir()
                 (stub / 'python3').write_text('#!/bin/sh\nprintf \'%s\\n\' "$@" > "$RUNNER_TEMP/argv"\n')
                 (stub / 'python3').chmod(0o755)
-                done = run_step(job, step, {'PATH': f'{stub}:{os.environ["PATH"]}', 'RUNNER_TEMP': tmp, 'ROLLBACK_TO': rollback, 'R2_BUCKET': 'the-bucket'}, tmp)
+                done = run_step(job, step, {'PATH': f'{stub}:{os.environ["PATH"]}', 'RUNNER_TEMP': tmp, 'ROLLBACK_TO': rollback, 'ROLLBACK_OF': of, 'R2_BUCKET': 'the-bucket'}, tmp)
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertEqual((Path(tmp) / 'argv').read_text().split(),
                                  ['harvest/publish.py', '--instance', 'preprod', '--bucket', 'the-bucket', *[word.format(tmp=tmp) for word in want],

@@ -1,4 +1,4 @@
-# 12. The Parliament record is read in passes, published per seat to pre-prod, and replaces a file collected by hand only when whole
+# 13. The Parliament record is read in passes, published per seat to pre-prod, and replaces a file collected by hand only when whole
 
 Status: Accepted when this change merges. Extends
 [ADR 0011](0011-the-mp-page-names-the-sitting-member-from-a-daily-check-published-to-pre-prod-only.md),
@@ -63,6 +63,17 @@ Sabha and about 36,000 questions.
 8. **The sweep counts each page's figures again** from the documents the page names. Once any
    page names record documents, a seat with a sitting member whose page shows no record at all
    is a failure; a page still showing its file is not.
+
+9. **A rollback puts back the roster or the record, not the whole manifest.** The manifest is
+   shared: with another Harvester's entries in it (the fund record's, built beside this), putting
+   back a whole kept manifest would undo them, and putting the roster back would undo the record.
+   `harvest/publish.py --rollback-to … --only <name>` (repeatable) puts back the documents of
+   those names and leaves every other entry as the current manifest has it; one of those names
+   that the kept manifest does not have is taken out. The workflow passes the names from its
+   input `rollback_of`: `roster` (the default: `seats`, `sessions`, `roster`) or `record`
+   (`bills`, `question-total`, `attendance`, `questions`). This replaces what ADR 0011 says a
+   rollback writes back. A run without `--only` still restores the whole manifest, and is run by
+   no workflow.
 
 ## Consequences
 

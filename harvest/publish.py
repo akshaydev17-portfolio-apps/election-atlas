@@ -3,7 +3,7 @@
 
     python3 harvest/publish.py --instance preprod --bucket <bucket> --check [--published <file>] [--report <file>]
     python3 harvest/publish.py --instance preprod --bucket <bucket> --documents <directory> [--report <file>]
-    python3 harvest/publish.py --instance preprod --bucket <bucket> --rollback-to 20261230T211700Z [--report <file>]
+    python3 harvest/publish.py --instance preprod --bucket <bucket> --rollback-to 20261230T211700Z [--only roster] [--report <file>]
 
 --instance is the instance of the job (harvest/instances.py; there is one,
 `preprod`) and --bucket the bucket the workflow read from the Worker config
@@ -80,7 +80,11 @@ records it. Any failure before that write leaves the manifest as it was.
 must still be in the bucket with the bytes it names, and then that set is
 written as the current manifest. Nothing is fetched and no document is written.
 The next scheduled run publishes what the source says then, so a rollback
-holds only while the workflow is disabled or the fault is fixed.
+holds only while the workflow is disabled or the fault is fixed. With --only
+<name> it puts back the documents of that name alone (`questions` is every
+seat's two question documents) and leaves the others as the current manifest has
+them, whichever Harvester wrote them. A document of that name the kept manifest
+does not have is taken out: that manifest is from before it was first published.
 
 Nothing is ever deleted: superseded documents and kept manifests stay in the
 bucket.
@@ -396,8 +400,16 @@ def publish(documents, bucket, now, say=print):
     return report
 
 
-def rollback(stamp, bucket, now, say=print):
-    """Write the set a kept manifest names as the current one. Returns the report. Raises Stopped."""
+def group(kind):
+    """The name `--only` takes for a document's kind: `questions/S19_11.open` and `questions.open` are both `questions`."""
+    return kind.split('/')[0].split('.')[0]
+
+
+def rollback(stamp, bucket, now, say=print, only=None):
+    """Write the set a kept manifest names as the current one. Returns the report. Raises Stopped.
+
+    With `only`, a list of names (`group`): those documents alone are put back as the kept manifest has them,
+    and every other stays as the current manifest has it. One the kept manifest does not have is taken out."""
     try:
         key = mpdocs.kept_manifest_key(stamp)
     except ValueError as error:
@@ -406,6 +418,15 @@ def rollback(stamp, bucket, now, say=print):
     if old is None:
         raise Stopped(f'the bucket holds no {key}')
     current = read_manifest(bucket)
+    removed = []
+    if only:
+        theirs = lambda entries: {kind: entry for kind, entry in entries.items() if group(kind) in only}       # noqa: E731
+        others = lambda entries: {kind: entry for kind, entry in entries.items() if group(kind) not in only}   # noqa: E731
+        now_named = (current or {}).get('documents', {})
+        removed = sorted({group(kind) for kind in theirs(now_named) if kind not in old['documents']})
+        old = dict(old, documents={**others(now_named), **theirs(old['documents'])}, held=others((current or {}).get('held', {})))
+        for name in removed:
+            say(f'{key} is from before some {name} documents were published: the manifest will not name them')
     for kind, found in sorted(old['documents'].items()):
         there = bucket.get(found['key'])
         problems = [f'{kind}: {found["key"]} is no longer in the bucket'] if there is None else mpdocs.check_entry(kind, found, there)
@@ -413,12 +434,16 @@ def rollback(stamp, bucket, now, say=print):
             raise Stopped('the set cannot be put back: ' + '; '.join(problems))
     say(f'every object {key} names is in the bucket with the bytes it names')
     manifest = {'schema': mpdocs.SCHEMA, 'published_at': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'harvester': old.get('harvester'),
-                'documents': old['documents'], 'held': {}, 'rolled_back_to': stamp}
+                'documents': old['documents'], 'held': old.get('held', {}) if only else {}, 'rolled_back_to': stamp}
+    if only:
+        manifest['rolled_back_only'] = sorted(only)
     before = (current or {}).get('documents', {})
     report = {'ok': True, 'changed': True, 'manifest': None,
               'published': sorted(kind for kind, found in old['documents'].items() if (before.get(kind) or {}).get('content') != found['content']),
               'same': sorted(kind for kind, found in old['documents'].items() if (before.get(kind) or {}).get('content') == found['content']),
-              'held': {}, 'notes': [f'rolled back to the manifest of {stamp}'], 'seats_changed': {}, 'rolled_back_to': stamp,
+              'held': {}, 'notes': [f'rolled back to the manifest of {stamp}' + (f', the {", ".join(sorted(only))} documents alone' if only else '')]
+              + [f'the manifest now names none of some {name} documents it did' for name in removed],
+              'seats_changed': {}, 'rolled_back_to': stamp,
               'documents': {kind: {'before': (before.get(kind) or {}).get('content'), 'after': (old['documents'].get(kind) or {}).get('content')}
                             for kind in sorted(set(before) | set(old['documents']))}}
     try:
@@ -447,6 +472,7 @@ def main(argv=None, bucket=None, now=None, say=None, env=None):
     what.add_argument('--check', action='store_true', help='only: the guard, the key, and one read of the bucket')
     what.add_argument('--documents', help='a Harvester\'s output directory: the documents and index.json')
     what.add_argument('--rollback-to', help='the time of a kept manifest, as in its name: 20261230T211700Z')
+    ap.add_argument('--only', action='append', metavar='KIND', help='with --rollback-to: put back the documents of this name alone; may be repeated')
     ap.add_argument('--instance', required=True, choices=sorted(instances.INSTANCES), help='the instance of the job')
     ap.add_argument('--bucket', required=True, help='the bucket to publish to; it must be the instance\'s own')
     ap.add_argument('--published', help='with --check: write the manifest that was read here, for the harvest job')
@@ -454,6 +480,8 @@ def main(argv=None, bucket=None, now=None, say=None, env=None):
     args = ap.parse_args(argv)
     if args.published and not args.check:
         ap.error('--published goes with --check')
+    if args.only and not args.rollback_to:
+        ap.error('--only goes with --rollback-to')
     say = say or (lambda line='': print(line, flush=True))
     now = now or dt.datetime.now(dt.timezone.utc)
     env = os.environ if env is None else env
@@ -465,7 +493,7 @@ def main(argv=None, bucket=None, now=None, say=None, env=None):
         if args.check:
             report = check(bucket, say, args.published)
         else:
-            report = rollback(args.rollback_to, bucket, now, say) if args.rollback_to else publish(args.documents, bucket, now, say)
+            report = rollback(args.rollback_to, bucket, now, say, args.only) if args.rollback_to else publish(args.documents, bucket, now, say)
     except Stopped as stopped:
         say(f'STOPPED: {stopped}')
         report = {'ok': False, 'changed': False, 'failure': str(stopped)}

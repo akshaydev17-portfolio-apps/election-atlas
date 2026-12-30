@@ -512,6 +512,31 @@ class ARollback(Published):
         self.assertEqual(self.bucket.puts[puts:], ['data/mp/v1/manifests/20270101T212000Z.json', mpdocs.MANIFEST_KEY])
         self.assertEqual((report['published'], report['rolled_back_to']), (['roster'], '20261230T212000Z'))
 
+    def test_only_the_named_documents_are_put_back_and_the_rest_stay_as_they_are(self):
+        self.publish(0)
+        first = self.bucket.manifest()
+        self.lists.vacate('S15_1', 'Died')
+        self.publish(1)
+        # an entry of another Harvester, and one of this Harvester under another name, both published since
+        now = self.bucket.manifest()
+        now['documents']['fund'] = now['documents']['sessions']
+        now['documents']['questions/S15_1.open'] = now['documents']['seats']
+        self.bucket.objects[mpdocs.MANIFEST_KEY] = json.dumps(now).encode()
+
+        with mock.patch.object(mpdocs, 'check_entry', return_value=[]):     # the two made-up entries borrow another document's bytes
+            status, report, said = self.publish(2, argv=['--rollback-to', '20261230T212000Z', '--only', 'roster'])
+        self.assertEqual(status, 0, said)
+        after = self.bucket.manifest()
+        self.assertEqual(after['documents'], dict(now['documents'], roster=first['documents']['roster']))
+        self.assertEqual((after['rolled_back_to'], after['rolled_back_only']), ('20261230T212000Z', ['roster']))
+
+        with mock.patch.object(mpdocs, 'check_entry', return_value=[]):
+            status, report, said = self.publish(3, argv=['--rollback-to', '20261230T212000Z', '--only', 'questions'])
+        self.assertEqual(status, 0, said)
+        self.assertEqual(sorted(self.bucket.manifest()['documents']), sorted([*first['documents'], 'fund']),
+                         'a document from before the kept manifest is taken out, and only one of the name asked for')
+        self.assertNotIn('S15_1', said)
+
     def test_a_time_no_manifest_was_kept_for_is_refused(self):
         self.publish(0)
         puts = len(self.bucket.puts)

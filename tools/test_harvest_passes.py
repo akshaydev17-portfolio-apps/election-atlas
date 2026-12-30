@@ -14,7 +14,7 @@ tools/test_harvest_parliament.py.
 
 What these cannot show: what sansad.in answers a GitHub runner, how long a pass
 takes there, and whether the lists keep these shapes. The first scheduled runs
-on pre-prod show that (docs/adr/0012).
+on pre-prod show that (docs/adr/0013).
 """
 import datetime as dt
 import json

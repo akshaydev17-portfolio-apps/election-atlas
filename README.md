@@ -280,7 +280,7 @@ the MP pages asked for the manifest, so a run now makes about 580 requests more 
 Where a Parliament record is published (pre-prod, once the Harvester has run), each MP page reads
 up to five more documents and the sweep reads a seat's questions once more: about 4,000 requests
 more, and, since the plain client keeps no cache and the manifest then names about 1,100 documents
-(about 330 kB), several hundred megabytes more in a run (ADR 0012, "Consequences"; estimated from
+(about 330 kB), several hundred megabytes more in a run (ADR 0013, "Consequences"; estimated from
 the documents' sizes, not measured on a host). The plain client makes a connection for every request, at most 8 at a time,
 asks for no compression and keeps no cache, so every file a page asks for is fetched whole each
 time: over the assembled site on a laptop the whole sweep asked 11,474 times for 655 MB (249 MB of
@@ -537,7 +537,7 @@ seats another. The MP page's header is therefore read from the Lok Sabha's own m
 (sansad.in), which a scheduled Harvester checks once a day, and not from the 2024 result. ADR
 0011 records the decisions and what is still unproven. The same Harvester reads each sitting
 member's Parliament record there: the questions asked, the attendance registers and the private
-members' bills. ADR 0012 records what it asks for on which day, and what is unproven of that.
+members' bills. ADR 0013 records what it asks for on which day, and what is unproven of that.
 
 **Only pre-prod has this job.** `harvest-parliament.yml` writes pre-prod's bucket
 (`election-atlas-docs-preprod`) and nothing else; no workflow, input or flag makes it write the
@@ -646,7 +646,7 @@ saying "not available right now" and the other two as they are. A seat nobody si
 and shows no record. Where nothing is published for a seat the one section shows the file collected
 by hand, where there is one, and otherwise says the record has not been added. A seat with such a
 file switches to the three sections only once its member's questions and attendance are both
-published, for the latest session and the earlier ones (ADR 0012).
+published, for the latest session and the earlier ones (ADR 0013).
 
 **When a part of the record cannot be read.** The parts that are sound are still published, the
 publish job fails, and the alert says which part and why. Bills that cannot be read leave the
@@ -700,17 +700,20 @@ gh workflow disable harvest-parliament.yml          # stop the daily run; `enabl
 gh workflow run harvest-parliament.yml              # a run now, on main, on a GitHub runner
 gh workflow run harvest-parliament.yml -f full=true # a run now that reads every member's whole list and every register again
 gh workflow run harvest-parliament.yml -f rollback_to=<UTC time of a kept manifest, as 20261230T212000Z>
+gh workflow run harvest-parliament.yml -f rollback_to=<the same> -f rollback_of=record
 ```
 
-A rollback writes the kept manifest back as `manifest.json` (after checking that every object it
-names is still in the bucket and still has its hash) and asks sansad.in nothing. The next daily
-run would publish the newer roster again, so disable the workflow right after the rollback if it
+A rollback takes from the kept manifest the roster's three documents (`rollback_of=roster`, the
+default) or the Parliament record's (`rollback_of=record`), writes them into `manifest.json`
+beside every other entry as it is now (after checking that every object it names is still in the
+bucket and still has its hash), and asks sansad.in nothing. The next daily
+run would publish the newer documents again, so disable the workflow right after the rollback if it
 is to stay. No later run retries a rollback that failed; when the run could not tell whether it
 took effect, `rolled_back_to` in `manifest.json` does. To make pre-prod's pages fall back to the 2024 winner altogether, delete the one object
 `data/mp/v1/manifest.json` from `election-atlas-docs-preprod` with the workflow disabled: the
 Worker then answers 204 within five minutes. Nothing deletes old objects, and a rollback needs
 them. What they come to in the bucket is not measured yet: the first runs on pre-prod show it (ADR
-0012 gives the estimate, tens of megabytes for the current set).
+0013 gives the estimate, tens of megabytes for the current set).
 
 **Who may ask the real host.** The scheduled job on a GitHub runner (and the probe workflow, on a
 runner), and nothing else: on a laptop, in a test or in a validation step `harvest/politefetch.py`

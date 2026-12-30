@@ -4,7 +4,7 @@ name: Harvest Parliament (pre-prod)
 # Sabha seat today, and each sitting member's questions, attendance and private
 # members' bills, read from sansad.in and published to the pre-prod bucket,
 # where the pre-prod MP pages read them. docs/adr/0011 says why it is built
-# this way, and docs/adr/0012 what it asks for on which day.
+# this way, and docs/adr/0013 what it asks for on which day.
 #
 # There is no live instance, and two locks keep this one to pre-prod:
 #
@@ -32,6 +32,7 @@ name: Harvest Parliament (pre-prod)
 #   gh workflow run harvest-parliament.yml --ref main
 #   gh workflow run harvest-parliament.yml --ref main -f full=true
 #   gh workflow run harvest-parliament.yml --ref main -f rollback_to=20261230T212000Z
+#   gh workflow run harvest-parliament.yml --ref main -f rollback_to=20261230T212000Z -f rollback_of=record
 #
 # `full=true` asks for every register and every member's whole list of
 # questions, whatever the day: what refills a bucket that was emptied.
@@ -129,6 +130,12 @@ on:
         required: false
         type: string
         default: ''
+      rollback_of:
+        description: 'With rollback_to: put back the roster (seats, sessions, members) or the Parliament record. Every other document stays.'
+        required: false
+        type: choice
+        options: [roster, record]
+        default: roster
       full:
         description: 'Tick to ask for every register and every member''s whole list of questions, whatever the day (about 700 requests to sansad.in).'
         required: false
@@ -237,6 +244,7 @@ jobs:
       deployment: false
     env:
       ROLLBACK_TO: ${{ inputs.rollback_to }}
+      ROLLBACK_OF: ${{ inputs.rollback_of }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -270,7 +278,12 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ -n "$ROLLBACK_TO" ]; then
-            python3 harvest/publish.py --instance preprod --bucket "$R2_BUCKET" --rollback-to "$ROLLBACK_TO" --report "$RUNNER_TEMP/mp/publish-report.json"
+            if [ "$ROLLBACK_OF" = record ]; then
+              only=(--only bills --only question-total --only attendance --only questions)
+            else
+              only=(--only seats --only sessions --only roster)
+            fi
+            python3 harvest/publish.py --instance preprod --bucket "$R2_BUCKET" --rollback-to "$ROLLBACK_TO" "${only[@]}" --report "$RUNNER_TEMP/mp/publish-report.json"
           else
             python3 harvest/publish.py --instance preprod --bucket "$R2_BUCKET" --documents "$RUNNER_TEMP/mp/documents" --report "$RUNNER_TEMP/mp/publish-report.json"
           fi
