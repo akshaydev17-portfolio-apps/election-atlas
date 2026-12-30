@@ -57,12 +57,13 @@ import migrations as d1_migrations  # noqa: E402
 import test_d1 as d1_fixture  # noqa: E402
 
 WORKFLOWS = REPO / '.github' / 'workflows'
-ALL = ('ci.yml', 'deploy.yml', 'harvest-parliament.yml', 'harvest-probe.yml', 'r2-upload.yml', 'release.yml')
+ALL = ('ci.yml', 'deploy.yml', 'harvest-fund.yml', 'harvest-parliament.yml', 'harvest-probe.yml', 'r2-upload.yml', 'release.yml')
 # The workflows whose own steps build, deploy or write on Cloudflare. release.yml's deploy job
 # and the deploy job of ci.yml call deploy.yml: its steps are theirs. release.yml's own steps
 # tag the commit after the deploy (AReleaseIsTaggedWithItsVersion).
-WITH_STEPS = ('ci.yml', 'deploy.yml', 'harvest-parliament.yml', 'r2-upload.yml')
+WITH_STEPS = ('ci.yml', 'deploy.yml', 'harvest-fund.yml', 'harvest-parliament.yml', 'r2-upload.yml')
 HARVEST = 'harvest-parliament.yml'
+FUND = 'harvest-fund.yml'     # the second Harvester: backend/test_workflow_fund.py holds it to what TheParliamentHarvestWritesPreProdOnly holds the first to
 DEPLOY = './.github/workflows/deploy.yml'
 GATE_READS = {'contents': 'read', 'deployments': 'read'}
 A_SHA = 'a379796bf8a5fb7bcc877c2ee05ee8fc8bfa5a5e'
@@ -454,8 +455,8 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
             ('r2-upload.yml', 'upload'): (['workflow_dispatch'], None, {}),
             ('harvest-probe.yml', 'probe'): (['workflow_dispatch'], None, {}),
             # a schedule: one bucket and no database; each job's `if` is TheParliamentHarvestWritesPreProdOnly's to check
-            **{(HARVEST, job_name): (['schedule', 'workflow_dispatch'], jobs(HARVEST)[job_name]['if'], {})
-               for job_name in ('ready', 'harvest', 'publish', 'record')},
+            **{(name, job_name): (['schedule', 'workflow_dispatch'], jobs(name)[job_name]['if'], {})
+               for name in (HARVEST, FUND) for job_name in ('ready', 'harvest', 'publish', 'record')},
         })
         self.assertEqual([job for job, (_, _, written) in found.items() if LIVE_DATABASE in written], [('release.yml', 'production')],
                          'the live database is written by the release job and by no other')
@@ -483,6 +484,7 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
             'deploy.yml': {'deploy': '${{ inputs.environment }}'},
             # the secrets of pre-prod's own key, and no deployment record: TheParliamentHarvestWritesPreProdOnly
             'harvest-parliament.yml': {'ready': {'name': 'preprod', 'deployment': False}, 'publish': {'name': 'preprod', 'deployment': False}},
+            'harvest-fund.yml': {'ready': {'name': 'preprod', 'deployment': False}, 'publish': {'name': 'preprod', 'deployment': False}},
             'harvest-probe.yml': {},
             'r2-upload.yml': {'upload': 'production'},
             'release.yml': {'tag': 'production'},
@@ -638,7 +640,7 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
                     with self.subTest(workflow=name, uses=uses):
                         # Three numbers: a moving tag (`v1`), a branch and a bare sha are all refused.
                         self.assertRegex(uses, '^' + re.escape(TOOL) + r'(release-gate|check-env|check-access|seed|migrate|verify-deploy|release-tag|flags-check)@v\d+\.\d+\.\d+$')
-        self.assertEqual(len(versions), 11)
+        self.assertEqual(len(versions), 12)
         self.assertEqual(len(set(versions)), 1, 'every line names the same version')
         # A floor, and not the number: before v9.0.0 the tool read a store's document from its
         # key alone, which can answer with what the key held before the last write, and the
@@ -720,8 +722,8 @@ class TheLiveSiteMovesOnlyByARelease(unittest.TestCase):
                     self.assertNotIn('production', given(name), 'ci.yml hands a job the live environment')
                 elif name == 'deploy.yml':
                     self.assertEqual(started_by, ['workflow_call', 'workflow_dispatch'])
-                elif name == HARVEST:
-                    # the one schedule: it deploys nothing and calls no workflow (TheParliamentHarvestWritesPreProdOnly)
+                elif name in (HARVEST, FUND):
+                    # the two schedules: neither deploys anything or calls a workflow (TheParliamentHarvestWritesPreProdOnly)
                     self.assertEqual(started_by, ['schedule', 'workflow_dispatch'])
                     self.assertEqual([job_name for job_name, job in jobs(name).items() if 'uses' in job], [])
                 else:
@@ -809,6 +811,7 @@ class TheLiveSiteMovesOnlyByARelease(unittest.TestCase):
             ('deploy.yml', ALERT): ({'issues': 'write'}, True),
             ('release.yml', 'tag'): ({'contents': 'write'}, True),
             (HARVEST, 'record'): ({'contents': 'write', 'issues': 'write'}, True),
+            (FUND, 'record'): ({'contents': 'write', 'issues': 'write'}, True),
             ('ci.yml', 'deploy-preprod'): ({'issues': 'write'}, False),
             ('release.yml', 'production'): ({'issues': 'write'}, False),
         })
@@ -908,6 +911,7 @@ class AReleaseIsTaggedWithItsVersion(unittest.TestCase):
         self.assertEqual(writers, {
             ('release.yml', 'tag'): {'contents': 'write'},
             (HARVEST, 'record'): {'contents': 'write', 'issues': 'write'},
+            (FUND, 'record'): {'contents': 'write', 'issues': 'write'},
             # the alert of the guard on rows written, and the two calls of deploy.yml that grant it that
             ('deploy.yml', ALERT): {'issues': 'write'},
             ('ci.yml', 'deploy-preprod'): {**GATE_READS, 'issues': 'write'},
@@ -1768,8 +1772,8 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
         self.assertEqual(started_by['workflow_dispatch'], {'inputs': {'rollback_to': {
             'description': started_by['workflow_dispatch']['inputs']['rollback_to']['description'], 'required': False, 'type': 'string', 'default': ''}}})
 
-    def test_it_is_the_only_workflow_a_schedule_starts(self):
-        self.assertEqual([name for name in ALL if 'schedule' in triggers(name)], [self.NAME])
+    def test_the_two_harvests_are_the_only_workflows_a_schedule_starts(self):
+        self.assertEqual([name for name in ALL if 'schedule' in triggers(name)], [FUND, HARVEST])
 
     def test_every_job_refuses_any_branch_but_main(self):
         self.assertEqual(sorted(jobs(self.NAME)), ['harvest', 'publish', 'ready', 'record'])

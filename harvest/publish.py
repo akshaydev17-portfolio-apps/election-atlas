@@ -92,8 +92,11 @@ written as the current manifest. Nothing is fetched and no document is written.
 The next scheduled run publishes what the source says then, so a rollback
 holds only while the workflow is disabled or the fault is fixed. With --only
 <kind> it puts back that kind alone and leaves the others as they are: the
-fund's rollback does not move the roster. Of a set it is the index that is
-checked; the parts it names are not read again, since nothing deletes them.
+fund's rollback does not move the roster. A kept manifest from before the kind
+was first published names none, and going back to it takes the kind out of the
+manifest: the pages then show what they showed before it was published. Of a set it is the
+index that is checked; the parts it names are not read again, since nothing
+deletes them.
 
 Nothing is ever deleted: superseded documents and kept manifests stay in the
 bucket.
@@ -515,7 +518,8 @@ def rollback(stamp, bucket, now, say=print, only=None):
     """Write the set a kept manifest names as the current one. Returns the report. Raises Stopped.
 
     With `only`, a list of kinds: those kinds alone are put back as the kept manifest names them, and every
-    other kind stays as the current manifest has it."""
+    other kind stays as the current manifest has it. A kind the kept manifest does not name is taken out: that
+    manifest is from before the kind was first published."""
     try:
         key = mpdocs.kept_manifest_key(stamp)
     except ValueError as error:
@@ -524,13 +528,14 @@ def rollback(stamp, bucket, now, say=print, only=None):
     if old is None:
         raise Stopped(f'the bucket holds no {key}')
     current = read_manifest(bucket)
+    removed = []
     if only:
-        absent = sorted(kind for kind in only if kind not in old['documents'])
-        if absent:
-            raise Stopped(f'{key} names no {" or ".join(absent)} document, so there is none to put back')
-        kept = (current or {}).get('documents', {})
-        old = dict(old, documents={**kept, **{kind: old['documents'][kind] for kind in only}},
+        removed = sorted(kind for kind in only if kind not in old['documents'])
+        kept = {kind: entry for kind, entry in (current or {}).get('documents', {}).items() if kind not in only}
+        old = dict(old, documents={**kept, **{kind: old['documents'][kind] for kind in only if kind in old['documents']}},
                    held={kind: entry for kind, entry in (current or {}).get('held', {}).items() if kind not in only})
+        for kind in removed:
+            say(f'{key} names no {kind} document: it is from before one was published, and the manifest will name none')
     for kind, found in sorted(old['documents'].items()):
         there = bucket.get(found['key'])
         problems = [f'{kind}: {found["key"]} is no longer in the bucket'] if there is None else mpdocs.check_entry(kind, found, there)
@@ -545,7 +550,8 @@ def rollback(stamp, bucket, now, say=print, only=None):
     report = {'ok': True, 'changed': True, 'manifest': None,
               'published': sorted(kind for kind, found in old['documents'].items() if (before.get(kind) or {}).get('content') != found['content']),
               'same': sorted(kind for kind, found in old['documents'].items() if (before.get(kind) or {}).get('content') == found['content']),
-              'held': {}, 'notes': [f'rolled back to the manifest of {stamp}' + (f', the {" and ".join(sorted(only))} alone' if only else '')],
+              'held': {}, 'notes': [f'rolled back to the manifest of {stamp}' + (f', the {" and ".join(sorted(only))} alone' if only else '')]
+              + [f'the manifest of {stamp} names no {kind} document: the manifest now names none' for kind in removed],
               'seats_changed': {}, 'rolled_back_to': stamp,
               'documents': {kind: {'before': (before.get(kind) or {}).get('content'), 'after': (old['documents'].get(kind) or {}).get('content')}
                             for kind in sorted(set(before) | set(old['documents']))}}
@@ -572,7 +578,8 @@ def main(argv=None, bucket=None, now=None, say=None, env=None):
     ap.add_argument('--instance', required=True, choices=sorted(instances.INSTANCES), help='the instance of the job')
     ap.add_argument('--bucket', required=True, help='the bucket to publish to; it must be the instance\'s own')
     ap.add_argument('--only', action='append', metavar='KIND',
-                    help='with --rollback-to: put back this kind of document alone (fund), and leave every other kind as it is')
+                    help='with --rollback-to: put back this kind of document alone (fund), or take it out when the kept manifest names '
+                         'none, and leave every other kind as it is')
     ap.add_argument('--report', help='write what happened here as JSON')
     args = ap.parse_args(argv)
     if args.only and not args.rollback_to:

@@ -11,10 +11,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fold, notAvailable, seatFold } from './atlas.ts';
 import {
-  MPLADS_MISSING, MP_MANIFEST, RECORD_MISSING, RENAMED_SEATS, ageFrom, answerOf, asRoster, assemblySeats, caveatText, constituencyOf, filterQuestions,
-  filterWorks, findSeat, fmtDate, fundModel, noSeatText, noStateText, pageOf, parseQuery, partyCodeFor, readOn, recordModel, resolveMember,
-  rosterRef, seatHolder, seatKey, seatsHeading, splitReply, stageKey, stageLabel, stateSeats, tile, vacantLine, winnerOf,
-  type AcTopo, type DetailDoc, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcTopo, type SeatHolder,
+  FUND_UNREAD, MPLADS_MISSING, MP_MANIFEST, NO_FUND_RECORD, RECORD_MISSING, RENAMED_SEATS, accountLabel, ageFrom, answerOf, asFundSeat, asRoster,
+  assemblySeats, caveatText, committedFundModel, constituencyOf, filterQuestions, filterWorks, findSeat, fmtDate, fundEntry, fundModel, fundRef, noSeatText, noStateText,
+  openingAccount, pageOf, parseQuery, partyCodeFor, readOn, recordModel, resolveMember, rosterRef, sameName, seatHolder, seatKey, seatsHeading,
+  splitReply, stageKey, stageLabel, stateSeats, tile, vacantLine, winnerOf,
+  type AcTopo, type DetailDoc, type FundAccount, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcTopo, type SeatHolder, type Work,
 } from './mp.ts';
 import { readData } from './testData.ts';
 import type { Availability, PartiesDoc, RegionsDoc } from './types.ts';
@@ -27,6 +28,35 @@ const detail = readData<DetailDoc>('results/ls/detail/2024.json');
 const members = readData<MembersDoc>('members/ls/2024.json');
 const gorakhpurPar = readData<ParliamentDoc>('parliament/IN-UP/gorakhpur.json');
 const gorakhpurMplads = readData<MpladsDoc>('mplads/IN-UP/gorakhpur.json');
+
+/* A seat's fund document in the shape the fund Harvester publishes (harvest/fund.py). Every name and figure is made up. */
+const WORKS: Work[] = [
+  { id: 11, category: 'Normal/Others', description: 'made-up road', agency: 'MADE UP AGENCY', recommended_amount: 500000, stage: 'Work Completed', recommended_date: '02-Dec-2024' },
+  { id: 12, category: 'Normal/Others', description: 'made-up hall', agency: 'MADE UP AGENCY', recommended_amount: 300000, stage: 'Work partially Completed', recommended_date: '03-Dec-2024' },
+  { id: 13, category: 'Repair and Renovation', description: 'made-up repair', agency: 'MADE UP AGENCY', recommended_amount: 200000, stage: 'Pending for Sanction', recommended_date: '04-Dec-2024' },
+  { id: 14, category: 'Normal/Others', description: 'made-up lamp', agency: 'MADE UP AGENCY', recommended_amount: 100000, stage: 'NA', recommended_date: null },
+  { id: 15, category: 'Normal/Others', description: 'made-up well', agency: 'MADE UP AGENCY', recommended_amount: 100000, stage: 'Physical Inspection', recommended_date: '06-Dec-2024' },
+  { id: 16, category: 'Normal/Others', description: 'made-up shed', agency: 'MADE UP AGENCY', recommended_amount: 100000, stage: 'Work Completed', recommended_date: '07-Dec-2024' },
+];
+const ACCOUNT = {
+  id: 3000001, name: 'Smt MADE UP MEMBER(17th Lok Sabha)', name_on_works: 'Made Up Member', tenure: { start: '2024-06-04', end: '2029-06-03' },
+  tiles: { allocated: 147000000, expenditure: 15400000, recommended: { works: 6, rupees: 1300000 }, sanctioned: { works: 4, rupees: 1000000 },
+    completed: { works: 2, rupees: 600000 }, calamity: { count: 0, rupees: 0 } },
+  charts: {
+    'Development Fund': { 'Allocated Limit': 1300000, 'Available Limit': 145700000 },
+    'Location wise Development Work Recommendation': { Rural: 975000, Urban: 325000 },
+    'Development Work Recommendation Status': { Unsanctioned: 300000, Completed: 600000, 'On Going': 400000 },
+    'Work Category wise Development Work Recommendation': { 'Normal and Others': 1100000, 'Trust or Society | Bar Association': 0, 'Repair and Renovation': 200000 },
+  },
+  works: WORKS,
+};
+const fundDoc = (accounts: unknown[], seat = 'S24_64') => ({
+  schema: 'mp/v1', kind: 'fund-seat', provenance: 'published',
+  source: { publisher: 'mospi-mplads', url: 'https://mplads.mospi.gov.in/rest/PreLoginDashboardData/getMpAndConstCombo', sha256: 'a'.repeat(64),
+    fetched_at: '2027-01-02T20:43:00Z', request: { method: 'POST', body: '{"const_combo":"1,2,"}' } },
+  sources: [], data: { seat, state: 'IN-UP', loksabha: 18, term: '18th Lok Sabha', accounts, empty: [] },
+});
+const account = asFundSeat(fundDoc([ACCOUNT]), 'S24_64')!.accounts[0] as FundAccount;
 
 const regions = readData<RegionsDoc>('regions.json').regions;
 const pcsOf = (state: string) => readData<PcTopo>(`geo/ls/${state}.json`);
@@ -453,9 +483,11 @@ test('the caveat always credits the ECI for the result, then only the sources th
 });
 
 test('a missing section says "not available yet" and carries no figure', () => {
-  assert.equal(MPLADS_MISSING, notAvailable('this member’s MPLADS record', 'the eSAKSHI MPLADS portal'));
+  assert.equal(MPLADS_MISSING, notAvailable('this seat’s MPLADS record', 'the eSAKSHI MPLADS portal'));
   assert.equal(RECORD_MISSING, notAvailable('this member’s Sansad record', 'the Lok Sabha Secretariat (sansad.in)'));
-  assert.doesNotMatch(MPLADS_MISSING + RECORD_MISSING, /\d/);
+  assert.doesNotMatch(MPLADS_MISSING + RECORD_MISSING + NO_FUND_RECORD + FUND_UNREAD, /\d/);
+  assert.equal(NO_FUND_RECORD, 'No fund record on the portal for this term.');
+  assert.match(FUND_UNREAD, /could not be read right now/);
 });
 
 test('optional files are fetched only for the seats availability.json lists', () => {
@@ -464,14 +496,15 @@ test('optional files are fetched only for the seats availability.json lists', ()
   assert.equal(avail.parliament?.['IN-UP']?.includes('aligarh'), false);
 });
 
+/* ── the committed fund record: shown where none is published ─────────── */
 test('MPLADS tiles: a count only when the tile has one; the crore string is last', () => {
   assert.deepEqual(tile(gorakhpurMplads, 'Works Recommended'), { count: '107', rupees: 101886258.78, crore: '10.19 Crore' });
   assert.deepEqual(tile(gorakhpurMplads, 'Allocated Limit for Hon\'ble MPs'), { count: null, rupees: 147000000, crore: '14.70 Crore' });
   assert.deepEqual(tile({}, 'Works Recommended'), { count: null, rupees: null, crore: '' });
 });
 
-test('MPLADS fund: the pipeline, the gauges and the bars as shares of the total recommended', () => {
-  const f = fundModel(gorakhpurMplads);
+test('the committed MPLADS record: the pipeline, the gauges and the bars as shares of the total recommended', () => {
+  const f = committedFundModel(gorakhpurMplads);
   assert.deepEqual(f.steps.map(s => [s.k, s.v]), [
     ['Allocated limit', '14.70 Crore'], ['Recommended', '107'], ['Sanctioned', '9'], ['Completed', '0'], ['Expenditure', '1.54 Crore'],
   ]);
@@ -483,7 +516,125 @@ test('MPLADS fund: the pipeline, the gauges and the bars as shares of the total 
   assert.equal(f.panels[2].rows[0].pct, 100);
   assert.equal(f.panels[1].rows[2].pct, 0);
   // Without a total recommended, no bar is drawn rather than a guessed one.
-  assert.ok(fundModel({ charts: gorakhpurMplads.charts }).panels.every(p => p.rows.every(r => r.pct === 0)));
+  assert.ok(committedFundModel({ charts: gorakhpurMplads.charts }).panels.every(p => p.rows.every(r => r.pct === 0)));
+});
+
+/* ── the fund record: manifest, then index, then the seat's document ──── */
+const FUND_INDEX_KEY = 'data/mp/v1/fund.0123456789ab.json';
+const SEAT_DOC_KEY = 'data/mp/v1/fund/S24_64.ba9876543210.json';
+const fundIndex = (seats: Record<string, unknown>) => ({ schema: 'mp/v1', kind: 'fund', provenance: 'published', data: { loksabha: 18, term: '18th Lok Sabha', seats } });
+
+test('the manifest names the fund index, and nothing else is taken for one', () => {
+  const manifest = (fund: unknown) => ({ schema: 'mp/v1', documents: { fund } });
+  assert.deepEqual(fundRef(manifest({ key: FUND_INDEX_KEY, content: 'c', fetched_at: '2027-01-02T20:43:00Z' })), { key: FUND_INDEX_KEY });
+  for (const key of ['data/mp/v1/roster.0123456789ab.json', 'data/mp/v1/fund.0123456789AB.json', 'data/mp/v1/fund/S24_64.0123456789ab.json',
+    'https://example.org/data/mp/v1/fund.0123456789ab.json', '../fund.0123456789ab.json', 7, null]) {
+    assert.equal(fundRef(manifest({ key })), null, String(key));
+  }
+  assert.equal(fundRef({ schema: 'mp/v2', documents: { fund: { key: FUND_INDEX_KEY } } }), null);
+  assert.equal(fundRef({ schema: 'mp/v1', documents: { roster: { key: 'data/mp/v1/roster.0123456789ab.json' } } }), null, 'a manifest with a roster and no fund');
+  assert.equal(fundRef(null), null);
+});
+
+test('the index names the seat\'s document: no entry is no record yet, and an entry that names anything else is unreadable', () => {
+  const entry = { key: SEAT_DOC_KEY, content: 'c'.repeat(64), works: 6 };
+  assert.deepEqual(fundEntry(fundIndex({ S24_64: entry }), 'S24_64'), { key: SEAT_DOC_KEY, works: 6 });
+  assert.equal(fundEntry(fundIndex({ S24_65: entry }), 'S24_64'), 'absent');
+  assert.equal(fundEntry(fundIndex({}), 'S24_64'), 'absent');
+  // an entry that names another seat's document, another folder, another host, or no count
+  for (const spoiled of [{ ...entry, key: 'data/mp/v1/fund/S24_65.ba9876543210.json' }, { ...entry, key: 'data/mp/v1/roster.ba9876543210.json' },
+    { ...entry, key: `https://example.org/${SEAT_DOC_KEY}` }, { ...entry, key: `../${SEAT_DOC_KEY}` }, { ...entry, works: '6' }, { ...entry, works: -1 }, null, 'x']) {
+    assert.equal(fundEntry(fundIndex({ S24_64: spoiled }), 'S24_64'), 'unreadable', JSON.stringify(spoiled));
+  }
+  // a document that is no fund index at all
+  for (const doc of [null, {}, { ...fundIndex({ S24_64: entry }), kind: 'roster' }, { ...fundIndex({ S24_64: entry }), provenance: 'derived' },
+    { schema: 'mp/v1', kind: 'fund', provenance: 'published', data: {} }]) {
+    assert.equal(fundEntry(doc, 'S24_64'), 'unreadable');
+  }
+  // a seat id is the map's, and a name that only looks like a property is not one
+  assert.equal(fundEntry(fundIndex({ S24_64: entry }), 'constructor'), 'unreadable');
+  assert.equal(fundEntry(fundIndex({ S24_64: entry }), 'S24_64.*'), 'unreadable');
+});
+
+test('a seat\'s fund document is read whole or not at all', () => {
+  const seat = asFundSeat(fundDoc([ACCOUNT]), 'S24_64');
+  assert.equal(seat?.accounts.length, 1);
+  assert.deepEqual([seat?.seat, seat?.term, seat?.fetchedAt], ['S24_64', '18th Lok Sabha', '2027-01-02T20:43:00Z']);
+  assert.equal(seat?.accounts[0].name, 'Smt MADE UP MEMBER(17th Lok Sabha)', 'the name as the portal writes it');
+  // no account is a document: the portal has no record for the seat in this term
+  assert.deepEqual(asFundSeat(fundDoc([]), 'S24_64')?.accounts, []);
+  // another seat's document, another kind, an account without a figure, a figure that is text
+  assert.equal(asFundSeat(fundDoc([ACCOUNT], 'S24_65'), 'S24_64'), null);
+  assert.equal(asFundSeat({ ...fundDoc([ACCOUNT]), kind: 'fund' }, 'S24_64'), null);
+  assert.equal(asFundSeat({ ...fundDoc([ACCOUNT]), provenance: 'estimated' }, 'S24_64'), null);
+  const without = (key: string) => ({ ...ACCOUNT, tiles: Object.fromEntries(Object.entries(ACCOUNT.tiles).filter(([k]) => k !== key)) });
+  for (const key of ['allocated', 'expenditure', 'recommended', 'sanctioned', 'completed']) assert.equal(asFundSeat(fundDoc([without(key)]), 'S24_64'), null, key);
+  assert.equal(asFundSeat(fundDoc([{ ...ACCOUNT, tiles: { ...ACCOUNT.tiles, allocated: '14.70 Crore' } }]), 'S24_64'), null);
+  assert.equal(asFundSeat(fundDoc([{ ...ACCOUNT, name: '' }]), 'S24_64'), null);
+  assert.equal(asFundSeat(fundDoc([{ ...ACCOUNT, charts: { 'Development Fund': { 'Allocated Limit': 'a lot' } } }]), 'S24_64'), null);
+  assert.equal(asFundSeat(fundDoc([ACCOUNT, { ...ACCOUNT, works: 'none' }]), 'S24_64'), null, 'one bad account and the whole document is unread');
+});
+
+test('MPLADS fund: the pipeline, the gauges and the bars as shares of the total recommended', () => {
+  const f = fundModel(account);
+  assert.deepEqual(f.steps.map(s => [s.k, s.v, s.s]), [
+    ['Allocated limit', '₹14.70 Cr', undefined], ['Recommended', '6', '₹0.13 Cr'], ['Sanctioned', '4', '₹0.10 Cr'], ['Completed', '2', '₹0.06 Cr'],
+    ['Expenditure', '₹1.54 Cr', undefined],
+  ]);
+  assert.equal(f.gauges[0].pct.toFixed(1), '10.5');
+  assert.equal(f.gauges[0].sub, '₹1.54 Cr of ₹14.70 Cr');
+  assert.equal(f.gauges[1].pct.toFixed(1), '33.3');
+  assert.equal(f.gauges[1].sub, '2 of 6');
+  const loc = f.panels[0].rows;
+  assert.equal(Math.round(loc[0].pct + loc[1].pct), 100);
+  // the categories the portal gives money to, by the portal's names; one with nought is not drawn
+  assert.deepEqual(f.panels[2].rows.map(r => [r.label, Math.round(r.pct)]), [['Normal and Others', 85], ['Repair and Renovation', 15]]);
+  assert.equal(Math.round(f.panels[1].rows[2].pct), 46);
+  // an account with money allocated and nothing recommended yet: no bar is drawn and nothing is divided by nought
+  const none = fundModel({ ...account, tiles: { ...account.tiles, recommended: { works: 0, rupees: 0 }, completed: { works: 0, rupees: 0 } }, works: [] });
+  assert.ok(none.panels.every(p => p.rows.every(r => r.pct === 0)));
+  assert.equal(none.gauges[1].pct, 0);
+  assert.equal(fundModel({ ...account, tiles: { ...account.tiles, allocated: 0 } }).gauges[0].pct, 0);
+  assert.deepEqual(fundModel({ ...account, charts: {} }).panels[2].rows, []);
+});
+
+const sitting = (name: string): SeatHolder => ({ sitting: { mpsno: 1, name, party: { short: 'X', name: 'X Party' } }, others: [] });
+test('an account is labelled with the portal\'s name always, and the roster only chooses the words around it', () => {
+  const made = { name: 'Smt MADE UP MEMBER(17th Lok Sabha)' };
+  assert.equal(accountLabel(made, sitting('Made Up Member')), 'Fund record of Smt MADE UP MEMBER(17th Lok Sabha), the sitting member.');
+  assert.equal(accountLabel(made, sitting('Another Person')),
+    'Fund record of Smt MADE UP MEMBER(17th Lok Sabha), as the eSAKSHI MPLADS portal names the member. '
+    + 'The sitting member, per the Lok Sabha’s member list, is Another Person.');
+  assert.equal(accountLabel(made, { sitting: null, others: [] }),
+    'Fund record of Smt MADE UP MEMBER(17th Lok Sabha), as the eSAKSHI MPLADS portal names the member. '
+    + 'The seat has no sitting member, per the Lok Sabha’s member list.');
+  assert.equal(accountLabel(made, null), 'Fund record of Smt MADE UP MEMBER(17th Lok Sabha), as the eSAKSHI MPLADS portal names the member.');
+  // every wording holds the portal's own name, letter for letter, and never says two names are two people
+  for (const holder of [sitting('Made Up Member'), sitting('Another Person'), { sitting: null, others: [] }, null]) {
+    assert.ok(accountLabel(made, holder).includes(made.name));
+    assert.doesNotMatch(accountLabel(made, holder), /former|not the sitting|no record yet/i);
+  }
+});
+
+test('two names are one member\'s only when they are the same words, titles and brackets aside', () => {
+  assert.ok(sameName('Smt MADE UP MEMBER(17th Lok Sabha)', 'Made Up Member'));
+  assert.ok(sameName('Dr. Made Up Member', 'Shri MEMBER, Made Up'));
+  assert.ok(sameName('S. Madeup', 'Madeup S'));
+  assert.equal(sameName('Junior Made Up Member', 'Made Up Member'), false, 'one name holding every word of the other is not the same name');
+  assert.equal(sameName('Late Made Up Member', 'Made Up Member'), false, 'a word that is no title is part of the name');
+  assert.equal(sameName('Made Up Member', 'Made Up Membr'), false, 'never by likeness of spelling');
+  assert.equal(sameName('Member', 'Made Up Member'), false, 'one shared word is not a person');
+  assert.equal(sameName('Made Up Member', 'Another Person'), false);
+  assert.equal(sameName('Shri', 'Smt'), false, 'titles alone are no name');
+  assert.equal(sameName('', ''), false);
+});
+
+test('the page opens on the sitting member\'s account when the portal has one in that name, else on the first', () => {
+  const accounts = [{ name: 'Late FORMER PERSON' }, { name: 'Shri MADE UP MEMBER' }];
+  assert.equal(openingAccount(accounts, sitting('Made Up Member')), 1);
+  assert.equal(openingAccount(accounts, sitting('Somebody Else')), 0);
+  assert.equal(openingAccount(accounts, { sitting: null, others: [] }), 0);
+  assert.equal(openingAccount(accounts, null), 0);
 });
 
 test('works: stages, filters and paging', () => {
@@ -493,10 +644,12 @@ test('works: stages, filters and paging', () => {
   // The original's strip is case-sensitive, so the portal's capitalised "Work" stays.
   assert.equal(stageLabel('Work partially Completed'), 'Work Partially Completed');
   assert.equal(stageLabel('work completed'), 'Completed');
-  const works = gorakhpurMplads.works ?? [];
-  assert.equal(filterWorks(works, 'All').length, works.length);
-  assert.ok(filterWorks(works, 'Completed').every(w => /completed/i.test(w.stage ?? '')));
-  assert.ok(filterWorks(works, 'Partially').every(w => stageKey(w.stage) === 'partial'));
+  const works = account.works;
+  assert.equal(filterWorks(works, 'All').length, 6);
+  assert.deepEqual(filterWorks(works, 'Completed').map(w => w.id), [11, 12, 16], 'the stage\'s own words: "partially Completed" too');
+  assert.deepEqual(filterWorks(works, 'Partially').map(w => w.id), [12]);
+  assert.deepEqual(filterWorks(works, 'Pending').map(w => w.id), [13]);
+  assert.equal(stageKey('NA'), 'pending', 'a work with no stage yet is drawn as pending');
   const p = pageOf(works, 999, 5);
   assert.equal(p.count, Math.ceil(works.length / 5));
   assert.equal(p.page, p.count - 1);

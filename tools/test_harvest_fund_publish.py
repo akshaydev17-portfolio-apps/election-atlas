@@ -431,13 +431,38 @@ class RollingTheFundBack(Weeks):
                          (self.first[0], manifest['documents']['other'], {'other': {'days': ['2027-01-09']}}, '20270102T224300Z', ['fund']))
         self.assertEqual(self.index()[2], self.first[2])
 
-    def test_a_kept_manifest_with_no_fund_document_cannot_put_one_back(self):
+    def test_a_kept_manifest_from_before_the_fund_takes_the_fund_out_and_leaves_the_other_kinds(self):
+        # the manifest a roster's publish kept before any fund run: it names the other document and no fund
+        stored, other = mpdocs.entry(mpdocs.document('other', dict(self.first[1]['source']), {'made': 'up'}))
+        self.bucket.objects[other['key']] = stored
         kept = json.loads(self.bucket.objects['data/mp/v1/manifests/20270102T224300Z.json'])
-        del kept['documents']['fund']
+        kept['documents'] = {'other': other}
+        self.bucket.objects['data/mp/v1/manifests/20270102T224300Z.json'] = mpdocs.encode(kept)
+        # since then the other Harvester published a newer document, which must stay
+        newer_stored, newer = mpdocs.entry(mpdocs.document('other', dict(self.first[1]['source']), {'made': 'up', 'later': True}))
+        self.bucket.objects[newer['key']] = newer_stored
+        manifest = self.bucket.manifest()
+        manifest['documents']['other'] = newer
+        manifest['held'] = {'fund': {'seats': {'S91_1': {}}}}
+        self.bucket.objects[mpdocs.MANIFEST_KEY] = mpdocs.encode(manifest)
+        parts = sorted(key for key in self.bucket.objects if '/fund/' in key)
+        status, report, said = self.publish(8, argv=['--rollback-to', '20270102T224300Z', '--only', 'fund'])
+        self.assertEqual(status, 0, said)
+        now = self.bucket.manifest()
+        self.assertEqual((now['documents'], now['held'], now['rolled_back_to'], now['rolled_back_only']), ({'other': newer}, {}, '20270102T224300Z', ['fund']))
+        self.assertIn('the manifest of 20270102T224300Z names no fund document: the manifest now names none', report['notes'])
+        self.assertEqual(report['documents']['fund']['after'], None)
+        self.assertEqual(sorted(key for key in self.bucket.objects if '/fund/' in key), parts, 'nothing is deleted: a later run can name the parts again')
+        # the next pass publishes the fund again, over a manifest that names none
+        status, report, said = self.publish(14)
+        self.assertEqual((status, sorted(self.bucket.manifest()['documents'])), (0, ['fund', 'other']), said)
+
+    def test_a_kept_manifest_that_names_nothing_leaves_a_manifest_that_names_nothing(self):
+        kept = json.loads(self.bucket.objects['data/mp/v1/manifests/20270102T224300Z.json'])
+        kept['documents'] = {}
         self.bucket.objects['data/mp/v1/manifests/20270102T224300Z.json'] = mpdocs.encode(kept)
         status, report, said = self.publish(8, argv=['--rollback-to', '20270102T224300Z', '--only', 'fund'])
-        self.assertEqual((status, self.wrote), (1, []))
-        self.assertIn('names no fund document', report['failure'])
+        self.assertEqual((status, self.bucket.manifest()['documents']), (0, {}), said)
 
     def test_only_goes_with_a_rollback(self):
         with self.assertRaises(SystemExit), mock.patch('sys.stderr'):

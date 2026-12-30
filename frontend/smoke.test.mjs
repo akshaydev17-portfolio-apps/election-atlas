@@ -73,11 +73,70 @@ const ROSTER = {
     S03_9: { sitting: { mpsno: 9030, name: 'Member Thirty', party: { short: 'BJP', name: 'Bharatiya Janata Party' } }, others: [] },
   } },
 };
-/* What the bucket holds, by key: the manifest and the roster it names. */
+/* ── the fund record these tests publish ──────────────────────────────────
+   The fund index (harvest/sets.py) and the documents it names for eight seats,
+   in the shape the fund Harvester publishes (harvest/fund.py), with made-up
+   members, works and amounts: an account in the sitting member's name
+   (Wayanad), one in another name than the roster's (Nagaon), one for a seat
+   nobody sits for (Srinagar), a seat the portal has no account for (Shillong),
+   two accounts of which the second is the sitting member's (Nanded), a seat
+   with no roster entry (Bathinda, Gorakhpur), and a seat whose document the
+   index names and the bucket does not hold (Basirhat). Every other seat has no
+   entry: no record of it has been published. No real row of the portal is here. */
+const FUND_KEY = 'data/mp/v1/fund.0123456789ab.json';
+const FUND_READ = '2027-01-02T20:43:10Z';      // 3 Jan 2027, 02:13 in India
+const STAGES = ['Work Completed', 'Work partially Completed', 'Pending for Sanction', 'Physical Inspection'];
+const fundAccount = (id, name, works) => ({
+  id, name, name_on_works: works ? name : null, tenure: works ? { start: '2024-06-04', end: '2029-06-03' } : null,
+  tiles: { allocated: 98000000, expenditure: 24500000, recommended: { works, rupees: works * 500000 }, sanctioned: { works: Math.ceil(works / 2), rupees: works * 200000 },
+    completed: { works: Math.ceil(works / 4), rupees: works * 100000 }, calamity: { count: 0, rupees: 0 } },
+  charts: {
+    'Development Fund': { 'Allocated Limit': works * 500000, 'Available Limit': 98000000 - works * 500000 },
+    'Location wise Development Work Recommendation': { Rural: works * 400000, Urban: works * 100000 },
+    'Development Work Recommendation Status': { Unsanctioned: works * 300000, Completed: works * 100000, 'On Going': works * 100000 },
+    'Work Category wise Development Work Recommendation': { 'Normal and Others': works * 500000, 'Repair and Renovation': 0 },
+  },
+  works: Array.from({ length: works }, (_, i) => ({
+    id: id * 100 + i, category: 'Normal/Others', activity: 'made-up activity', description: `made-up work ${i + 1} of account ${id}`, agency: 'MADE UP AGENCY',
+    letter_no: `LN/${i + 1}`, stage: STAGES[i % STAGES.length], recommended_amount: 500000, recommended_date: '02-Dec-2025', sanctioned_amount: null, sanctioned_date: null,
+  })),
+});
+const FUND_SEATS = {
+  S11_4: [fundAccount(7010, 'Smt MEMBER TEN(18th Lok Sabha)', 7)],
+  S03_9: [fundAccount(7031, 'MEMBER THIRTY-ONE', 12)],     // every word of the roster's "Member Thirty" and one more: another name
+  U08_2: [fundAccount(7004, 'MEMBER FOUR', 3)],
+  S15_1: [],
+  S13_16: [fundAccount(7039, 'Late MEMBER THIRTY-NINE', 2), fundAccount(7040, 'Shri MEMBER FORTY', 9)],
+  S19_11: [fundAccount(7060, 'MEMBER SIXTY', 6)],
+  S24_64: [fundAccount(7064, 'MEMBER SIXTY-FOUR', 4)],
+};
+const fundPartKey = (uid) => `data/mp/v1/fund/${uid}.${uid.replace(/\D/g, '').padEnd(12, 'a').slice(0, 12)}.json`;
+const fundPart = (uid, accounts) => ({
+  schema: 'mp/v1', kind: 'fund-seat', provenance: 'published',
+  source: { publisher: 'mospi-mplads', url: 'https://mplads.mospi.gov.in/rest/PreLoginDashboardData/getMpAndConstCombo', sha256: 'a'.repeat(64),
+    fetched_at: FUND_READ, request: { method: 'POST', body: '{"const_combo":"1,2,"}' } },
+  sources: [], data: { seat: uid, state: 'IN-XX', loksabha: 18, term: '18th Lok Sabha', portal: {}, accounts, empty: [] },
+});
+const worksOf = (accounts) => accounts.reduce((n, a) => n + a.works.length, 0);
+const FUND_INDEX = {
+  schema: 'mp/v1', kind: 'fund', provenance: 'published',
+  source: { publisher: 'mospi-mplads', url: 'https://mplads.mospi.gov.in/rest/PreLoginDashboardData/getStateData', sha256: 'b'.repeat(64),
+    fetched_at: FUND_READ, request: { method: 'POST', body: '{}' } },
+  sources: [],
+  data: { loksabha: 18, term: '18th Lok Sabha', seats: {
+    ...Object.fromEntries(Object.entries(FUND_SEATS).map(([uid, accounts]) => [uid, { key: fundPartKey(uid), content: 'e'.repeat(64), works: worksOf(accounts) }])),
+    // the index names a document for Basirhat that the bucket does not hold
+    S25_18: { key: fundPartKey('S25_18'), content: 'f'.repeat(64), works: 5 },
+  } },
+};
+/* What the bucket holds, by key: the manifest, the roster and the fund index it names, and the fund documents the index names. */
 const PUBLISHED = {
-  'data/mp/v1/manifest.json': JSON.stringify({ schema: 'mp/v1', published_at: '2026-12-30T21:20:00Z', held: {},
-    documents: { roster: { key: ROSTER_KEY, content: 'c'.repeat(64), sha256: 'd'.repeat(64), bytes: 0, fetched_at: LIST_READ } } }),
+  'data/mp/v1/manifest.json': JSON.stringify({ schema: 'mp/v1', published_at: '2027-01-02T22:43:00Z', held: {},
+    documents: { roster: { key: ROSTER_KEY, content: 'c'.repeat(64), sha256: 'd'.repeat(64), bytes: 0, fetched_at: LIST_READ },
+      fund: { key: FUND_KEY, content: 'c'.repeat(64), sha256: 'd'.repeat(64), bytes: 0, fetched_at: FUND_READ } } }),
   [ROSTER_KEY]: JSON.stringify(ROSTER),
+  [FUND_KEY]: JSON.stringify(FUND_INDEX),
+  ...Object.fromEntries(Object.entries(FUND_SEATS).map(([uid, accounts]) => [fundPartKey(uid), JSON.stringify(fundPart(uid, accounts))])),
 };
 
 /* The assembled site served as the Worker's asset layer serves it. The MP
@@ -252,7 +311,7 @@ const pointInSeat = (page, label) => page.evaluate((name) => {
 }, label);
 
 const NOT_ADDED = {
-  fund: 'Not available yet — this member’s MPLADS record has not been added from the eSAKSHI MPLADS portal.',
+  fund: 'Not available yet — this seat’s MPLADS record has not been added from the eSAKSHI MPLADS portal.',
   record: 'Not available yet — this member’s Sansad record has not been added from the Lok Sabha Secretariat (sansad.in).',
 };
 
@@ -522,6 +581,183 @@ test('state page: a click on Shillong opens its MP page, which says the seat has
   assert.equal(drawn.name, 'No sitting member');
   assert.equal(drawn.role, 'Last member: Member Two (died), per the Lok Sabha’s member list.');
   assert.deepEqual(link, ['https://sansad.in/ls/members', '_blank', 'noopener']);
+});
+
+/* ── the seat's fund record: the published documents ──────────────────────
+   PUBLISHED holds a fund index and the documents it names (FUND_SEATS). A page
+   shows each account under the name the portal gives it, and says in the
+   roster's words whose it is; a seat the portal has no account for says so; a
+   seat with no entry says the record has not been added. */
+const readFund = (page) => page.evaluate(() => {
+  const el = (sel) => document.querySelector(sel);
+  const text = (sel) => (el(sel)?.innerText ?? '').replace(/\s+/g, ' ').trim();
+  const root = el('.page');
+  return {
+    seat: root.getAttribute('data-seat'), state: root.getAttribute('data-fund-state'), key: root.getAttribute('data-fund'),
+    total: root.getAttribute('data-fund-works'),
+    label: text('#fund-label'), none: text('#fund-none'), source: text('#mplads-src'),
+    accounts: [...document.querySelectorAll('#fund-accounts button')].map((b) => [b.textContent, b.getAttribute('aria-pressed')]),
+    steps: [...document.querySelectorAll('#fund .fstep')].map((s) => s.innerText.replace(/\s+/g, ' ').trim()),
+    heading: text('#works-heading'), worksHidden: el('#works-block').hidden,
+    rows: [...document.querySelectorAll('#works-table tbody tr .wdesc')].map((d) => d.textContent), caveat: text('#caveat'),
+  };
+});
+/* `unheld` is a document the page is expected to ask for and not get: the 404 and Chrome's own line about it are then no problem. */
+const fundOf = async (path, unheld = null) => {
+  const { page, problems } = await openPage(path, '.page[data-loaded="seat"]');
+  const seen = await readFund(page);
+  const refused = `404: ${origin}${ATLAS}${unheld}`;
+  if (unheld) assert.ok(problems.includes(refused), `${path} did not ask for ${unheld}`);
+  assert.deepEqual(problems.filter((p) => !(unheld && (p === refused || /^console: Failed to load resource: .*404/.test(p)))), [], path);
+  return { page, seen };
+};
+const squeezed = (text) => text.replace(/\s/g, '').toUpperCase();
+
+test('MP page, a fund record published: Wayanad shows the account under the portal\'s name, as the sitting member\'s, with its figures, works and the day it was read', async () => {
+  const { page, seen } = await fundOf('/elections/india/mp/?s=IN-KL&c=wayanad');
+  await page.close();
+  assert.deepEqual([seen.seat, seen.state, seen.key, seen.total], ['S11_4', 'record', fundPartKey('S11_4'), '7']);
+  assert.equal(seen.label, 'Fund record of Smt MEMBER TEN(18th Lok Sabha), the sitting member.');
+  assert.equal(seen.source, 'Source: eSAKSHI MPLADS portal ↗, read 3 Jan 2027');
+  assert.deepEqual(seen.steps.map(squeezed),
+    ['ALLOCATED LIMIT ₹9.80 Cr', 'RECOMMENDED 7 ₹0.35 Cr', 'SANCTIONED 4 ₹0.14 Cr', 'COMPLETED 2 ₹0.07 Cr', 'EXPENDITURE ₹2.45 Cr'].map(squeezed));
+  assert.equal(seen.heading.toUpperCase(), 'WORKS · 7 RECOMMENDED');
+  assert.deepEqual([seen.worksHidden, seen.rows.length, seen.accounts.length], [false, 5, 0], 'one account: no choice of accounts is drawn');
+  assert.match(seen.caveat, /MPLADS \(eSAKSHI portal\)/);
+});
+
+test('MP page, a fund record published: an account in another name than the roster\'s says both names, and does not say whose the money is not', async () => {
+  const { page, seen } = await fundOf('/elections/india/mp/?s=IN-AS&c=nagaon');
+  await page.close();
+  assert.deepEqual([seen.seat, seen.state, seen.total], ['S03_9', 'record', '12']);
+  assert.equal(seen.label, 'Fund record of MEMBER THIRTY-ONE, as the eSAKSHI MPLADS portal names the member. '
+    + 'The sitting member, per the Lok Sabha’s member list, is Member Thirty.');
+  assert.doesNotMatch(seen.label, /former|no record yet/i);
+});
+
+test('MP page, a fund record published: a seat nobody sits for shows the account the portal has, under its name, and says the seat has no sitting member', async () => {
+  const { page, seen } = await fundOf('/elections/india/mp/?s=IN-JK&c=srinagar');
+  await page.close();
+  assert.deepEqual([seen.seat, seen.state, seen.total], ['U08_2', 'record', '3']);
+  assert.equal(seen.label, 'Fund record of MEMBER FOUR, as the eSAKSHI MPLADS portal names the member. '
+    + 'The seat has no sitting member, per the Lok Sabha’s member list.');
+});
+
+test('MP page, a fund record published: a seat the portal has no account for in this term says so, and draws no figure and no works', async () => {
+  const { page, seen } = await fundOf('/elections/india/mp/?s=IN-ML&c=shillong');
+  await page.close();
+  assert.deepEqual([seen.seat, seen.state, seen.key, seen.total], ['S15_1', 'none', fundPartKey('S15_1'), '0']);
+  assert.equal(seen.none, 'No fund record on the portal for this term.');
+  assert.equal(seen.source, 'Source: eSAKSHI MPLADS portal ↗, read 3 Jan 2027');
+  assert.deepEqual([seen.steps, seen.worksHidden, seen.label], [[], true, '']);
+  assert.doesNotMatch(seen.caveat, /MPLADS/);
+});
+
+test('MP page, a fund record published: two accounts are kept apart, the page opens on the sitting member\'s, and the other is a click away under its own name', async () => {
+  const { page, seen } = await fundOf('/elections/india/mp/?s=IN-MH&c=nanded');
+  assert.deepEqual([seen.seat, seen.state, seen.total], ['S13_16', 'record', '11']);
+  assert.deepEqual(seen.accounts, [['Late MEMBER THIRTY-NINE', 'false'], ['Shri MEMBER FORTY', 'true']]);
+  assert.equal(seen.label, 'Fund record of Shri MEMBER FORTY, the sitting member.');
+  assert.equal(seen.heading.toUpperCase(), 'WORKS · 9 RECOMMENDED');
+  assert.ok(seen.rows.length > 0 && seen.rows.every((row) => / of account 7040$/i.test(row)), 'no work of the other account is listed under this one');
+  await page.click('#fund-accounts button:first-child');
+  await page.waitForFunction(() => document.querySelector('#fund-accounts button')?.getAttribute('aria-pressed') === 'true');
+  const other = await readFund(page);
+  await page.close();
+  assert.equal(other.label, 'Fund record of Late MEMBER THIRTY-NINE, as the eSAKSHI MPLADS portal names the member. '
+    + 'The sitting member, per the Lok Sabha’s member list, is Member Forty.');
+  assert.equal(other.heading.toUpperCase(), 'WORKS · 2 RECOMMENDED');
+  assert.deepEqual(other.rows, ['Made-Up Work 1 Of Account 7039', 'Made-Up Work 2 Of Account 7039']);
+  assert.equal(other.total, '11', 'the document is the same: both accounts');
+});
+
+test('MP page, a fund record published: a seat with no roster entry shows the account as the portal names it', async () => {
+  const { page, seen } = await fundOf('/elections/india/mp/?s=IN-PB&c=bathinda');
+  await page.close();
+  assert.deepEqual([seen.seat, seen.state, seen.total], ['S19_11', 'record', '6']);
+  assert.equal(seen.label, 'Fund record of MEMBER SIXTY, as the eSAKSHI MPLADS portal names the member.');
+});
+
+test('MP page, a fund record published: a document the index names and the host does not hold is said to be unread, and no part of a record is drawn', async () => {
+  const { page, seen } = await fundOf('/elections/india/mp/?s=IN-WB&c=basirhat', fundPartKey('S25_18'));
+  await page.close();
+  assert.deepEqual([seen.seat, seen.state, seen.key, seen.total], ['S25_18', 'unread', null, null]);
+  assert.equal(seen.none, 'This seat’s MPLADS record could not be read right now. Reload the page to try again.');
+  assert.deepEqual([seen.steps, seen.worksHidden], [[], true]);
+});
+
+test('MP page, a fund record published: a seat the index has no entry for says the record has not been added', async () => {
+  const { page, seen } = await fundOf('/elections/india/mp/?s=IN-MH&c=ahmednagar');
+  await page.close();
+  assert.deepEqual([seen.seat, seen.state, seen.key], ['S13_37', 'absent', null]);
+  assert.equal(seen.none, NOT_ADDED.fund);
+});
+
+/* ── the committed record, where none is published for the seat ──────────
+   data/mplads/ holds a record for some seats. A page shows it until this
+   environment publishes a document for the seat, and again if that document
+   cannot be read. */
+/* The page at `path` with each request whose URL ends with a key of `answers` answered by that instead of the server. */
+const fundAnswered = async (path, answers) => {
+  const page = await browser.newPage();
+  await page.setRequestInterception(true);
+  page.on('request', (r) => {
+    const end = Object.keys(answers).find((k) => r.url().endsWith(k));
+    if (end) r.respond(answers[end]); else r.continue();
+  });
+  await page.goto(origin + path, { waitUntil: 'networkidle0' });
+  await page.waitForSelector('.page[data-loaded="seat"]', { timeout: 15000 });
+  const seen = await readFund(page);
+  await page.close();
+  return seen;
+};
+const NOTHING_PUBLISHED = { [MP_MANIFEST]: { status: 204 } };
+
+test('MP page: a seat the index has no entry for shows the record committed for it, with no label, date or account choice', async () => {
+  const { page, seen } = await fundOf('/elections/india/mp/?s=IN-PB&c=gurdaspur');
+  await page.close();
+  assert.deepEqual([seen.state, seen.key, seen.total, seen.label, seen.none, seen.accounts.length], ['committed', null, null, '', '', 0]);
+  assert.equal(seen.source, 'Source: eSAKSHI MPLADS portal ↗');
+  assert.deepEqual([seen.steps.length, seen.worksHidden], [5, false]);
+  assert.ok(seen.rows.length > 0);
+  assert.match(seen.caveat, /MPLADS \(eSAKSHI portal\)/);
+});
+
+test('MP page: the switch: a seat with a committed record shows it while nothing is published, and the published one once it is', async () => {
+  const path = '/elections/india/mp/?s=IN-PB&c=bathinda';
+  const before = await fundAnswered(path, NOTHING_PUBLISHED);
+  assert.deepEqual([before.state, before.label, before.steps.length], ['committed', '', 5]);
+  const after = await fundAnswered(path, {});
+  assert.deepEqual([after.state, after.key, after.total], ['record', fundPartKey('S19_11'), '6']);
+  assert.equal(after.heading.toUpperCase(), 'WORKS · 6 RECOMMENDED');
+  assert.notDeepEqual(after.steps, before.steps);
+});
+
+test('MP page: a published document that cannot be read leaves the committed record on the page', async () => {
+  const path = '/elections/india/mp/?s=IN-PB&c=bathinda';
+  for (const end of [fundPartKey('S19_11'), FUND_KEY]) {
+    const seen = await fundAnswered(path, { [end]: { status: 500, body: 'broken' } });
+    assert.deepEqual([seen.state, seen.none, seen.steps.length, seen.worksHidden], ['committed', '', 5, false], end);
+  }
+});
+
+test('the MP documents: the fund index and a seat\'s document are served as JSON under the names that hold their hashes', async () => {
+  const named = (await (await fetch(origin + MP_MANIFEST)).json()).documents.fund.key;
+  assert.equal(named, FUND_KEY);
+  const index = await fetch(`${origin}${ATLAS}${named}`);
+  assert.equal(index.status, 200);
+  assert.match(index.headers.get('content-type'), /^application\/json/);
+  const entry = (await index.json()).data.seats.S11_4;
+  const part = await fetch(`${origin}${ATLAS}${entry.key}`);
+  assert.equal(part.status, 200);
+  assert.deepEqual((await part.json()).data.accounts.map((a) => a.name), ['Smt MEMBER TEN(18th Lok Sabha)']);
+  if (siteThemes) {
+    assert.equal(index.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    assert.equal(part.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    for (const path of ['data/mp/v1/fund/S11_4.ffffffffffff.json', 'data/mp/v1/fund/', 'data/mp/v1/fund/notes.0123456789ab.json']) {
+      assert.equal((await fetch(`${origin}${ATLAS}${path}`)).status, 404, path);
+    }
+  }
 });
 
 test('the MP documents: the manifest and the roster it names are served as JSON, and nothing else under data/mp/ is', async () => {

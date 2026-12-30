@@ -1,9 +1,14 @@
 'use client';
-/* One member of Parliament: their seat and who holds it, their MPLADS fund and
-   works, their Lok Sabha record, and the assembly seats under the constituency.
-   Each section stands on its own: the Sansad record and the MPLADS file exist for
-   some constituencies only, and availability.json says which, so a missing one
-   shows "not available yet" and never stops the rest of the page.
+/* One member of Parliament: their seat and who holds it, the seat's MPLADS fund
+   and works, their Lok Sabha record, and the assembly seats under the constituency.
+   Each section stands on its own: the Sansad record exists for some constituencies
+   only, and availability.json says which, so a missing one shows "not available
+   yet" and never stops the rest of the page.
+   The fund record comes from the documents the fund Harvester publishes, when
+   this environment has one for the seat: every account the eSAKSHI portal has for
+   it in this term, each under the name the portal gives it, or that the portal
+   has none. Where it has none, or the one it has cannot be read, the record
+   committed to the repository is shown, for the seats that have one.
    Who holds the seat comes from the roster the Parliament-record Harvester
    publishes, when this environment has one: the sitting member and party as the
    Lok Sabha's member list gives them, or that the seat has no sitting member.
@@ -15,11 +20,12 @@ import { countOf, fetchOptional, fold, getListed, listed, loadAvailability, lsDe
 import { BASE, DATA, pageURL } from '@/lib/base';
 import { seatLink, sharedSeatKeys } from '@/lib/mla';
 import {
-  MPLADS_MISSING, MP_MANIFEST, NO_SEAT_TITLE, NO_STATE_TITLE, QUESTIONS_PAGE, QUESTION_FILTERS, RECORD_MISSING, WORKS_PAGE, WORK_FILTERS,
-  answerOf, asRoster, assemblySeats, caveatText, cr, filterQuestions, filterWorks, findSeat, fmtDate, fundModel,
-  noSeatText, noStateText, pageOf, parseQuery, recordModel, resolveMember, rosterRef, seatHolder, seatKey, seatsHeading, stageKey, stageLabel,
-  stateSeats, winnerOf,
-  type AcTopo, type DetailDoc, type Gauge, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcGeomProps,
+  FUND_UNREAD, MPLADS_MISSING, MP_MANIFEST, NO_FUND_RECORD, NO_SEAT_TITLE, NO_STATE_TITLE, QUESTIONS_PAGE, QUESTION_FILTERS, RECORD_MISSING,
+  WORKS_PAGE, WORK_FILTERS,
+  accountLabel, answerOf, asFundSeat, asRoster, assemblySeats, caveatText, committedFundModel, cr, filterQuestions, filterWorks, findSeat, fmtDate, fundEntry, fundModel,
+  fundRef, noSeatText, noStateText, openingAccount, pageOf, parseQuery, readOn, recordModel, resolveMember, rosterRef, seatHolder, seatKey,
+  seatsHeading, stageKey, stageLabel, stateSeats, winnerOf,
+  type AcTopo, type DetailDoc, type FundSeat, type Gauge, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcGeomProps,
   type PcTopo, type QuestionFilter, type RosterDoc, type SeatHolder, type SeatRef, type WorkFilter,
 } from '@/lib/mp';
 import { partyAt } from '@/lib/parties';
@@ -30,10 +36,19 @@ import { Pager } from './Pager';
 import { SitePath } from './SitePath';
 
 type Query = { S: string; C: string; text: string };
+/* What the page has of the seat's fund record. `committed`: no published
+   document to show, and the repository has a record for the seat. `absent`: this
+   environment has none published for the seat (yet) and none is committed. `unread`: one is published and could not be
+   read. `none`: the published document says the portal has no account for the
+   seat in this term. `record`: one account or more. `key` is the document, by
+   its path under the atlas root, and `index` the fund index that named it or
+   that has no entry for the seat: there is none when nothing is published. */
+type Published = { index?: string } & ({ state: 'absent' } | { state: 'unread' } | { state: 'none' | 'record'; key: string; doc: FundSeat });
+type FundState = Published | { index?: string; state: 'committed'; doc: MpladsDoc };
 type Loaded = {
   seat: PcGeomProps;
   par: ParliamentDoc | null;
-  mplads: MpladsDoc | null;
+  fund: FundState;
   parties: PartiesDoc;
   symbols: SymbolsDoc;
   results: DetailDoc | null;
@@ -50,6 +65,7 @@ type Missing = { title: string; sub: string; text: string; seats: { heading: str
 type Page = { seat: Loaded } | { missing: Missing };
 
 const SUB = 'Parliamentary constituency';
+const FUND_SOURCE = 'https://mplads.mospi.gov.in/digigov/dashboard.html';
 const subOf = (regionName: string): string => `${SUB} · ${regionName} · 18th Lok Sabha`;
 const unread = (text: string): Page => ({ missing: { title: 'Not loaded', sub: SUB, text, seats: null } });
 
@@ -58,11 +74,9 @@ const unread = (text: string): Page => ({ missing: { title: 'Not loaded', sub: S
    204, with no body), and the answer too for a manifest or a roster that could
    not be read or is not in the shape the Harvester writes: the page then shows
    what it showed before there was a roster, and never part of one. */
-async function loadRoster(): Promise<{ key: string; fetchedAt: string; doc: RosterDoc } | null> {
+async function loadRoster(manifest: Promise<unknown>): Promise<{ key: string; fetchedAt: string; doc: RosterDoc } | null> {
   try {
-    const manifest = await fetch(`${DATA}${MP_MANIFEST}`);
-    if (manifest.status !== 200) return null;
-    const ref = rosterRef(await manifest.json());
+    const ref = rosterRef(await manifest);
     if (!ref) return null;
     const roster = await fetch(`${BASE}/${ref.key}`);
     if (roster.status !== 200) return null;
@@ -71,6 +85,52 @@ async function loadRoster(): Promise<{ key: string; fetchedAt: string; doc: Rost
   } catch {
     return null;
   }
+}
+
+/* This environment's manifest of MP documents, or null: no Harvester has
+   published here (the address then answers 204, with no body), or it could not
+   be read. */
+async function loadManifest(): Promise<unknown> {
+  try {
+    const manifest = await fetch(`${DATA}${MP_MANIFEST}`);
+    return manifest.status === 200 ? await manifest.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+/* The seat's fund record: the manifest names the fund index, and the index
+   names the seat's document. A manifest that names no index, or an index with
+   no entry for the seat, is no record published yet. Anything named that cannot
+   be read as what the Harvester writes is said to be unread: the page shows no
+   part of a record. */
+async function loadPublishedFund(manifest: Promise<unknown>, uid: string): Promise<Published> {
+  const ref = fundRef(await manifest);
+  if (!ref) return { state: 'absent' };
+  const unread: Published = { state: 'unread', index: ref.key };
+  try {
+    const index = await fetch(`${BASE}/${ref.key}`);
+    if (index.status !== 200) return unread;
+    const entry = fundEntry(await index.json(), uid);
+    if (entry === 'absent') return { state: 'absent', index: ref.key };
+    if (entry === 'unreadable') return unread;
+    const part = await fetch(`${BASE}/${entry.key}`);
+    if (part.status !== 200) return unread;
+    const doc = asFundSeat(await part.json(), uid);
+    if (!doc) return unread;
+    return { state: doc.accounts.length ? 'record' : 'none', key: entry.key, doc, index: ref.key };
+  } catch {
+    return unread;
+  }
+}
+
+/* The published record when there is one to show; else the committed one, which
+   is asked for only then; else what was found of the published one. */
+async function loadFund(manifest: Promise<unknown>, uid: string, committed: () => Promise<MpladsDoc | null>): Promise<FundState> {
+  const published = await loadPublishedFund(manifest, uid);
+  if (published.state === 'record' || published.state === 'none') return published;
+  const doc = await committed();
+  return doc ? { state: 'committed', doc, index: published.index } : published;
 }
 
 /* The state, then its Lok Sabha map, then the seat the address names in that
@@ -104,16 +164,17 @@ async function loadMp({ S, C, text }: Query): Promise<Page> {
   }
 
   const key = seatKey(seat, S), c = encodeURIComponent(key);
-  const [par, mplads, acTopo, roster] = await Promise.all([
+  const manifest = loadManifest();
+  const [par, fund, acTopo, roster] = await Promise.all([
     getListed<ParliamentDoc>(listed(avail, 'parliament', S, key), `${DATA}parliament/${s}/${c}.json`),
-    getListed<MpladsDoc>(listed(avail, 'mplads', S, key), `${DATA}mplads/${s}/${c}.json`),
+    loadFund(manifest, seat.unique_id, () => getListed<MpladsDoc>(listed(avail, 'mplads', S, key), `${DATA}mplads/${s}/${c}.json`)),
     getListed<AcTopo>(!!coverage?.checked?.[S], `${DATA}geo/ac/${s}.json`),
-    loadRoster(),
+    loadRoster(manifest),
   ]);
   // a roster with no entry for this seat, or a broken one, is no roster for this page
   const holder = roster ? seatHolder(roster.doc, seat.unique_id) : null;
   return { seat: {
-    seat, par, mplads, results, acTopo, members, regionName,
+    seat, par, fund, results, acTopo, members, regionName,
     holder, rosterKey: holder && roster ? roster.key : null, listFetchedAt: holder && roster ? roster.fetchedAt : '',
     parties: parties ?? { parties: [], fallback: { name: '', colour: '#888' } },
     symbols: symbols ?? { symbols: {} },
@@ -125,6 +186,7 @@ export default function MpView() {
   const [page, setPage] = useState<Page | null>(null);
   const data = page && 'seat' in page ? page.seat : null;
   const missing = page && 'missing' in page ? page.missing : null;
+  const [accountAt, setAccountAt] = useState<number | null>(null);      // null: the account the page opens on
   const [worksFilter, setWorksFilter] = useState<WorkFilter>('All');
   const [worksPage, setWorksPage] = useState(0);
   const [qFilter, setQFilter] = useState<QuestionFilter>('All');
@@ -137,7 +199,7 @@ export default function MpView() {
     // An address that was renamed (lib/mp.ts RENAMED_SEATS) opens the seat it
     // was renamed to, and the address bar then shows that seat's own address.
     if (q.text && fold(q.text) !== q.C) history.replaceState(null, '', pageURL('mp', { s: q.S, c: q.C }));
-    loadMp(q).then(p => { if (live) setPage(p); });
+    loadMp(q).then(p => { if (live) { setAccountAt(null); setPage(p); } });
     return () => { live = false; };
   }, []);
 
@@ -173,8 +235,14 @@ export default function MpView() {
     return f ? DATA + f : null;
   };
 
-  const fund = useMemo(() => (data?.mplads ? fundModel(data.mplads) : null), [data]);
-  const works = useMemo(() => data?.mplads?.works ?? [], [data]);
+  /* The account shown: the sitting member's when the portal has one in that name, else the first; the reader may choose another. */
+  const fundDoc = data && (data.fund.state === 'record' || data.fund.state === 'none') ? data.fund.doc : null;
+  const accounts = useMemo(() => fundDoc?.accounts ?? [], [fundDoc]);
+  const account = accounts.length ? accounts[Math.min(accountAt ?? openingAccount(accounts, data?.holder ?? null), accounts.length - 1)] : null;
+  const committed = data?.fund.state === 'committed' ? data.fund.doc : null;
+  const fund = useMemo(() => (committed ? committedFundModel(committed) : account ? fundModel(account) : null), [committed, account]);
+  const works = useMemo(() => committed?.works ?? account?.works ?? [], [committed, account]);
+  const fundRead = fundDoc ? readOn(fundDoc.fetchedAt) : '';
   const worksView = pageOf(filterWorks(works, worksFilter), worksPage, WORKS_PAGE);
   const record = useMemo(() => (data?.par ? recordModel(data.par) : null), [data]);
   const qView = record ? pageOf(filterQuestions(record.questions, qFilter), qPage, QUESTIONS_PAGE) : null;
@@ -193,7 +261,9 @@ export default function MpView() {
   return (
     <>
       <div className="page" data-loaded={page ? (data ? 'seat' : 'none') : undefined} data-seat={data?.seat.unique_id}
-        data-roster={data?.rosterKey ?? undefined}>
+        data-roster={data?.rosterKey ?? undefined}
+        data-fund-state={data?.fund.state} data-fund-index={data?.fund.index} data-fund={fundDoc && data && 'key' in data.fund ? data.fund.key : undefined}
+        data-fund-works={fundDoc ? accounts.reduce((n, a) => n + a.works.length, 0) : undefined}>
         <header className="mh">
           <SitePath
             ref={path}
@@ -259,17 +329,33 @@ export default function MpView() {
           </div>
         </div>
 
-        <p className="caveat" id="caveat">{data && member ? caveatText(!!data.par, !!data.mplads, !!data.holder) : ''}</p>
+        <p className="caveat" id="caveat">{data && member ? caveatText(!!data.par, data.fund.state === 'record' || data.fund.state === 'committed', !!data.holder) : ''}</p>
 
         <section className="block">
-          <h3>Development fund · MPLADS · 18th Lok Sabha</h3>
+          <h3>Development fund · MPLADS · {fundDoc?.term || '18th Lok Sabha'}</h3>
           <div id="mplads-body">
             {loaded && !fund ? (
-              <div className="void"><p>{MPLADS_MISSING}</p></div>
+              <div className="void">
+                <p id="fund-none">{data.fund.state === 'none' ? NO_FUND_RECORD : data.fund.state === 'unread' ? FUND_UNREAD : MPLADS_MISSING}</p>
+                {data.fund.state === 'none' && (
+                  <p className="srcrow" id="mplads-src">
+                    Source: <a className="src" href={FUND_SOURCE} target="_blank" rel="noopener">eSAKSHI MPLADS portal ↗</a>{fundRead && `, read ${fundRead}`}
+                  </p>
+                )}
+              </div>
             ) : (
               <>
+                {account && data && <p className="srcrow" id="fund-label">{accountLabel(account, data.holder)}</p>}
+                {accounts.length > 1 && account && (
+                  <div className="wfilters" id="fund-accounts" role="group" aria-label="Fund records the portal has for this seat">
+                    {accounts.map((a, i) => (
+                      <button key={a.id} type="button" className={a === account ? 'wf on' : 'wf'} aria-pressed={a === account}
+                        onClick={() => { setAccountAt(i); setWorksFilter('All'); setWorksPage(0); }}>{a.name}</button>
+                    ))}
+                  </div>
+                )}
                 <p className="srcrow" id="mplads-src">
-                  {fund && <>Source: <a className="src" href="https://mplads.mospi.gov.in/digigov/dashboard.html" target="_blank" rel="noopener">eSAKSHI MPLADS portal ↗</a></>}
+                  {fund && <>Source: <a className="src" href={FUND_SOURCE} target="_blank" rel="noopener">eSAKSHI MPLADS portal ↗</a>{fundRead && `, read ${fundRead}`}</>}
                 </p>
                 <div className="fund" id="fund">
                   {fund?.steps.map(f => (

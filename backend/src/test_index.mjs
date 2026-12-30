@@ -740,6 +740,45 @@ test("nothing else under data/mp/ is served, and the bucket is not asked for it"
   }
 });
 
+test("a seat's part of the fund record is served under the seat's id and the hash of its bytes, and cached for a year", async () => {
+  const key = "data/mp/v1/fund/S19_11.0123456789ab.json";
+  const bytes = new TextEncoder().encode(JSON.stringify({ schema: "mp/v1", kind: "fund-seat", data: { seat: "S19_11", accounts: [] } }));
+  const e = mpEnv({ ...published(), [key]: bytes });
+  const res = await worker.fetch(new Request(`https://x/elections/india/${key}`), e);
+  assert.equal(res.status, 200);
+  assert.deepEqual(e.asked, [key]);
+  assert.equal(res.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  assert.equal(res.headers.get("content-type"), "application/json; charset=utf-8");
+  assert.equal((await res.json()).data.seat, "S19_11");
+  assert.equal(mpKey("/elections/india/data/mp/v1/fund/U05_1.ffffffffffff.json"), "data/mp/v1/fund/U05_1.ffffffffffff.json");
+  const absent = await worker.fetch(new Request(`https://x${MP}fund/S19_12.0123456789ab.json`), e);
+  assert.equal(absent.status, 404, "a part the bucket does not hold");
+});
+
+test("nothing else under data/mp/v1/fund/ or under any other folder is served, and the bucket is not asked for it", async () => {
+  const bytes = new TextEncoder().encode("{}");
+  const objects = {
+    ...published(),
+    "data/mp/v1/fund/S19_11.0123456789ab.json": bytes,
+    "data/mp/v1/fund/notes.0123456789ab.json": bytes,
+    "data/mp/v1/roster/S19_11.0123456789ab.json": bytes,
+    "data/mp/v1/fund/sub/S19_11.0123456789ab.json": bytes,
+    "data/mp/v1/manifests/20261230T212000Z.json": bytes,
+  };
+  const paths = [
+    `${MP}fund/notes.0123456789ab.json`, `${MP}fund/S19_11.json`, `${MP}fund/S19_11.0123456789AB.json`, `${MP}fund/s19_11.0123456789ab.json`,
+    `${MP}fund/X19_11.0123456789ab.json`, `${MP}fund/S19_1111.0123456789ab.json`, `${MP}fund/S19_.0123456789ab.json`, `${MP}fund/`,
+    `${MP}fund/sub/S19_11.0123456789ab.json`, `${MP}roster/S19_11.0123456789ab.json`, `${MP}fund/S19_11.0123456789ab.json/`,
+    `${MP}fund/..%2Fmanifests%2F20261230T212000Z.json`, `${MP}fund/%2e%2e/manifests/20261230T212000Z.json`, `${MP}fund%2FS19_11.0123456789ab.json`,
+  ];
+  for (const path of paths) {
+    const e = mpEnv(objects);
+    const res = await worker.fetch(new Request(`https://x${path}`), e);
+    assert.equal(res.status, 404, path);
+    assert.deepEqual(e.asked, [], path);
+  }
+});
+
 test("an MP document takes GET and HEAD only", async () => {
   for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
     const e = mpEnv(published());

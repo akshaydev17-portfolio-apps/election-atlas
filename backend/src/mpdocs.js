@@ -13,6 +13,11 @@
 //     A document. Its name ends in the hash of its bytes and is never written
 //     over, so it is cached for a year. One the bucket does not hold is 404.
 //
+//   /elections/india/data/mp/v1/fund/<seat id>.<12 hex>.json
+//     One seat's part of a record that is kept seat by seat (harvest/sets.py):
+//     the fund record. The document of the kind `fund` that the manifest names
+//     is the index of these. Named and cached as a document is.
+//
 // The key in the bucket is the path relative to the atlas root, the rule the
 // bill PDFs follow (index.js, r2Key). Nothing else under data/mp/ is served:
 // any other path is 404 without the bucket being asked, the manifests kept for
@@ -22,12 +27,14 @@ export const MP_PREFIX = "/elections/india/data/mp/";
 const ROOT = "/elections/india/";
 const MANIFEST = "data/mp/v1/manifest.json";
 const DOCUMENT = /^data\/mp\/v1\/[a-z][a-z0-9-]*\.[0-9a-f]{12}\.json$/;
+// a seat id of the atlas map: S or U, the state's two digits, the seat's number
+const PART = /^data\/mp\/v1\/fund\/[SU]\d\d_\d{1,3}\.[0-9a-f]{12}\.json$/;
 
 /** The bucket key for a path under MP_PREFIX, or null when it is not one this Worker serves. */
 export function mpKey(pathname) {
   if (!pathname.startsWith(MP_PREFIX)) return null;
   const key = pathname.slice(ROOT.length);
-  return key === MANIFEST || DOCUMENT.test(key) ? key : null;
+  return key === MANIFEST || DOCUMENT.test(key) || PART.test(key) ? key : null;
 }
 
 export async function serveMpDoc(request, env, url) {
