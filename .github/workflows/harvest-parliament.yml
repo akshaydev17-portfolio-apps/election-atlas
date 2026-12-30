@@ -83,9 +83,10 @@ name: Harvest Parliament (pre-prod)
 #             with fewer of something than the one published before it (a
 #             member's questions in a session, the rows of a sitting date), is
 #             held back and the job fails; more than 11 seats so held or not
-#             built, and no seat's document is published from the run. With
-#             `rollback_to` it fetches nothing and puts back the set a kept
-#             manifest names.
+#             built, and no seat's document and no new question total is
+#             published from the run. With `rollback_to` it fetches nothing and
+#             puts back, from a kept manifest, the roster's documents or the
+#             record's (`rollback_of`).
 #   record    Runs whatever happened. harvest/record.py writes the check record
 #             of a publish to the branch `harvest-log`, and opens, adds to or
 #             closes the one alert issue. Its token can write this repository's
