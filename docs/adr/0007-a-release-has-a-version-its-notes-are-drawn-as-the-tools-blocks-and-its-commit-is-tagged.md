@@ -37,8 +37,9 @@ and this change takes it before it merges ("What `v7.0.0` could not be asked", b
 
 ## Decision
 
-1. **Every `uses:` line of the tool names `@v8.0.0`.** Ten lines and eight actions now, in
-   four workflow files, all one version (ADR 0003). The steps each version asks for, and what
+1. **Every `uses:` line of the tool names `@v8.0.0`.** Eleven lines and eight actions now, in
+   five workflow files (the eleventh is `harvest-parliament.yml`'s, ADR 0009), all one version
+   (ADR 0003). The steps each version asks for, and what
    each changed here:
 
    | version | what it brought | what changed here |
@@ -154,12 +155,12 @@ the tag step two more reasons to refuse than are named here.
   `releases` of the two stores. The tool's README says the deploy token's key-value permission
   covers them, and that no release has run them; nothing was added for them here, and only the
   first release shows it (below).
-- The tag job's token can write to the repository. `backend/test_workflows.py` holds that it is
-  the only one, that its steps are exactly the three, that none is a script of this
+- The tag job's token can write to the repository. `backend/test_workflows.py` holds that only
+  it and the harvest's `record` job can write contents, that its steps are exactly the three, that none is a script of this
   repository's, and that no workflow script runs `git tag` or `git push`.
 - A re-run of a pre-prod deploy still must not follow a newer merge (README); nothing here
   changes that.
-- The next version of the tool comes as Dependabot's pull request, ten lines in one.
+- The next version of the tool comes as Dependabot's pull request, every line in one.
 
 ## What the tests show, and what only pre-prod and the first release can show
 
