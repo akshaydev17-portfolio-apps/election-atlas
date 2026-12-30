@@ -358,16 +358,23 @@ jobs:
   # and the copy lacks, so the job is green and pre-prod shows the new data. The
   # live database gets the same migrations and documents inside the release of
   # that commit, by the same two steps. pending_ok is never set here.
+  # The copy is made only when the job finds a reason for one (a merge of code
+  # alone writes no row), and never past the guard on D1 rows written: a merge
+  # whose copy that guard refuses ends red, with pre-prod left on the commit it
+  # was running, and deploy.yml's alert job opens or updates one issue.
   # Re-run this job only if no newer merge has deployed since: a re-run
   # deploys its own, older commit over the newer one on pre-prod. Skipped on
   # pull_request.
   deploy-preprod:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    # What deploy.yml's job asks for; a called workflow gets no more than this.
+    # What deploy.yml's jobs ask for; a called workflow gets no more than this.
+    # `issues: write` is for its alert job alone, which opens the one issue of
+    # the guard on rows written; the job that deploys asks for the two reads.
     permissions:
       contents: read
       deployments: read
+      issues: write
     uses: ./.github/workflows/deploy.yml
     with:
       environment: preprod

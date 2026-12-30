@@ -44,18 +44,41 @@ name: Deploy
 #  4. preprod only, check-access: refuses to deploy unless one Access app guards
 #     the whole pre-prod hostname with the sign-in policy and has no Bypass.
 #     Asked of the Cloudflare API, before anything is deployed.
-#  5. preprod only, seed: replaces election-atlas-preprod with a copy of the live
-#     database, on every run (one export of election-atlas, a rewrite of the
-#     twin). So the twin starts every run as the live database is, and whatever
-#     an earlier run migrated or imported into the twin alone is lost here.
+#  5. The copy of the live database into election-atlas-preprod, made only when
+#     it is needed (one copy writes every row of the database, and the account's
+#     plan includes a fixed number of rows written a month). Three steps:
+#     a. preprod only, the decision (backend/d1/preprod_copy.py), which only
+#        reads: one line in the log says a copy is needed and why, or that none
+#        is. None is needed when the twin carries the record the last step of a
+#        green deploy wrote (step 14), is still in the state that record names,
+#        the live database is still in the state it was copied in, and the
+#        commit's data pin, migrations and build steps are the record's. Then a
+#        copy, the migrations and the import would produce what the twin already
+#        holds. A person can ask for a copy (the manual run's copy_live). When a
+#        migration of the commit is pending on a twin that has its record, the
+#        copy is left to step 6, where the tool makes it itself.
+#     b. both environments, the guard on rows written (backend/d1/rows_guard.py):
+#        D1's rows written by the whole account over the trailing 31 days, read
+#        from Cloudflare's analytics with the deploy token, plus what this run
+#        plans to write, against one threshold. It prints "under the monthly
+#        threshold: yes", "no" or "not known", and no figure. A pre-prod run that
+#        plans a copy and is not told "yes" stops here, red, before anything is
+#        written or deployed, and the job `rows-guard-alert` opens or updates one
+#        issue. A run that copies nothing, and every release, gets a warning and
+#        goes on.
+#     c. preprod only, and only when 5a said so, seed: replaces
+#        election-atlas-preprod with a copy of the live database (one export of
+#        election-atlas, a rewrite of the twin). Whatever an earlier run
+#        migrated or imported into the twin alone is lost here, and steps 6 and
+#        7 put back what this commit has.
 #  6. migrate, the tool's step, for this environment's database: the migrations
 #     it does not have yet, with the restore point, D1's foreign-key check and
 #     the names of the tables whose row count changed. For preprod that is the
-#     copy (when one is pending the tool copies the live database a second time
-#     first), so a merge rehearses the migration on the live data. For
-#     production it is the live database, after the gate of step 2: a migration
-#     reaches it only inside a release, from a commit whose green pre-prod
-#     deploy was that rehearsal.
+#     twin (when one is pending the tool copies the live database first, by
+#     itself, also when step 5c has just made a copy), so a merge rehearses the
+#     migration on the live data. For production it is the live database, after
+#     the gate of step 2: a migration reaches it only inside a release, from a
+#     commit whose green pre-prod deploy was that rehearsal.
 #     Neither step 5 nor step 6 prints a figure about the data: no row count, no
 #     count of tables or of migrations, no value. A copy is compared with the
 #     export, table for table, and the log gets `counts match: yes` or `no`.
@@ -98,8 +121,10 @@ name: Deploy
 #     preprod: https://preprod.akshayprabhakant.com, with the Access service
 #     token "preprod-checks".
 # 12. What the run read from this environment's database, in D1's own numbers
-#     (backend/d1/rows_read.py). For preprod that is the twin: step 5's read of
-#     the live database is not in it.
+#     (backend/d1/rows_read.py): rows read only. For preprod that is the twin:
+#     step 5's reads of the live database are not in it. It also says, yes or no
+#     and with no figure, whether this deploy copied the live database into the
+#     twin and whether it imported documents.
 # 13. preprod only, the MP page sweep (frontend/sweep/mp-pages.mjs) of what was
 #     just deployed, in a browser, with the same service token: all 36 state
 #     pages, each of the 543 seat links they give, an address that names no
@@ -128,8 +153,19 @@ name: Deploy
 #     of a later release) refuses the commit: the gate passes only on a newest
 #     record that ended in success. A commit is released only after a pre-prod
 #     deploy of it whose sweep passed.
+# 14. preprod only, after everything else has passed: the record step 5a reads.
+#     One small table in the twin (atlas_preprod_copy, which the live database
+#     never has: a copy drops it) names the commit's three pins, the state of
+#     the live database read before this run's copy, and the twin's state now.
+#     It is written when the run copied; a run that copied nothing finds it as
+#     it was and writes nothing. It fails the job in three cases, each a
+#     contradiction between what the run decided and what the twin holds: a
+#     record still there after a copy; a record still there when step 6 was to
+#     copy; a twin that changed, or lost its record, in a run that made no
+#     copy. When the record only cannot be read or written, it warns, the
+#     deploy stands, and the next run copies.
 #
-# Steps 2, 3, 4, 5, 6 and 10 are the portfolio-app tool's actions
+# Steps 2, 3, 4, 5c, 6 and 10 are the portfolio-app tool's actions
 # (akshaydev17-portfolio-apps/my-skills-package), the same for every app. After
 # a release, release.yml's own last job tags the released commit with its
 # version; that job is not part of this workflow, and no step here can push.
@@ -138,8 +174,9 @@ name: Deploy
 # commit's. For pre-prod the two are the same commit. A release of an older
 # commit runs today's steps over that commit's files.
 #
-# What a run may write, and nothing else: preprod, the twin (steps 5, 6 and 7);
-# production, the live database (steps 6 and 7, after the gate). If a release
+# What a run may write, and nothing else: preprod, the twin (steps 5c, 6, 7
+# and 14); production, the live database (steps 6 and 7, after the gate). A
+# pre-prod run that needs no copy writes nothing at all. If a release
 # fails after step 7, the live database is ahead of the live Worker until the
 # release is run again: no page changes, because the Worker reads no database
 # when it answers (a version serves the data files it was built with), and the
@@ -169,9 +206,17 @@ on:
         description: 'List the data files D1 does not hold as pending (the pages show "not available yet") instead of failing'
         type: boolean
         default: false
+      # The pre-prod database is copied from the live one only when the job
+      # finds a reason to. This asks for the copy whatever it finds. The guard on
+      # rows written still applies to it.
+      copy_live:
+        description: 'Replace the pre-prod database with a new copy of the live one, even when the job finds no reason to'
+        type: boolean
+        default: false
   # Called by ci.yml after the tests pass on a push to main, with `preprod` and
   # the merge commit, so a merge reaches pre-prod by itself; and by release.yml,
   # with `production` and the commit to release. Both with pending_ok false.
+  # copy_live is an input of a manual run only.
   workflow_call:
     inputs:
       environment:
@@ -220,6 +265,11 @@ jobs:
     permissions:
       contents: read
       deployments: read # the release gate reads the preprod deployment records
+    # For the job `rows-guard-alert` below: whether the guard on rows written
+    # refused this run's copy, and on which answer. Neither is a figure.
+    outputs:
+      copy_refused: ${{ steps.rows_guard.outputs.refused }}
+      rows_verdict: ${{ steps.rows_guard.outputs.verdict }}
     env:
       ENVIRONMENT: ${{ inputs.environment }}
       # A manual run has no sha input: it deploys the commit it was started on.
@@ -344,24 +394,141 @@ jobs:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-      # Pre-prod only, on every run. The action takes no environment: it reads the
-      # live database and writes only its twin. It prints no figure about the
-      # data: whether the copy has the export's tables and rows is one line,
-      # `counts match: yes` or `no`. It then scans every column of the copy for
+      # Pre-prod only. It writes nothing: three questions, each one SELECT, and
+      # backend/d1/preprod_copy.py and backend/d1/ingest.py over the answers.
+      #
+      # 1. The tables of the pre-prod database: none (empty), some, or all of
+      #    them with the record the last step of a green deploy wrote.
+      # 2. With the record: the record, and what the database holds (its
+      #    tables, views and indexes, the migrations applied, the documents).
+      # 3. What the live database holds, the same question. This is the one D1
+      #    command in any workflow that runs against the other environment's
+      #    database, and it can only read: its name comes from the Worker
+      #    config's top level, here, and is given to no other step.
+      # 4. The decision, in one line: a copy is needed and why, or it is left
+      #    to the migrations step, or none is needed. Its outputs are `copy`
+      #    (yes, migrate or no) and `reason`.
+      # 5. What the run may write, for the guard below: nothing when it copies
+      #    nothing; otherwise ingest.py's estimate for the whole of the commit's
+      #    data, which is what a copy and the import after it write together,
+      #    once for each copy the run may make (the tool copies a second time
+      #    when a migration is pending on the copy just made).
+      #
+      # An answer that is not one successful statement stops the job, with
+      # nothing written: a database is never taken for empty, or for unchanged,
+      # because a question went unanswered. Nothing measured is printed.
+      - name: Decide whether the pre-prod database needs a new copy of the live one (preprod)
+        id: copy
+        if: inputs.environment == 'preprod'
+        working-directory: backend
+        env:
+          COPY_ASKED: ${{ inputs.copy_live }}
+        run: |
+          set -o pipefail
+          work="$RUNNER_TEMP/atlas-copy"
+          mkdir -p "$work"
+          unread() {
+            jq -r '.error.text? // empty' "$1" 2> /dev/null || true
+            echo "::error title=Not deployed::wrangler could not read $2 (its message, if it gave one, is above). Nothing was written; run the job again."
+            exit 1
+          }
+          # shellcheck disable=SC2086
+          $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --json \
+            --command "SELECT name FROM sqlite_master WHERE type = 'table'" > "$work/twin-tables.json" \
+            || unread "$work/twin-tables.json" "the tables of $D1_DATABASE"
+          kind=$(python3 d1/preprod_copy.py kind "$work/twin-tables.json") || { echo "$kind"; exit 1; }
+          if [ "$kind" = recorded ]; then
+            # shellcheck disable=SC2086
+            $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --json \
+              --command "SELECT 'object' AS kind, type || ' ' || name AS name, sql AS detail FROM sqlite_master UNION ALL SELECT 'migration', name, NULL FROM d1_migrations UNION ALL SELECT 'document', path, NULL FROM document UNION ALL SELECT 'record', key, value FROM atlas_preprod_copy" > "$work/twin.json" \
+              || unread "$work/twin.json" "what $D1_DATABASE holds"
+          fi
+          LIVE_D1_DATABASE=$(python3 worker_config.py production | sed -n 's/^D1_DATABASE=//p')
+          test -n "$LIVE_D1_DATABASE"
+          # shellcheck disable=SC2086
+          $WRANGLER d1 execute "$LIVE_D1_DATABASE" --remote --json \
+            --command "SELECT 'object' AS kind, type || ' ' || name AS name, sql AS detail FROM sqlite_master UNION ALL SELECT 'migration', name, NULL FROM d1_migrations UNION ALL SELECT 'document', path, NULL FROM document" > "$work/live.json" \
+            || unread "$work/live.json" "what the live database holds"
+          python3 d1/preprod_copy.py decide --kind "$kind" --twin "$work/twin.json" --live "$work/live.json" \
+            --asked "$COPY_ASKED" --work "$work"
+          copies=$(cat "$work/copies")
+          if [ "$copies" = 0 ]; then
+            echo 0 > "$work/planned-rows"
+          else
+            if ! python3 d1/ingest.py --data ../atlas-source/work/election-atlas/data --day all --out "$work/whole.sql" \
+                   > "$work/whole-plan.txt" 2> "$work/refused.txt"; then
+              cat "$work/refused.txt"
+              echo "::error title=Not deployed::backend/d1/ingest.py refused the commit's data (above). Nothing was written."
+              exit 1
+            fi
+            python3 d1/preprod_copy.py planned --plan "$work/whole-plan.txt" --copies "$copies" > "$work/planned-rows" \
+              || { cat "$work/planned-rows"; exit 1; }
+          fi
+
+      # Both environments, one step, before anything is written. The account's
+      # plan includes a fixed number of D1 rows written a month and bills past
+      # it; a copy of the live database writes every row of it.
+      #
+      # The request is Cloudflare's GraphQL analytics API, with the deploy token
+      # this job already holds (CLOUDFLARE_API_TOKEN: `wrangler d1 info` reads
+      # the same data set with it in the step "D1's analytics before the
+      # export"), for every D1 database of the account over the trailing 31
+      # days. backend/d1/rows_guard.py adds what the step above planned and
+      # compares the sum with MONTHLY_ROWS_WRITTEN_THRESHOLD, the one constant,
+      # which is in that file with its reasoning.
+      #
+      # It prints "under the monthly threshold: yes", "no" or "not known", and
+      # no figure: the log is public. A pre-prod run that plans a copy and is
+      # not under the threshold, or cannot find out, stops here: nothing has
+      # been written, nothing is deployed, pre-prod stays on the commit it was
+      # running, and the job `rows-guard-alert` below tells the repository. A
+      # run that plans no copy, and every release, gets a warning and goes on:
+      # the guard never stops a release.
+      #
+      # The files are the commit's. A release of a commit from before this
+      # check has no backend/d1/rows_guard.py; it says so and goes on.
+      - name: Stop a pre-prod copy that would take D1's rows written past the monthly threshold
+        id: rows_guard
+        working-directory: backend
+        run: |
+          work="$RUNNER_TEMP/atlas-rows-guard"
+          mkdir -p "$work"
+          if [ ! -f d1/rows_guard.py ]; then
+            if [ "$ENVIRONMENT" != production ]; then
+              echo "::error title=Not deployed::backend/d1/rows_guard.py is missing, so nothing can say whether a copy is within the monthly threshold."
+              exit 1
+            fi
+            echo "the commit being released is from before the check on D1 rows written: not asked"
+            exit 0
+          fi
+          python3 d1/rows_guard.py query > "$work/query.json"
+          curl --silent --show-error --max-time 30 --retry 3 --retry-all-errors \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" --header "Content-Type: application/json" \
+            --data @"$work/query.json" --output "$work/answer.json" https://api.cloudflare.com/client/v4/graphql \
+            || echo "the request to Cloudflare's analytics did not complete"
+          python3 d1/rows_guard.py check --answer "$work/answer.json" --planned "$RUNNER_TEMP/atlas-copy/planned-rows" \
+            --environment "$ENVIRONMENT"
+
+      # Pre-prod only, and only when the decision above was `yes`. The action
+      # takes no environment: it reads the live database and writes only its twin.
+      # `inputs.environment` is the workflow's input, which no step can change.
+      # It prints no figure about the data: whether the copy has the export's
+      # tables and rows is one line, `counts match: yes` or `no`. It then scans every column of the copy for
       # a value shaped like an email address and fails, emptying the twin, if
       # one holds such a value (preprod/contact-columns.json declares that the
       # atlas stores none).
       - name: Replace the pre-prod database with a copy of the live one (preprod)
-        if: env.ENVIRONMENT == 'preprod'
+        if: inputs.environment == 'preprod' && steps.copy.outputs.copy == 'yes'
         uses: akshaydev17-portfolio-apps/my-skills-package/actions/seed@v8.0.0
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       # Both environments, one step. `env` is the workflow's input, which no step
-      # can change and the Guard has held to one of the two. preprod: the copy
-      # just made; when a migration is pending the tool copies the live database
-      # again before it applies it. production: the live database, which only a
+      # can change and the Guard has held to one of the two. preprod: the twin,
+      # as the copy just made it or as an earlier green deploy left it; when a
+      # migration is pending on it the tool copies the live database itself
+      # before it applies it. production: the live database, which only a
       # release reaches here, after the release gate above. With none pending
       # the tool writes nothing.
       - name: Apply pending migrations to this environment's database
@@ -394,8 +561,10 @@ jobs:
       # of one already imported fails at the comparison below, in every order.
       # Nothing measured from the database is printed: no count of documents or
       # rows, in the plan or the result. They stay in files under RUNNER_TEMP,
-      # which end with the job.
+      # which end with the job. The output `imported` is yes when the step wrote
+      # and no when there was nothing to write.
       - name: Import the documents this commit lists and the database lacks
+        id: import
         working-directory: backend
         run: |
           set -o pipefail
@@ -426,6 +595,7 @@ jobs:
           fi
           if ! grep -q '^INSERT INTO document ' "$work/import.sql"; then
             echo "documents imported: none needed ($D1_DATABASE holds every document this commit lists)"
+            echo "imported=no" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # shellcheck disable=SC2086
@@ -438,6 +608,7 @@ jobs:
             exit 1
           fi
           echo "documents imported: yes (into $D1_DATABASE)"
+          echo "imported=yes" >> "$GITHUB_OUTPUT"
 
       # D1's analytics for the database (the 24-hour figures `wrangler d1 info`
       # shows), taken before the export below; the step "D1 rows read by this deploy" takes them again. For
@@ -517,7 +688,7 @@ jobs:
             + (SELECT count(*) FROM ministry WHERE provenance <> 'published' OR source_id IS NULL)
             + (SELECT count(*) FROM minister_tenure WHERE provenance <> 'published' OR source_id IS NULL)
               AS not_published" > ../d1-gate.json
-          cat ../d1-gate.json
+          jq -r '"not published: \(.[0].results[0].not_published)"' ../d1-gate.json
           test "$(jq '.[0].results[0].not_published' ../d1-gate.json)" = 0
 
       # With every document in D1, IndiasCardFromTheImport also runs: India's card
@@ -619,9 +790,15 @@ jobs:
 
       # What this deploy read from D1, in D1's own numbers: each query's response
       # metadata, and the database's analytics before and after (the only figure
-      # that covers `wrangler d1 export`). Also written to the job summary.
+      # that covers `wrangler d1 export`). And, in words, whether this deploy
+      # copied the live database (the copy step or the migrations step; a release
+      # has no decision step, so COPY is empty and the answer is no) and whether
+      # it imported documents. Also written to the job summary.
       - name: D1 rows read by this deploy
         working-directory: backend
+        env:
+          COPY: ${{ steps.copy.outputs.copy }}
+          IMPORTED: ${{ steps.import.outputs.imported }}
         run: |
           # shellcheck disable=SC2086
           $WRANGLER d1 info "$D1_DATABASE" $WRANGLER_ENV --json > ../d1-info-after.json \
@@ -643,10 +820,10 @@ jobs:
       # A page answered 401 or 403, or any request answered with a Cloudflare
       # challenge, stops it and prints the answer's status, headers and the
       # start of its body, in the log and the summary.
-      # No `continue-on-error` and nothing after it: when it fails, the job fails,
-      # GitHub's preprod deployment record of this commit ends in "failure", and
-      # the release gate refuses the commit until a later pre-prod deploy of it
-      # passes.
+      # No `continue-on-error`, and the one step after it runs only when it
+      # passed: when it fails, the job fails, GitHub's preprod deployment record
+      # of this commit ends in "failure", and the release gate refuses the commit
+      # until a later pre-prod deploy of it passes.
       - name: Sweep every state page and every MP page of the deployment (preprod)
         if: env.ENVIRONMENT == 'preprod'
         working-directory: frontend
@@ -657,3 +834,117 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_ID || '' }}
           CF_ACCESS_CLIENT_SECRET: ${{ inputs.environment == 'preprod' && secrets.CF_ACCESS_CLIENT_SECRET || '' }}
         run: npm run sweep -- "$BASE" --expect states=36,links=543,opened=543 --summary "$GITHUB_STEP_SUMMARY"
+
+      # Pre-prod only, last, and only when everything above passed: what the
+      # decision step of the next deploy reads. The record is one table of the
+      # pre-prod database, atlas_preprod_copy: the commit's three pins, the
+      # state of the live database as the decision step read it before this
+      # run's copy, and the state of the pre-prod database now.
+      #
+      # - This run copied (the copy step, or the migrations step): the copy
+      #   dropped the old record with every other table, and the new one is
+      #   written, in one file import. This is the job's one write that is not a
+      #   copy, a migration or an import of documents: a few rows.
+      # - This run copied nothing: the record is as it was, the database is in
+      #   the state it names, and nothing is written.
+      # - What the database holds contradicts what the run decided (a record
+      #   still there after a copy; a database that changed, or lost its
+      #   record, in a run that made no copy): the job fails. The deploy is not
+      #   what its record would say.
+      # - The record cannot be read or written: a warning. The deploy stands,
+      #   and the next one, finding no record that matches, copies again.
+      #
+      # A deploy that goes red before this step leaves the record as the copy
+      # left it: gone if the run copied, untouched if it did not.
+      - name: Record what the pre-prod database holds, for the next deploy's decision (preprod)
+        if: inputs.environment == 'preprod'
+        working-directory: backend
+        env:
+          COPY: ${{ steps.copy.outputs.copy }}
+        run: |
+          set -o pipefail
+          work="$RUNNER_TEMP/atlas-copy"
+          later() {
+            echo "::warning title=Not recorded::$1 The deploy stands. With no record that matches, the next pre-prod deploy copies the live database again."
+            exit 0
+          }
+          # shellcheck disable=SC2086
+          $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --json \
+            --command "SELECT name FROM sqlite_master WHERE type = 'table'" > "$work/twin-tables-after.json" \
+            || later "wrangler could not read the tables of $D1_DATABASE."
+          kind=$(python3 d1/preprod_copy.py kind "$work/twin-tables-after.json") || later "The tables of $D1_DATABASE could not be read."
+          if [ "$kind" = recorded ]; then
+            # shellcheck disable=SC2086
+            $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --json \
+              --command "SELECT 'object' AS kind, type || ' ' || name AS name, sql AS detail FROM sqlite_master UNION ALL SELECT 'migration', name, NULL FROM d1_migrations UNION ALL SELECT 'document', path, NULL FROM document UNION ALL SELECT 'record', key, value FROM atlas_preprod_copy" > "$work/twin-after.json" \
+              || later "wrangler could not read what $D1_DATABASE holds."
+          elif [ "$kind" = unrecorded ]; then
+            # shellcheck disable=SC2086
+            $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --json \
+              --command "SELECT 'object' AS kind, type || ' ' || name AS name, sql AS detail FROM sqlite_master UNION ALL SELECT 'migration', name, NULL FROM d1_migrations UNION ALL SELECT 'document', path, NULL FROM document" > "$work/twin-after.json" \
+              || later "wrangler could not read what $D1_DATABASE holds."
+          fi
+          python3 d1/preprod_copy.py record --kind "$kind" --twin "$work/twin-after.json" --work "$work" \
+            --copy "$COPY" --commit "$SHA" --out "$work/record.sql"
+          if [ -s "$work/record.sql" ]; then
+            # shellcheck disable=SC2086
+            $WRANGLER d1 execute "$D1_DATABASE" $WRANGLER_ENV --remote --file "$work/record.sql" --yes > "$work/record.log" 2>&1 \
+              || later "wrangler did not write the record into $D1_DATABASE."
+          fi
+
+  # The alert of the guard on rows written. It runs only when the deploy job
+  # says that guard refused a pre-prod copy, and it does one thing: it opens one
+  # issue in this repository, or, while that issue is open, adds the run to it
+  # as a comment, so there is one issue and not one for each refused run. The
+  # issue is found by its title among the open issues this workflow's own token
+  # opened; an issue of the same title by anyone else is not taken for it.
+  #
+  # The issue is as public as the log, so it gives no figure either: it says
+  # that the threshold was reached, or that the figure could not be read, which
+  # commit was not deployed, and who decides. The measured total is on
+  # Cloudflare's dashboard.
+  #
+  # It is one of the two jobs of any workflow whose token may write anything (the
+  # other is release.yml's `tag`, which may write contents, for one tag), and it
+  # may write issues only. It checks nothing out, holds no Cloudflare secret,
+  # runs in no GitHub environment (so it makes no deployment record) and runs
+  # no file of the commit. The two workflows that call this one grant
+  # `issues: write` for it; the deploy job itself still gets read access only.
+  rows-guard-alert:
+    needs: deploy
+    if: always() && needs.deploy.outputs.copy_refused == 'yes'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open the issue that says a pre-prod copy was refused, or add this run to it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERDICT: ${{ needs.deploy.outputs.rows_verdict }}
+          COMMIT: ${{ inputs.sha || github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title='Pre-prod deploy stopped by the guard on D1 rows written'
+          if [ "$VERDICT" = over ]; then
+            why='D1 rows written by the account over the trailing 31 days, with what a copy of the live database into the pre-prod database would write, reached the threshold'
+          else
+            why='D1 rows written by the account could not be read from the analytics of Cloudflare, so nothing could say that a copy of the live database into the pre-prod database was within the threshold'
+          fi
+          run="Commit $COMMIT was not deployed to pre-prod: $why (MONTHLY_ROWS_WRITTEN_THRESHOLD in backend/d1/rows_guard.py). Run: $RUN_URL"
+          body="$run
+
+          What happened: the deploy job stopped before the copy. Nothing was written to either database and nothing was deployed, so pre-prod is still on the commit it was running, and that commit can still be released. The job is red by design. Every later pre-prod deploy that needs a copy stops the same way and is added here as a comment; one that needs no copy still deploys.
+
+          Who decides: the owner. The choices are to wait until the trailing total has fallen, to raise the constant in a pull request (past what the plan includes, Cloudflare bills for the rows), or to find what is writing. Then run the stopped job again. The README section \"The guard on rows written\" has the detail.
+
+          No figure is given here: this repository and its issues are public. The measured total is on the dashboard of Cloudflare, under the account's D1 usage."
+          found=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq ".[] | select(.pull_request == null and .user.login == \"github-actions[bot]\" and .title == \"$title\") | .number")
+          number="${found%%$'\n'*}"
+          if [ -n "$number" ]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="$run" --silent
+            echo "added this run to the open issue #$number"
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$body" --jq '"opened issue #" + (.number | tostring)'
+          fi

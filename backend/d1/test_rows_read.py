@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -54,7 +55,7 @@ class RowsRead(unittest.TestCase):
         return code, out.getvalue()
 
     def test_a_querys_rows_read_is_the_number_in_d1s_response(self):
-        self.assertEqual(rows_read.query_meta(self.file('gate.json', GATE)), (13819, 0))
+        self.assertEqual(rows_read.query_meta(self.file('gate.json', GATE)), 13819)
 
     def test_the_report_prints_the_query_and_both_analytics_readings(self):
         later = dict(INFO, rows_read_24h=INFO['rows_read_24h'] + 120250, read_queries_24h=41)
@@ -62,9 +63,9 @@ class RowsRead(unittest.TestCase):
             '--before', self.file('before.json', INFO), '--after', self.file('after.json', later),
             '--query', 'provenance gate=' + self.file('gate.json', GATE)])
         self.assertEqual(code, 0, out)
-        self.assertIn('query "provenance gate": 13,819 rows read, 0 written (response metadata)', out)
-        self.assertIn('before the export: 898,431 rows read, 120,391 written, 38 read queries', out)
-        self.assertIn('at the end of this deploy: 1,018,681 rows read, 120,391 written, 41 read queries', out)
+        self.assertIn('query "provenance gate": 13,819 rows read (response metadata)', out)
+        self.assertIn('before the export: 898,431 rows read, 38 read queries', out)
+        self.assertIn('at the end of this deploy: 1,018,681 rows read, 41 read queries', out)
         self.assertIn('difference between the two readings: 120,250 rows read', out)
         self.assertIn('the last 24 hours are 20.4% of that', out)
 
@@ -105,7 +106,39 @@ class RowsRead(unittest.TestCase):
         self.assertEqual(code, 0)
         text = summary.read_text(encoding='utf-8')
         self.assertIn('### D1 rows read, as D1 reports them:', text)
-        self.assertIn('- query "provenance gate": 13,819 rows read, 0 written (response metadata)', text)
+        self.assertIn('- query "provenance gate": 13,819 rows read (response metadata)', text)
+
+    def test_no_rows_written_figure_is_printed_for_a_query_or_from_the_analytics(self):
+        """The log and the job summary are public: what the account has written is checked by
+        backend/d1/rows_guard.py, which prints no figure, and is not printed here either."""
+        summary = self.root / 'summary.md'
+        os.environ['GITHUB_STEP_SUMMARY'] = str(summary)
+        wrote = [dict(GATE[0], meta=dict(GATE[0]['meta'], rows_written=4321))]
+        later = dict(INFO, rows_written_24h=INFO['rows_written_24h'] + 120532, write_queries_24h=77)
+        try:
+            code, out = self.run_main(['--before', self.file('before.json', INFO), '--after', self.file('after.json', later),
+                                       '--query', 'provenance gate=' + self.file('gate.json', wrote)])
+        finally:
+            del os.environ['GITHUB_STEP_SUMMARY']
+        self.assertEqual(code, 0, out)
+        for text in (out, summary.read_text(encoding='utf-8')):
+            self.assertNotIn('written', text)
+            for figure in ('4,321', '4321', '120,391', '120391', '240,923', '240923', '120,532', '77'):
+                self.assertNotIn(figure, text)
+
+    def test_it_says_in_words_whether_the_deploy_copied_and_whether_it_imported_and_gives_no_figure_for_either(self):
+        summary = self.root / 'summary.md'
+        for copy, copied in (('yes', 'yes'), ('migrate', 'yes'), ('no', 'no'), ('', 'no')):    # '' is a release
+            for imported in ('yes', 'no'):
+                with self.subTest(copy=copy, imported=imported):
+                    summary.unlink(missing_ok=True)
+                    with mock.patch.dict(os.environ, {'COPY': copy, 'IMPORTED': imported, 'GITHUB_STEP_SUMMARY': str(summary)}):
+                        code, out = self.run_main(['--query', 'provenance gate=' + self.file('gate.json', GATE)])
+                    self.assertEqual(code, 0, out)
+                    for text, bullet in ((out, '  '), (summary.read_text(encoding='utf-8'), '- ')):
+                        self.assertEqual([line for line in text.splitlines() if 'this deploy' in line],
+                                         [f'{bullet}this deploy copied the live database into the pre-prod database: {copied}',
+                                          f'{bullet}this deploy imported documents: {imported}'])
 
 
 if __name__ == '__main__':

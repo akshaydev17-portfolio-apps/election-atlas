@@ -47,8 +47,10 @@ name: Release
 #               another commit. A tag that already names this commit is left as
 #               it is and the step passes, so the job can be run again.
 #
-# The tag job is the only job of any workflow here whose token may write:
-# `contents: write`, which a push of a tag needs. The step uses it to create one
+# The tag job is one of the two jobs of any workflow here whose token may write;
+# the other is deploy.yml's `rows-guard-alert`, which may write issues only and
+# never runs in a release. The tag job has `contents: write`, which a push of a
+# tag needs, and is the only one that has it. The step uses it to create one
 # tag. It never moves or deletes a tag and never forces a push: a tag of that
 # name on another commit is refused before anything is pushed, and git itself
 # refuses a plain push over an existing tag. The job checks out the released
@@ -68,6 +70,10 @@ name: Release
 # live Worker, and no page changes: the Worker reads no database when it
 # answers. Run the release again; it finds nothing to migrate or import and
 # goes on (README, "Releases").
+#
+# The guard on D1 rows written never stops a release: deploy.yml asks the same
+# question here as for pre-prod and, when the account is not under the monthly
+# threshold, prints a warning and goes on.
 
 on:
   workflow_dispatch:
@@ -86,10 +92,14 @@ permissions:
 
 jobs:
   production:
-    # What deploy.yml's job asks for; a called workflow gets no more than this.
+    # What deploy.yml's jobs ask for; a called workflow gets no more than this.
+    # `issues: write` is for its alert job, which runs for a refused pre-prod
+    # copy only and so never in a release; GitHub still requires the caller to
+    # grant what any job of the called workflow asks for.
     permissions:
       contents: read
       deployments: read
+      issues: write
     uses: ./.github/workflows/deploy.yml
     with:
       environment: production
@@ -111,7 +121,7 @@ jobs:
     # records with it. It writes nothing on Cloudflare.
     environment: production
     permissions:
-      contents: write # to push the one tag; no other job here may write
+      contents: write # to push the one tag; no other job of any workflow may write contents
     steps:
       # The released commit, with main and every tag: the step checks that the
       # commit is on origin/main and that no such tag exists. The job needed the

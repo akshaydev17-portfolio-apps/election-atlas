@@ -12,6 +12,14 @@ table "Which job touches which database", and every "documented order" about the
 [ADR 0007](0007-a-release-has-a-version-its-notes-are-drawn-as-the-tools-blocks-and-its-commit-is-tagged.md)
 adds a fourth rule to the release gate, the release's version, and moves the tool to `v8.0.0`,
 whose `migrate` no longer prints the rows per table that decision 5 names.
+Superseded by
+[ADR 0008](0008-the-pre-prod-database-is-copied-only-when-needed-and-a-guard-on-rows-written.md)
+(2026-12-30): "The copy on every pre-prod deploy is ADR 0001's decision and is not changed
+here", and the consequence "Until a bump is released, every pre-prod deploy imports it again",
+and, in the table "Which job can write which database", that `seed` runs on every pre-prod deploy.
+A pre-prod deploy now copies only when it has to, a bump is imported into the twin once, and
+the deploy no longer prints the rows-written readings the table under "Rows written" was read
+from.
 Date: 2026-12-30
 
 ## Context

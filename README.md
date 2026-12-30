@@ -100,7 +100,7 @@ Access app covers that whole hostname, so nothing there is public. The twin is `
 | Worker | `election-atlas` | `election-atlas-preprod` |
 | routes | `akshayprabhakant.com/elections*`, `/work/election-atlas*` (attached outside the config) | `preprod.akshayprabhakant.com/elections*`, `/work/election-atlas*` (in `env.preprod`) |
 | other addresses | `workers.dev` | none |
-| D1 database | `election-atlas`, written only by a release | `election-atlas-preprod`, replaced by a copy of the live one on every pre-prod deploy, then given the migrations and documents `main` has that the live one lacks |
+| D1 database | `election-atlas`, written only by a release | `election-atlas-preprod`, a copy of the live one, given the migrations and documents `main` has that the live one lacks; a pre-prod deploy replaces it with a new copy only when it has to ([When the pre-prod database is copied](#when-the-pre-prod-database-is-copied)) |
 | R2 bucket | `election-atlas-docs` | `election-atlas-docs-preprod` |
 | switch store (Workers KV, bound as `FLAGS`) | `election-atlas-flags` | `election-atlas-flags-preprod` |
 | site-shell | `site-shell` | `site-shell-preprod`, which marks every page with a PRE-PROD ribbon |
@@ -130,23 +130,27 @@ and `.github/dependabot.yml` has Dependabot open a pull request when a newer ver
 That pull request is a change like any other: its merge deploys to pre-prod, and the live site
 waits for a release. `docs/adr/0003-the-tools-actions-are-pinned-to-one-exact-version.md` records this.
 
-Every pre-prod deploy first replaces `election-atlas-preprod` with a copy of the live database
-(the tool's `seed` step), then applies to the copy the migrations the live one does not have yet
-(`migrate`), then imports into it the documents the commit lists and the copy does not hold. So
+`election-atlas-preprod` is a copy of the live database (the tool's `seed` step), with the
+migrations the live one does not have yet applied to the copy (`migrate`) and the documents the
+commit lists and the copy does not hold imported into it. So
 pre-prod shows the live data plus what `main` has added and no release has taken live yet, and a
 merge that adds documents needs nothing run by hand: its own pre-prod job is green and shows
 them. The live database gets the same migrations and documents inside the release of that commit
 and at no other time ([How new data and a migration reach each database](#how-new-data-and-a-migration-reach-each-database)).
-Each copy reads the whole live database once and rewrites the twin; ADR 0001 and
-`docs/adr/0006-new-data-reaches-pre-prod-on-the-merge-and-the-live-database-inside-the-release.md`
+A copy reads the whole live database once and rewrites the twin, so a pre-prod deploy makes one
+only when the twin is not already what a copy would give ([When the pre-prod database is copied](#when-the-pre-prod-database-is-copied)),
+and none once the account's D1 rows written are close to what its plan includes
+([The guard on rows written](#the-guard-on-rows-written)). ADR 0001,
+`docs/adr/0006-new-data-reaches-pre-prod-on-the-merge-and-the-live-database-inside-the-release.md` and
+`docs/adr/0008-the-pre-prod-database-is-copied-only-when-needed-and-a-guard-on-rows-written.md`
 give the figures.
 
 Each copy is scanned, in every column, for a value shaped like an email address:
 `preprod/contact-columns.json` says the atlas stores none, and a copy that holds one fails the
 deploy and is emptied. `seed` and `migrate` print no figure about the data, since the repository
 and its logs are public: no row count, no count of tables or of migrations. Whether the copy has
-the export's tables and rows is one line, `counts match: yes` or `no`. The deploy's reading of
-D1's rows read and written does print counts; it is this repository's own and is not changed here.
+the export's tables and rows is one line, `counts match: yes` or `no`. What this
+repository's own steps may print is under [The guard on rows written](#the-guard-on-rows-written).
 
 To check a deployment by hand, from a checkout: `python3 backend/smoke.py <base URL>`. The
 pre-prod host needs the Access service token in `CF_ACCESS_CLIENT_ID` and
@@ -226,7 +230,7 @@ writes one record per seat, `--summary` appends the counts as a Markdown table,
 `--states IN-WB,IN-PB` keeps it to some states, and `--direct` has the browser ask the host itself
 (below).
 
-**It runs after every pre-prod deploy**, as the last step of `deploy.yml`'s job, with the
+**It runs after every pre-prod deploy**, as the last check of `deploy.yml`'s job, with the
 service token of the `preprod` environment (the token never leaves GitHub), held to
 `states=36,links=543,opened=543`, and writes the counts to the job summary. When it fails, the
 job fails, so GitHub's `preprod` deployment record of the commit ends in `failure` and the
@@ -593,8 +597,8 @@ records versions, the tag, the move to the tool's version 8.0.0 and what is stil
 |---|---|---|
 | `ci.yml` | pull request, push | gate tests, Worker tests, the tool's `flags check` over `flags.json` and the code, `check-env` over the Worker config and the config as wrangler resolves it for each environment, the deploy helpers' tests (the smoke check against a stand-in deployment, which files the site publishes, and what the workflows may do to each database), the full JSON → D1 → JSON round trip in a local SQLite, migration 0003 and every later one over a copy of the import as D1 held it before (India's export, byte for byte, before and after), India's card from that import against its pinned figures, the frontend (type-checked build, library tests, export contract, the country list built from that D1 and its tests, browser smoke over the assembled site, the MP page sweep over it: every state page and all 543 seat links, with the plain client asking, and five states again with the browser asking, and, on a pull request that changes the sweep or a workflow, what the runner is answered with no token, which fails nothing: the gate probe of pre-prod, and four states of the live site swept both ways), the Worker with `akshaydev17-portfolio-apps/site-themes` `main`'s site-shell in local `wrangler dev` (the contract, the pre-prod twin with the pre-prod site-shell, the switch store and the release-notes page over a local key-value store, that page in Chrome with a version's notes in pre-prod's store, the deploy's smoke check against two versions of the Worker behind one address, then the browser smoke again through it), and a dry-run bundle of both environments; the tests need no Cloudflare access, and a push to main that passes them calls `deploy.yml` below for `preprod`, with the merge commit, and for nothing else |
 | `r2-upload.yml` | manual, `environment` = `preprod` or `production` | uploads every manifest-listed PDF of the pinned commit to that environment's bucket, verifying sha256 before and after |
-| `deploy.yml` | for `preprod`: automatically after a passing push to main, and by hand on main (the only environment a manual run offers). For `production`: only when `release.yml` calls it | checks out the one commit it was given. For `production` only, first asks the release gate, with the release's version, before any file of that commit is run. For `preprod` only, replaces `election-atlas-preprod` with a copy of the live database (the tool's `seed` step); each copy is scanned for a value shaped like an email address, and neither `seed` nor `migrate` prints a figure about the data. Then, for either, two steps that write the environment's database: the migrations of the commit that the database does not have (the tool's `migrate`), and the documents the commit lists that the database does not hold (`backend/d1/ingest.py`, validated, written by one `wrangler d1 execute --file`; the step says `documents imported: yes` or `none needed` and prints no count). For `preprod` they write the copy; for `production` they write the live database, after the release gate. Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py --commit`: first that the Worker itself names that commit in its answers, waited for within a bound, as the version before can answer for a few seconds after a deploy; then the pages, the old address's redirect, the country list, the release notes, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read from the environment's database in D1's own numbers (`backend/d1/rows_read.py`; the copy's read of the live database is not in them). For `preprod` only, it then sweeps every state page and every MP page of the deployment in a browser, whose requests to the host the sweep's plain client asks (`frontend/sweep/mp-pages.mjs`, above), and writes what the pages show to the job summary; a failed sweep fails the job, and the release gate then refuses the commit. A pre-prod run reads the live database (the copy) and never writes it; only a release writes it, and no other workflow runs a D1 command. Both run from main only; `preprod` takes only the commit the run was started on, and refuses to start without the Access service token its smoke check and sweep need |
-| `release.yml` | manual, `sha` = the full commit pre-prod is running, `version` = the release's version, `vX.Y.Z` | calls `deploy.yml` with `production`, that commit and that version: the release gate, which refuses before anything is deployed unless pre-prod's release record holds the commit under exactly that version, then that commit's pending migrations and missing documents into the live database, then the live deploy of exactly that commit; then, only if that succeeded, tags the commit with the version (the tool's `release-tag` step, in the one job of any workflow whose token may write: `contents: write`, used to create that one tag). It is the only thing that writes the live database or deploys the live Worker. See [Releases](#releases) |
+| `deploy.yml` | for `preprod`: automatically after a passing push to main, and by hand on main (the only environment a manual run offers; its `copy_live` input asks for the copy of the live database whatever the job would decide). For `production`: only when `release.yml` calls it | checks out the one commit it was given. For `production` only, first asks the release gate, with the release's version, before any file of that commit is run. For `preprod` only, decides, with reads alone, whether `election-atlas-preprod` needs a new copy of the live database, and says which reason applied or that none did, in one line ([When the pre-prod database is copied](#when-the-pre-prod-database-is-copied)). For either, asks Cloudflare's analytics whether the account's D1 rows written are under the monthly threshold and says `yes`, `no` or `not known`, with no figure: a pre-prod run that is about to copy stops there on anything but `yes`, and every other run, every release among them, goes on with a warning ([The guard on rows written](#the-guard-on-rows-written)). For `preprod` only, and only when the decision said so, replaces `election-atlas-preprod` with a copy of the live database (the tool's `seed` step); each copy is scanned for a value shaped like an email address, and neither `seed` nor `migrate` prints a figure about the data. Then, for either, two steps that write the environment's database: the migrations of the commit that the database does not have (the tool's `migrate`), and the documents the commit lists that the database does not hold (`backend/d1/ingest.py`, validated, written by one `wrangler d1 execute --file`; the step says `documents imported: yes` or `none needed` and prints no count). For `preprod` they write the twin; for `production` they write the live database, after the release gate. Then, for either: exports the environment's database, diffs it against the committed JSON, builds the frontend, derives the country list from that database, runs the gate, deploys the Worker with the commit as its version tag, has Cloudflare confirm the Worker runs that commit, runs the smoke check at the deployment's address (`backend/smoke.py --commit`: first that the Worker itself names that commit in its answers, waited for within a bound, as the version before can answer for a few seconds after a deploy; then the pages, the old address's redirect, the country list, the release notes, that the right site-shell composed every page, one bill PDF from R2 byte for byte), and prints the rows it read from the environment's database in D1's own numbers (`backend/d1/rows_read.py`; the copy's read of the live database is not in them). For `preprod` only, it then sweeps every state page and every MP page of the deployment in a browser, whose requests to the host the sweep's plain client asks (`frontend/sweep/mp-pages.mjs`, above), and writes what the pages show to the job summary; a failed sweep fails the job, and the release gate then refuses the commit. Last, for `preprod` only, a run that copied writes into `election-atlas-preprod` the record the next deploy's decision reads. A pre-prod run reads the live database (one `SELECT` for the decision, and the copy when one is made) and never writes it; only a release writes it, and no other workflow runs a D1 command. A second job, `rows-guard-alert`, runs only when the guard stopped a copy: it opens one issue in this repository, or adds the run to the one already open. Both environments are deployed from main only; `preprod` takes only the commit the run was started on, and refuses to start without the Access service token its smoke check and sweep need |
+| `release.yml` | manual, `sha` = the full commit pre-prod is running, `version` = the release's version, `vX.Y.Z` | calls `deploy.yml` with `production`, that commit and that version: the release gate, which refuses before anything is deployed unless pre-prod's release record holds the commit under exactly that version, then that commit's pending migrations and missing documents into the live database, then the live deploy of exactly that commit; then, only if that succeeded, tags the commit with the version (the tool's `release-tag` step, in the one job of any workflow whose token may write the repository's contents: `contents: write`, used to create that one tag). It is the only thing that writes the live database or deploys the live Worker. See [Releases](#releases) |
 | `harvest-probe.yml` | manual, no inputs | runs `harvest/probe.py` on a GitHub runner: twelve requests to sansad.in and the MPLADS portal through `harvest/politefetch.py`, and one to Cloudflare's trace page for the country the runner's requests leave from. Prints each answer's status, size, time and whether its fields are there, then one table of the twelve; an empty list is "nothing published for this yet" and fails nothing. Fails when a request fails, lacks its fields or is not attempted because of a failure, naming the host and status. Ends itself, table printed, before the job's time limit. No secret, no GitHub environment; it writes nothing |
 
 The manual input of `r2-upload.yml` defaults to `preprod`. Its job runs in the GitHub
@@ -609,7 +613,8 @@ release, and nothing is run by hand in between. A *data bump* is a merge that ad
 what the import reads: a new commit in `backend/atlas-source.json`, or files under
 `countries/IN/inputs/`. For a data bump, a migration, or both in one merge:
 
-1. **Merge.** The pre-prod job copies the live database into the twin, applies the commit's
+1. **Merge.** The pre-prod job copies the live database into the twin (a data bump and a
+   migration are each a reason for a new copy: [When the pre-prod database is copied](#when-the-pre-prod-database-is-copied)), applies the commit's
    pending migrations to the copy, and imports into the copy every document the commit lists that
    it does not hold. It then exports the twin, compares the export with the commit's data files,
    builds and deploys. The job is green by itself, pre-prod serves the new data, and the live
@@ -635,17 +640,20 @@ What the import does and does not do:
   re-imports a document.
 - **Documents are added and never removed.** Once a release has imported a document, a commit
   that does not list it (a revert of the bump, or an older commit) fails the same comparison
-  (`DIFFERENT (no committed file)`), on pre-prod too, since pre-prod starts from a copy of the
-  live database. The way back is under [Releases](#releases), "Rollback".
-- **Until a bump is released, every pre-prod deploy imports it again**, because each starts from
-  a copy of the live database, which does not have it yet.
+  (`DIFFERENT (no committed file)`), on pre-prod too, since the pre-prod database is a copy of the
+  live one. The way back is under [Releases](#releases), "Rollback".
+- **A bump is imported into the pre-prod database once,** by the deploy of the merge that brings
+  it. The merges that follow find it there and neither copy nor import. A later deploy that has a
+  reason to copy before the bump is released starts from the live database, which does not have
+  it yet, and imports it again.
 - **Before it writes, the import prints the database's Time Travel bookmark**, and the tool's
   `migrate` prints one before a migration. To undo either on the live database, restore to it
   (`npx wrangler d1 time-travel restore election-atlas --bookmark=<bookmark>`, or
   `--timestamp=<a moment before the step>`); Cloudflare keeps 7 days of history on the free plan
   and 30 on the paid one, and a restore overwrites the database in place. That is a write to the
   live database outside a release, so it is the owner's call. The pre-prod database needs no
-  restore: the next pre-prod deploy replaces it.
+  restore: a deploy that copied and did not end green leaves no record in it, so the next deploy
+  replaces it, and a manual run with `copy_live` replaces it at any time.
 - **Nothing counted in a database is printed by the import**: not the documents held, and not the
   documents or rows written.
 
@@ -662,6 +670,129 @@ matches the whole URL, query included, and cannot contain a query, so only that 
 `site-shell-preprod`, which answers such a path 404.
 
 `backend/check_urls.py` replays the URL inventory (`.atlas-cutover/url-inventory.tsv` in the github.io repository) against any host: every old URL must redirect to its `/elections/india/` twin, which must then serve what it served before.
+
+### When the pre-prod database is copied
+
+A copy of the live database into `election-atlas-preprod` writes every row of it. Until
+2026-12-30 every pre-prod deploy made one. Now the deploy job first decides, with `SELECT`s
+alone, whether the twin is already what a copy followed by the commit's migrations and import
+would give, and prints one line (`backend/d1/preprod_copy.py`):
+
+```
+copy of the live database into the pre-prod database: not needed: it holds what a green deploy of this data pin left, and the live database has not changed since
+```
+
+| the line says | when |
+|---|---|
+| `needed, because the pre-prod database is empty` | it has none of the atlas's tables |
+| `needed, because the pre-prod database carries no record of a green deploy, so it is not in the state one left it` | the last deploy that copied did not end green, or the record was removed, or the database is from before there was a record |
+| `left to the migrations step, because a migration of this commit is pending on the pre-prod database …` | a migration file of the commit is not applied to the twin. The tool's `migrate` copies the live database itself before it applies one, so the copy step in front of it does not run, and one copy is made instead of two |
+| `needed, because this run was started by hand with copy_live` | a person asked |
+| `needed, because the pre-prod database is not in the state the last green deploy left it` | its tables, indexes, applied migrations or documents are not the ones recorded: something outside a deploy wrote it |
+| `needed, because the live database has changed since the pre-prod database was copied from it` | a release has applied a migration or imported documents since, or the live database was restored |
+| `needed, because this commit's data pin differs from the one the pre-prod database was built from` | the merge moved `backend/atlas-source.json`'s commit or changed a file under `countries/IN/inputs/` |
+| `needed, because this commit's migrations are not the ones the pre-prod database was built with` | a migration file was edited or removed with none pending |
+| `needed, because the steps that build the pre-prod database have changed since it was built …` | `deploy.yml`, `backend/d1/ingest.py` or a file it loads, `backend/d1/preprod_copy.py`, a `countries/*/sources.json`, or `preprod/contact-columns.json` changed. A new version of the tool's actions is a change to `deploy.yml`. The declaration in `preprod/` is there because the tool replaces the email addresses of the columns it names while it copies, so a change to it reaches pre-prod only through a copy |
+| `not needed: …` | none of the above. No copy is made, the migrations step finds none pending, the import prints `none needed`, and the run writes no row to any database |
+
+How it knows. The last step of a green pre-prod deploy that copied writes a small table into the
+twin, `atlas_preprod_copy`: a digest of the commit's data pin, of its migration files and of the
+files that build the database; a digest of the live database as it was read just before the
+copy; a digest of the twin as the deploy left it; and, for a reader, the commit and the time. A
+database's digest is over its tables and indexes with their SQL, the migrations it has applied
+and the paths of the documents it holds, which one `SELECT` returns. The next deploy asks both
+databases the same question and skips the copy only when every digest still matches. The record
+is inside the database it describes, so it cannot outlive it: the tool's copy drops every table
+first.
+
+What a skipped copy does not change: the export of the twin, its comparison with the commit's
+data files (`DIFFERENT` in either direction fails the job), the build and the provenance gate
+all still run against the twin on every deploy. Pre-prod therefore serves exactly the commit's
+data whether or not a copy was made. What the copy adds is that the twin was built from the
+live database as it is now, and the record is how a deploy knows that is still so. The twin
+being ahead of the live database by a bump or a migration no release has taken live yet is
+intended; differing from it any other way is one of the reasons above.
+
+If a pre-prod deploy fails at the comparison with no data change in its merge, the twin was
+changed by hand in a way the digest does not see (rows inside a document it already held): run
+the deploy by hand with `copy_live`.
+
+The record is not part of the data: it is not a document, the export does not read it, and the
+live database never has it. `backend/test_workflows_copy.py` runs the step for each line of
+the table against local SQLite files; `docs/adr/0008-the-pre-prod-database-is-copied-only-when-needed-and-a-guard-on-rows-written.md`
+has the reasoning, the figures and what only real runs show.
+
+### The guard on rows written
+
+Cloudflare's Workers Paid plan includes 50 million D1 rows written a month for the account and
+bills $1.00 for each million after. Before any step that can write a database, the deploy job
+asks Cloudflare's analytics for the rows written by every D1 database of the account over the
+trailing 31 days, adds what this run plans to write, and compares the sum with one constant,
+`MONTHLY_ROWS_WRITTEN_THRESHOLD` in `backend/d1/rows_guard.py`, set well under the 50 million
+(the number in force and the reasoning for it are written there). It prints one line
+and no figure:
+
+```
+under the monthly threshold: yes (MONTHLY_ROWS_WRITTEN_THRESHOLD in backend/d1/rows_guard.py)
+```
+
+- **A pre-prod run that is about to copy, and the answer is `no` or `not known`:** the job stops
+  there, red by design. Nothing was written to either database and nothing was deployed, so
+  pre-prod stays on the commit it was running, and that commit can still be released. The
+  `rows-guard-alert` job opens an issue titled "Pre-prod deploy stopped by the guard on D1 rows
+  written", or adds the run to that issue while it is open: one issue, not one a run. Every
+  later merge needs the same copy and stops the same way until the owner has decided.
+- **A pre-prod run that copies nothing:** it writes nothing, so it deploys, with a warning when
+  the answer is `no` or `not known`. Merges of code alone keep reaching pre-prod.
+- **A release:** never stopped. It reports the same check as a warning. What a release writes
+  to the live database is the owner's decision for that release, already made.
+
+**Who decides when the guard stops a deploy: the owner.** The choices are to wait until the
+trailing total has fallen, to raise the constant in a pull request (past 50 million the account
+is billed), or to find what is writing. Then the stopped job is run again, if no newer merge has
+deployed since; otherwise the next merge's deploy makes the copy.
+
+The window is the trailing 31 days and not the calendar month, because Cloudflare resets the
+included amount on the subscription's renewal date, which the deploy token cannot read. A
+billing month is never longer than 31 days, so the trailing 31 days hold all of the current one
+whichever day it began: the total the guard uses is never less than the billed one, and can be
+more. It is also as far back as D1's analytics go.
+
+What a run plans to write is `backend/d1/ingest.py`'s estimate for everything the commit lists
+(a copy and the import after it write that together), once for each copy the run may make: the
+tool copies a second time when a migration is still pending on the copy.
+
+The question is one request to Cloudflare's GraphQL analytics API with the deploy token the job
+already holds (`CLOUDFLARE_API_TOKEN`, which needs Account Analytics Read, and has been
+reading the same data set for the rows-read report). If the token loses that permission the
+answer is `not known`, and a copy is refused rather than made blind.
+
+**This is a public repository, and the rule for its workflow logs is that they print no figure
+measured from a database or its usage.** The copy decision, the guard, the record and the alert
+issue keep to it: the guard's log says only `yes`, `no` or `not known` and names the constant,
+and the issue says only that the threshold was reached or that the figure could not be read. The
+rule is also why the end-of-job report (the step "D1 rows read by this deploy") no longer prints
+rows written, a removal it required and not an incidental one, and why the step "Provenance gate,
+asked of D1 directly" prints only the gate's result and not wrangler's whole answer, which
+carries the database's size.
+
+Not yet held to the rule: that end-of-job report (`backend/d1/rows_read.py`) still prints rows
+read, for each query and from D1's 24-hour analytics. A separate change, already queued, removes
+them. The step that compares the export with the committed files also still prints how many files
+it wrote and compared. What the tool's own actions print is outside this repository's control and
+is set by the version pinned; at `v8.0.0`, `seed` and `migrate` print no figure about the data.
+
+So that the saving can still be seen, the same report says in words, in the log and in the job
+summary, what the deploy did:
+
+```
+this deploy copied the live database into the pre-prod database: no
+this deploy imported documents: no
+```
+
+The first is `yes` when the copy step ran or the copy was left to the migrations step, and `no`
+otherwise, so always `no` for a release. The second is `yes` exactly when the import step wrote.
+The measured figure is read privately, on Cloudflare's dashboard, under the account's D1 usage.
 
 ## Releases
 
@@ -698,7 +829,7 @@ What the run checks, in this order, stopping at the first that fails:
    release record holds the commit under exactly the version the run was given, with live's record
    holding it under that version or able to take it. A commit pre-prod is not running is
    refused, and so is one whose pre-prod deploy failed, which includes one whose MP page sweep
-   failed: the sweep is the last step of that job.
+   failed: the sweep is a step of that job.
    **The fourth rule is what makes the release the one the owner read.** Refused, with nothing
    deployed: a version that is not `v`, three plain numbers and two dots (`1.0.0`, `v1.0`,
    `v1.0.0-rc.1`); a version never recorded on pre-prod for this commit; a commit pre-prod holds
@@ -743,7 +874,9 @@ the same documents. From step 6 on the new version is live even if step 7 or 8 t
 goes red, and the way back is the rollback below. A release writes no release record: the notes
 are recorded by hand, after it.
 
-**What the tag job may do.** It is the only job of any workflow here whose token may write: it
+**What the tag job may do.** It is one of the two jobs of any workflow here whose token may
+write; the other, `rows-guard-alert`, may write issues only
+([The guard on rows written](#the-guard-on-rows-written)). The tag job
 has `contents: write`, which GitHub requires for a push of a tag, and nothing else. That
 permission is wider than the step: by itself it would allow a push to a branch that no rule
 protects. The step uses it for one thing, creating one tag. **It can only create a tag, never move
