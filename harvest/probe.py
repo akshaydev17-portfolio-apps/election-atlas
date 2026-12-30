@@ -53,6 +53,7 @@ from pathlib import Path
 
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from harvest.common import portal_text  # noqa: E402
 from harvest.politefetch import FetchFailed, HostStopped, PoliteFetcher  # noqa: E402
 
 SANSAD = 'https://sansad.in'
@@ -308,8 +309,8 @@ class Probe:
             self.line(result)
             return
         try:
-            # sansad.in answers in UTF-8; the portal says ISO-8859-1 and means it
-            doc = json.loads(answer.body.decode('utf-8' if result.host == 'sansad' else 'iso-8859-1'))
+            # sansad.in answers in UTF-8; the portal says ISO-8859-1, but its text is UTF-8 around lone Latin-1 bytes
+            doc = json.loads(answer.body.decode('utf-8') if result.host == 'sansad' else portal_text(answer.body))
             if doc == []:
                 raise NothingYet('an empty list')
             result.note, found = read(doc)

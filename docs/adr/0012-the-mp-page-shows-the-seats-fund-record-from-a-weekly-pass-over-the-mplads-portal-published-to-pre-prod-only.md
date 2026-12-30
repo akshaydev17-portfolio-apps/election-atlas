@@ -29,7 +29,11 @@ What was known when this was built:
 
 - The portal answers POST requests only, at `https://mplads.mospi.gov.in/rest/PreLoginDashboardData/`,
   each kind of request at one address, differing in its body. An answer is JSON sent as
-  `text/plain;charset=ISO-8859-1`.
+  `text/plain;charset=ISO-8859-1`. The header is wrong about the text, which is UTF-8 around lone
+  Latin-1 bytes (the no-break space before an amount): the Harvester and the probe read an answer
+  as UTF-8, and as Latin-1 only where the bytes are not UTF-8. The committed `data/mplads` files
+  were read as Latin-1 and keep their garbled characters; a seat's page shows them until the
+  weekly pass has published that seat.
 - A sample of the portal was read once for this change, on 2026-12-30: 87 requests ("Requests to
   government hosts" below). It read the three lists, all 36 states' seat lists, and six seats in
   full: Nagaon, Surat, Wayanad, Nanded, Bathinda and Basirhat.
@@ -105,7 +109,9 @@ What was known when this was built:
    (`harvest/publish.py --rollback-to … --only fund`) puts back the fund entry of a kept manifest
    and leaves the rest of the current one alone, so it does not undo a roster published since.
    A kept manifest from before the fund was first published names no fund document, and going
-   back to it takes the fund entry out.
+   back to it takes the fund entry out. The rollback of `harvest-parliament.yml` likewise takes
+   only its own kinds (`--only roster --only seats --only sessions`), so it does not undo a fund
+   record published since.
    A held document of another Harvester no longer fails this one's run.
 
 9. **`harvest-fund.yml` is `harvest-parliament.yml` but for what is the fund's.** The same four

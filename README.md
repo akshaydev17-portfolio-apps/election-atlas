@@ -739,11 +739,12 @@ gh workflow run harvest-parliament.yml -f rollback_to=<the same> -f rollback_of=
 A rollback takes from the kept manifest the roster's three documents (`rollback_of=roster`, the
 default) or the Parliament record's (`rollback_of=record`), writes them into `manifest.json`
 beside every other entry as it is now (after checking that every object it names is still in the
-bucket and still has its hash), and asks sansad.in nothing. The next daily
+bucket and still has its hash), and asks sansad.in nothing. The fund record's entry is one of those left as they are, so a rollback here does not undo
+a fund record published since. The next daily
 run would publish the newer documents again, so disable the workflow right after the rollback if it
 is to stay. No later run retries a rollback that failed; when the run could not tell whether it
 took effect, `rolled_back_to` in `manifest.json` does. To make pre-prod's pages fall back to the 2024 winner altogether, delete the one object
-`data/mp/v1/manifest.json` from `election-atlas-docs-preprod` with the workflow disabled: the
+`data/mp/v1/manifest.json` from `election-atlas-docs-preprod` with the workflow disabled (this takes the fund record off the pages too, until the next weekly pass): the
 Worker then answers 204 within five minutes. Nothing deletes old objects, and a rollback needs
 them. What they come to in the bucket is not measured yet: the first runs on pre-prod show it (ADR
 0013 gives the estimate, tens of megabytes for the current set).

@@ -88,7 +88,7 @@ from pathlib import Path
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from harvest import mpdocs, seatmatch, sets  # noqa: E402
-from harvest.common import DATA, cache_path, sha256_bytes  # noqa: E402
+from harvest.common import DATA, cache_path, portal_text, sha256_bytes  # noqa: E402
 from harvest.politefetch import FetchFailed, HostStopped, PoliteFetcher  # noqa: E402
 from harvest.validate import validate  # noqa: E402
 
@@ -139,7 +139,7 @@ class Failed(Exception):
 
 def text(value):
     """A value of the portal's as single-spaced text. The no-break space it puts before a figure is a space."""
-    return ' '.join(str(value if value is not None else '').replace('\u00c2\u00a0', ' ').replace('\u00a0', ' ').split())
+    return ' '.join(str(value if value is not None else '').split())
 
 
 def need(condition, what, reason, logged=None):
@@ -331,7 +331,7 @@ class Pass:
         if answer.attempts > 1:
             self.say(f'{self.host}  {what}: {answer.status}, attempt {answer.attempts}')
         try:
-            doc = json.loads(answer.body.decode('iso-8859-1'))      # the portal says its answers are ISO-8859-1
+            doc = json.loads(portal_text(answer.body))     # the portal says ISO-8859-1; its text is UTF-8
         except ValueError as error:
             start = answer.body.lstrip()[:15].lower()
             page = 'an HTML page' if start.startswith((b'<html', b'<!doctype html')) else 'not JSON'

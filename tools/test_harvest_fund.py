@@ -29,7 +29,7 @@ sys.path.insert(0, str(REPO / 'tools'))
 from harvest import fund, mpdocs, publish, seatmatch, sets  # noqa: E402
 from harvest.politefetch import FetchFailed, client_string  # noqa: E402
 from harvest.validate import validate  # noqa: E402
-from fund_standin import HEADERS, PATH, SMALL, SMALL_THEIR_SEATS, Portal, small_map  # noqa: E402
+from fund_standin import HEADERS, PATH, SMALL, SMALL_THEIR_SEATS, Portal, portal_bytes, small_map  # noqa: E402
 
 SEAT_ID = re.compile(r'\b[SU]\d\d_\d+\b')
 ALL_SMALL = {uid for _, seats in SMALL.values() for uid in seats}
@@ -270,7 +270,7 @@ class TheDocument(Small):
         tiles = self.portal.tiles(row)
         tiles["Allocated Limit for Hon'ble MPs"] = ['\u00a09,80,00,000.00', '\u00a09.80 Crore']
         self.portal.answers[('getTilesData', f'{{"uname":"4,{self.portal.seat_of("U93_3")},{row},2,7"}}')] = (
-            200, HEADERS, json.dumps(tiles, ensure_ascii=False).encode('iso-8859-1'))
+            200, HEADERS, portal_bytes(tiles))
         ran = self.run_pass()
         (account,) = ran.docs['U93_3']['data']['accounts']
         self.assertEqual((account['tiles']['allocated'], account['works'], account['name_on_works'], account['tenure']), (98000000.0, [], None, None))
@@ -282,6 +282,14 @@ class TheDocument(Small):
         ran = self.run_pass()
         built = ran.docs['S92_1']['data']['accounts'][0]['works'][0]
         self.assertEqual((built['sanctioned_amount'], built['sanctioned_date'], built['stage']), (None, None, 'NA'))
+
+    def test_text_sent_as_utf8_is_read_as_utf8_and_a_lone_latin1_byte_as_latin1(self):
+        work = self.portal.works[self.portal.row_of('S91_1')][0]
+        work.update(WORK_DESCRIPTION='BHAGU\u2019S HOUSE to caf\u00e9, \u0917\u093e\u0901\u0935', IDA_NAME='A\u00a0B')
+        ran = self.run_pass()
+        self.assertTrue(ran.ok, ran.log)
+        built = ran.docs['S91_1']['data']['accounts'][0]['works'][0]
+        self.assertEqual((built['description'], built['agency']), ('BHAGU\u2019S HOUSE to caf\u00e9, \u0917\u093e\u0901\u0935', 'A B'))
 
     def test_the_same_answers_build_the_same_content_whenever_they_are_fetched(self):
         first, second = self.run_pass(), self.run_pass()
