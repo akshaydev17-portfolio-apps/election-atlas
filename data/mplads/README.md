@@ -2,7 +2,7 @@
 
 ## What's here now (v1 — static JSON on GitHub Pages)
 
-- `{state}/{seat key}.json` — one MP's MPLADS record: `tiles`, `charts`, `works`. The MP page looks the file up by the Lok Sabha map's spelling of the seat (`seatKey` in `frontend/lib/mp.ts`).
+- `{state}/{seat key}.json` — one MP's MPLADS record: `tiles`, `charts`, `works`. The MP page looks the file up by the Lok Sabha map's spelling of the seat (`seatKey` in `frontend/lib/mp.ts`). Where a fund record is published for the seat, the page shows that in place of this file (the root `README.md`, "The fund record").
 - `{state}/index.json` — index mapping `constituency_key` (the portal's spelling) → MP (`mp_name`, `mp_id`, `works` count, `file`). No page reads it.
 
 These are produced by `countries/IN/harvest/fetch-mplads.py` (curl-only against the eSAKSHI portal). It names each file by the portal's spelling, so where the map spells a seat another way the file, and its `file` entries in the index, are renamed after a run: today `IN-PB/bhatinda.json` to `bathinda.json`. News is **not fetched yet** — this file records the decision before we do.

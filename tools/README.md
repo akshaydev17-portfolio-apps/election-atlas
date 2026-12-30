@@ -108,6 +108,10 @@ checks the registry's shape and that both gates read it.
   last class of `test_harvest_publish.py`, talk to `r2_standin.py`, a stand-in for R2's S3 API on
   this machine whose key is limited to one bucket, as the job's is: it works out each request's
   signature again, refuses any other bucket and refuses to write over a name when asked not to.
+- `test_harvest_fund.py`, `test_harvest_fund_publish.py`: the fund Harvester
+  (`harvest/fund.py`, `sets.py`; the README's "The fund record"), against `fund_standin.py`, a
+  stand-in MPLADS portal on this machine with made-up members, works and amounts, then through
+  the same publish and record jobs. Nothing is sent to a real host, bucket or repository.
 - the pages' own tests live with the frontend (`frontend/lib/*.test.ts`, run with
   `npm --prefix frontend run test:lib`); India's harvester tests live in
   `countries/IN/tests/` and run with

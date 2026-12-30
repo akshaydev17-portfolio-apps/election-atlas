@@ -13,8 +13,8 @@ Date: 2026-12-30
 ## Context
 
 The MP page's fund section read a file committed under `data/mplads/`, fetched by hand with
-`countries/IN/harvest/fetch-mplads.py`. 83 seats had one: Uttar Pradesh's 80, fetched on
-2026-09-13, and Bathinda and Gurdaspur. The other 460 pages said the record had not been added.
+`countries/IN/harvest/fetch-mplads.py`. 82 seats had one: Uttar Pradesh's 80, fetched on
+2026-09-13, and Bathinda and Gurdaspur. The other 461 pages said the record had not been added.
 A file was joined to its seat by the spelling of the seat's name, held one member's figures with
 nothing saying which member's, carried no source block and passed no gate. The page called it
 "this member's MPLADS record" whoever sat for the seat by then.
@@ -273,7 +273,7 @@ GitHub write:**
 - The logs of the scripts over those runs: no measured value and no seat in them, and the
   report, the record and the alert issue have them; no member row's name in any of the three.
 - The workflow file, parsed, under every rule of the roster's workflow, and compared with it
-  line for line.
+  step for step, by its parsed commands.
 - The Worker's route for a part in its unit tests.
 - In a browser (`frontend/smoke.test.mjs`, over the assembled site and a made-up published set):
   each wording, two accounts kept apart and switched, a document the host does not hold, a seat
