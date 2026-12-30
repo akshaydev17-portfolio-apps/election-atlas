@@ -715,8 +715,7 @@ class TheLiveSiteMovesOnlyByARelease(unittest.TestCase):
         self.assertEqual((manual['environment']['type'], manual['environment']['options'], manual['environment']['default']),
                          ('choice', ['preprod'], 'preprod'))
         called = triggers('deploy.yml')['workflow_call']['inputs']
-        self.assertEqual(sorted(called), ['copy_live', 'environment', 'pending_ok', 'sha', 'version'])
-        self.assertEqual((called['copy_live']['type'], called['copy_live']['default']), ('boolean', False))
+        self.assertEqual(sorted(called), ['environment', 'pending_ok', 'sha', 'version'])
         for name, job_name in (('ci.yml', 'deploy-preprod'), ('release.yml', 'production')):
             self.assertNotIn('copy_live', jobs(name)[job_name]['with'], 'no caller asks for the copy: a merge\'s deploy decides for itself')
         self.assertEqual((called['sha']['type'], called['sha']['required']), ('string', True))

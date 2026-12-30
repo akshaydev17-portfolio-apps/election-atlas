@@ -445,7 +445,7 @@ class TheCopyIsMadeOnlyWhenItIsNeeded(PreProd):
         self.assertEqual(run['decision'], SAID + 'needed, because this run was started by hand with copy_live')
         self.assertEqual((run['copy'], run['reason'], run['copies']), ('yes', 'asked', 1))
         self.assertEqual(self.green()['copy'], 'no')
-        # GitHub hands a called workflow no value for an input its caller did not give
+        # a called run has no copy_live input, so GitHub hands the step an empty value
         temp = self.runner_temp()
         _, outputs, _ = self.step(wf.DECIDE, temp, COPY_ASKED='')
         self.assertEqual(outputs['copy'], 'no')

@@ -207,6 +207,9 @@ class TheRecord(Answers):
         grown = self.answer(OBJECT, MIGRATION, DOCUMENT, {**DOCUMENT, 'name': 'results/ls/1984.json'}, *kept)
         with self.assertRaisesRegex(ValueError, r'no longer what its record says \(twin_state\)'):
             preprod_copy.record('recorded', grown, 'live', 'no', 'c0ffee')
+        for kind in ('unrecorded', 'recorded'):
+            with self.subTest(gone=kind), self.assertRaisesRegex(ValueError, 'the record it found .* is gone'):
+                preprod_copy.record(kind, fresh, 'live', 'no', 'c0ffee')
 
 
 class TheRowsARunPlans(Answers):

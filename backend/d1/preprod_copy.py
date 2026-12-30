@@ -254,6 +254,9 @@ def record(kind, twin, live_state, copy, commit, root=REPO, now=None):
             'migrate': 'the migrations step made no copy of the live database although a migration of this commit was pending '
                        'on the pre-prod database: the record of an earlier deploy is still there',
         }[copy])
+    if copy == 'no' and not held:
+        raise ValueError('this run made no copy, and the record it found in the pre-prod database at its start is gone: '
+                         'the database was written during the run by something other than a copy')
     wanted = {**pins(root), 'live_state': live_state, 'twin_state': twin_state}
     if held:
         differing = [key for key in COMPARED if held.get(key) != wanted[key]]

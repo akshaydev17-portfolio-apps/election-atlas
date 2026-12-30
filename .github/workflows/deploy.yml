@@ -215,8 +215,8 @@ on:
         default: false
   # Called by ci.yml after the tests pass on a push to main, with `preprod` and
   # the merge commit, so a merge reaches pre-prod by itself; and by release.yml,
-  # with `production` and the commit to release. Both with pending_ok false and
-  # without copy_live.
+  # with `production` and the commit to release. Both with pending_ok false.
+  # copy_live is an input of a manual run only.
   workflow_call:
     inputs:
       environment:
@@ -237,10 +237,6 @@ on:
         description: "For production: the release's version, as vX.Y.Z, the one pre-prod's release record holds this commit under"
         type: string
         default: ''
-      copy_live:
-        description: 'Replace the pre-prod database with a new copy of the live one, even when the job finds no reason to'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
