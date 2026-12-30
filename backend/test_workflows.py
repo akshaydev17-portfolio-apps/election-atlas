@@ -76,6 +76,7 @@ SEED = 'Replace the pre-prod database with a copy of the live one (preprod)'
 MIGRATE = "Apply pending migrations to this environment's database"
 IMPORT = 'Import the documents this commit lists and the database lacks'
 REPORT = 'D1 rows read by this deploy'
+ASKED_OF_D1 = 'Provenance gate, asked of D1 directly'
 RECORD = "Record what the pre-prod database holds, for the next deploy's decision (preprod)"
 # The two steps in front of them: whether a pre-prod deploy copies, and the guard on rows written.
 DECIDE = 'Decide whether the pre-prod database needs a new copy of the live one (preprod)'
@@ -1334,6 +1335,29 @@ class TheImport(unittest.TestCase):
         self.assertNothingWritten(calls)
         self.assertEqual(self.rows(twin), held)
         self.assertEqual(d1_export.compare(d1_export.export(twin), self.data)[self.LOK_SABHA], 'DIFFERENT (no committed file)')
+
+
+class TheProvenanceGateAskedOfD1(unittest.TestCase):
+    """The step run as the runner runs it, with a stand-in for wrangler that gives an answer of D1's shape."""
+
+    def test_it_prints_the_gates_result_and_nothing_else_of_the_answer_which_it_keeps_for_the_report(self):
+        job, step = named('deploy.yml', ASKED_OF_D1)
+        for found in (0, 3):
+            with self.subTest(not_published=found), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for directory in ('bin', 'backend'):
+                    (root / directory).mkdir()
+                wrangler_stand_in(root / 'bin' / 'npx')
+                sqlite3.connect(root / f'{TWIN}.sqlite').close()
+                answer = [{'results': [{'not_published': found}], 'success': True,
+                           'meta': {'served_by_colo': 'SIN', 'timings': {'sql_duration_ms': 2.6217}, 'duration': 2.6217, 'changes': 0,
+                                    'size_after': 6332416, 'rows_read': 13819, 'rows_written': 0}}]
+                done = run_step(job, step, {'PATH': f"{root / 'bin'}:{os.environ['PATH']}", 'WRANGLER': workflow('deploy.yml')['env']['WRANGLER'],
+                                            'D1_DATABASE': TWIN, 'WRANGLER_ENV': '--env preprod', 'STUB_D1': str(root),
+                                            'STUB_ANSWER': json.dumps(answer)}, root / step['working-directory'])
+                self.assertEqual((done.stdout, done.stderr), (f'not published: {found}\n', ''))
+                self.assertEqual(done.returncode, 0 if found == 0 else 1)
+                self.assertEqual(json.loads((root / 'd1-gate.json').read_text()), answer, 'whole, for backend/d1/rows_read.py')
 
 
 class TheSwitches(unittest.TestCase):

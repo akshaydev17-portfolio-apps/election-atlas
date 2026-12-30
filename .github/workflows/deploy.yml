@@ -692,7 +692,7 @@ jobs:
             + (SELECT count(*) FROM ministry WHERE provenance <> 'published' OR source_id IS NULL)
             + (SELECT count(*) FROM minister_tenure WHERE provenance <> 'published' OR source_id IS NULL)
               AS not_published" > ../d1-gate.json
-          cat ../d1-gate.json
+          jq -r '"not published: \(.[0].results[0].not_published)"' ../d1-gate.json
           test "$(jq '.[0].results[0].not_published' ../d1-gate.json)" = 0
 
       # With every document in D1, IndiasCardFromTheImport also runs: India's card

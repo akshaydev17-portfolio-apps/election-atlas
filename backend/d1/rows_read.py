@@ -28,9 +28,10 @@ it imported documents, are said as yes or no. They come from the deploy job's ow
 steps, as two variables: COPY, the decision step's `copy` (yes, migrate or no; empty
 in a release, which never copies), and IMPORTED, the import step's `imported`.
 
-Rows written are not printed, for a query or from the analytics. This repository is
-public, and its workflow logs print no figure measured from a database or its usage:
-the rule required their removal. What the account has written is what
+This repository is public, and the rule for its workflow logs is that they print no
+figure measured from a database or its usage. Rows written are not printed, for a
+query or from the analytics, because of it. The rows read printed here are not yet
+held to it: a separate change removes them. What the account has written is what
 backend/d1/rows_guard.py checks against the plan's included amount, without a figure,
 and is read on Cloudflare's dashboard.
 

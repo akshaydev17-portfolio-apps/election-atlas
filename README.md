@@ -767,12 +767,20 @@ already holds (`CLOUDFLARE_API_TOKEN`, which needs Account Analytics Read, and h
 reading the same data set for the rows-read report). If the token loses that permission the
 answer is `not known`, and a copy is refused rather than made blind.
 
-**This is a public repository, and its workflow logs print no figure measured from a database or
-its usage.** The guard's log says only `yes`, `no` or `not known` and names the constant; the
-issue is public too, so it says only that the threshold was reached or that the figure could not
-be read. The rule is also why the end-of-job report (the step "D1 rows read by this deploy") no
-longer prints rows written: removing those figures was required by it, not incidental. The rows
-read that report still prints are older than this rule's use here and were left as they were.
+**This is a public repository, and the rule for its workflow logs is that they print no figure
+measured from a database or its usage.** The copy decision, the guard, the record and the alert
+issue keep to it: the guard's log says only `yes`, `no` or `not known` and names the constant,
+and the issue says only that the threshold was reached or that the figure could not be read. The
+rule is also why the end-of-job report (the step "D1 rows read by this deploy") no longer prints
+rows written, a removal it required and not an incidental one, and why the step "Provenance gate,
+asked of D1 directly" prints only the gate's result and not wrangler's whole answer, which
+carries the database's size.
+
+Not yet held to the rule: that end-of-job report (`backend/d1/rows_read.py`) still prints rows
+read, for each query and from D1's 24-hour analytics. A separate change, already queued, removes
+them. The step that compares the export with the committed files also still prints how many files
+it wrote and compared. What the tool's own actions print is outside this repository's control and
+is set by the version pinned; at `v8.0.0`, `seed` and `migrate` print no figure about the data.
 
 So that the saving can still be seen, the same report says in words, in the log and in the job
 summary, what the deploy did:

@@ -110,13 +110,22 @@ stops and raises something a person sees before the included amount can be passe
    and may write issues and nothing else: no checkout, no secret, no GitHub environment. It
    adds a comment to the open issue of that title when there is one, and opens it otherwise.
 
-6. **This is a public repository, and its workflow logs print no figure measured from a database
-   or its usage.** The log says `under the monthly threshold: yes`, `no` or `not known` and
-   names the constant. The issue is a public surface too: it says that the threshold was
-   reached, or that the figure could not be read, and no number. The rows-written figures the
-   deploy used to print in its end-of-job report (`backend/d1/rows_read.py`) are removed, and
-   that removal was required by this rule, not incidental to the change. The rows read the
-   report prints are older than this change and are left as they were.
+6. **This is a public repository, and the rule for its workflow logs is that they print no figure
+   measured from a database or its usage.** Everything this change adds keeps to it: the copy
+   decision, the guard, the record and the alert issue print no figure. The guard's log says
+   `under the monthly threshold: yes`, `no` or `not known` and names the constant. The issue is
+   a public surface too: it says that the threshold was reached, or that the figure could not be
+   read, and no number. The rows-written figures the deploy used to print in its end-of-job
+   report (`backend/d1/rows_read.py`) are removed, and that removal was required by this rule,
+   not incidental to the change. The step "Provenance gate, asked of D1 directly" prints the
+   gate's result alone, where it printed wrangler's whole answer, the database's size included.
+
+   Not yet held to the rule: the end-of-job report (the step "D1 rows read by this deploy")
+   still prints rows read, per query and from D1's 24-hour analytics. A separate change, already
+   queued, removes those; this one does not. The step that compares the export with the
+   committed files still prints how many files it wrote and compared. What the tool's own
+   actions print is outside this repository's control and is set by the version pinned; at
+   `v8.0.0`, `seed` and `migrate` print no figure about the data (ADR 0007).
 
    So that the saving can still be seen without a figure, the report says in words, yes or no
    each, in the log and in the job summary, whether the deploy copied the live database into
