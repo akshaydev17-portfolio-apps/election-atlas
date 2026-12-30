@@ -30,7 +30,7 @@ import { gzipSync } from 'node:zlib';
 import puppeteer from 'puppeteer-core';
 import { parseArgs as probeArgs, passage, probe, report as probeReport, summary as probeSummary } from './gate-probe.mjs';
 import {
-  CannotRun, NO_SITTING_MEMBER, NO_SUCH_SEAT, USER_AGENT, accessHeaders, againstRoster, answerLines, cannotRunSummary, cannotRunText, expectedStates,
+  CannotRun, NO_SITTING_MEMBER, NO_SUCH_SEAT, USER_AGENT, accessHeaders, againstRecord, againstRoster, answerLines, cannotRunSummary, cannotRunText, expectedStates,
   headersFor, parseArgs, prepare, report, summary, sweep, unmet,
 } from './mp-pages.mjs';
 import { NO_SITTING_MEMBER as PAGE_SAYS, vacantLine } from '../lib/mp.ts';
@@ -98,8 +98,8 @@ test('the whole sweep over the assembled site, through the plain client: 36 stat
     states: 36, stateSeats: 543, links: 543, opened: 543,
     // every seat but Surat, whose 2024 result (returned unopposed) the data does not hold yet
     named: 542, party: 542,
-    // the fund and Lok Sabha records collected by hand so far: Uttar Pradesh's 80 seats and
-    // Gurdaspur and Bathinda in Punjab; Gorakhpur and Bathinda
+    // the fund records collected by hand so far: Uttar Pradesh's 80 seats and Gurdaspur and Bathinda in Punjab.
+    // and the two Parliament records collected by hand (Gorakhpur, Bathinda): this stand-in publishes none
     fund: 82, record: 2,
     // every seat of the 31 legislatures: all but the six seats of the union territories with no assembly
     assembly: 537,
@@ -113,7 +113,7 @@ test('the whole sweep over the assembled site, through the plain client: 36 stat
   assert.equal(result.seats.length, 543);
   const seat = (S, c) => result.seats.find((r) => r.S === S && r.c === c);
   assert.deepEqual(Object.keys(seat('IN-WB', 'krishnanagar')),
-    ['S', 'c', 'uid', 'name', 'ready', 'opened', 'head', 'hero', 'fund', 'rec', 'ac', 'news', 'mlaLinks', 'len', 'named', 'hasParty', 'hasFund', 'hasRec', 'hasNews', 'roster']);
+    ['S', 'c', 'uid', 'name', 'ready', 'opened', 'head', 'hero', 'fund', 'rec', 'ac', 'news', 'mlaLinks', 'len', 'named', 'hasParty', 'hasFund', 'hasRec', 'hasNews', 'roster', 'record']);
   // the stand-in publishes no roster, as an environment no Harvester has published to: every page names the 2024 winner, and nothing failed
   assert.deepEqual(result.roster, { published: [] });
   assert.ok(result.seats.every((r) => r.roster === null));
@@ -128,7 +128,7 @@ test('the whole sweep over the assembled site, through the plain client: 36 stat
   assert.match(ahmednagar.rec, /^Not available yet — this member’s Sansad record has not been added from/);
   // and still lists its six assembly seats, which Maharashtra's assembly map gives it
   assert.deepEqual([ahmednagar.named, ahmednagar.hasParty, ahmednagar.hasFund, ahmednagar.hasRec, ahmednagar.mlaLinks], [true, true, false, false, 6]);
-  // Bathinda's fund and Lok Sabha record, under the map's spelling
+  // Bathinda's fund record, and its Parliament record collected by hand, under the map's spelling
   assert.deepEqual([seat('IN-PB', 'bathinda').hasFund, seat('IN-PB', 'bathinda').hasRec], [true, true]);
   // the two seats whose assembly seats a join on the name lost
   assert.equal(seat('IN-CT', 'janjgirchampa').mlaLinks, 8);
@@ -441,6 +441,122 @@ test('a page against the roster\'s entry for its seat: the name letter for lette
   assert.deepEqual(againstRoster(VACANT, { ...empty, monogram: true }), ['the roster has no sitting member for this seat and the page draws a member or a party']);
   for (const none of [undefined, null, 'x', {}]) assert.deepEqual(againstRoster(none, shown), ['the roster it names has no entry for this seat']);
 });
+
+/* ── a Parliament record published at the host ────────────────────────────
+   The documents of harvest/parliament.py, with made-up figures: the house's
+   bills and one register, and a questions document for each seat given. Every
+   seat's sitting member is 9000 in these rosters (`sitting` above). */
+const recordKey = (kind) => `data/mp/v1/${kind}.0123456789ab.json`;
+const recordDoc = (kind, data) => ({ schema: 'mp/v1', kind, provenance: 'published', source: {}, data });
+const askedOf = (uid, numbers) => recordDoc(`questions/${uid}.open`, { loksabha: 18, seat: uid, mpsno: 9000, sessions: [9],
+  questions: numbers.map((number) => ({ session: 9, date: '2026-12-22', type: 'UNSTARRED', number, subject: `Subject ${number}`, ministry: 'MADE-UP AFFAIRS', pdf: null })) });
+const recordFor = (uids) => ({
+  bills: recordDoc('bills', { loksabha: 18, bills: [{ number: '7', year: 2026, title: 'The Made-Up Bill, 2026', introduced: '2026-12-24', status: 'Pending', text: null, by: 'x', mpsno: 9000 }] }),
+  'attendance.open': recordDoc('attendance.open', { loksabha: 18, marks: ['S', 'S*', 'S#', 'NS', 'NS@', 'NR'], pending: [],
+    sessions: [{ number: 9, dates: ['2026-12-21', '2026-12-22', '2026-12-23'] }], members: { 9000: '031' } }),
+  ...Object.fromEntries(uids.map((uid) => [`questions/${uid}.open`, askedOf(uid, [1, 2])])),
+});
+/* The roster and `docs` ({ kind: document }) published; `later[kind]` is what a read of that document after the first is answered with. */
+const publishingRecord = (roster, docs, later = {}) => {
+  const manifest = { status: 200, body: JSON.stringify({ schema: 'mp/v1', published_at: '2026-12-30T21:20:00Z', held: {},
+    documents: { roster: { key: ROSTER, fetched_at: '2026-12-30T21:17:05Z' },
+      ...Object.fromEntries(Object.keys(docs).map((kind) => [kind, { key: recordKey(kind), fetched_at: '2026-12-30T21:17:05Z' }])) } }) };
+  const reads = {};
+  return (path) => {
+    if (path === MP_MANIFEST) return manifest;
+    if (path === ROSTER_PATH) return { status: 200, body: roster };
+    const kind = Object.keys(docs).find((k) => path === `/elections/india/${recordKey(k)}`);
+    if (!kind) return null;
+    reads[kind] = (reads[kind] ?? 0) + 1;
+    return { status: 200, body: JSON.stringify(reads[kind] > 1 && later[kind] ? later[kind] : docs[kind]) };
+  };
+};
+
+test('a page against the record documents it names: each figure counted again for the member the roster says sits', () => {
+  const docs = recordFor(['S05_1']);
+  const named = Object.entries(docs).map(([kind, doc]) => ({ key: recordKey(kind), doc }));
+  const entry = sitting('S05_1');
+  const figures = { questions: '2', bills: '1', signed: '2', days: '3' };
+  assert.deepEqual(againstRecord(entry, named, figures), []);
+  assert.deepEqual(againstRecord(entry, [], { questions: null, bills: null, signed: null, days: null }), [], 'a page that names no document shows no record to hold');
+  assert.deepEqual(againstRecord(entry, named, { ...figures, questions: '3' }),
+    ['the page shows 3 for questions asked; the documents it names give 2 for member 9000']);
+  assert.deepEqual(againstRecord(entry, named, { ...figures, signed: '3', days: '3' }),
+    ['the page shows 3 for sitting dates signed; the documents it names give 2 for member 9000']);
+  assert.deepEqual(againstRecord(entry, named, { ...figures, bills: null }),
+    ['the page shows none for private members\' bills; the documents it names give 1 for member 9000']);
+  // the documents are another member's: nothing of them is this member's to show
+  const other = { sitting: { ...entry.sitting, mpsno: 9001 }, others: [] };
+  assert.deepEqual(againstRecord(other, named, figures), [
+    'the page shows 2 for questions asked; the documents it names give none for member 9001',
+    'the page shows 1 for private members\' bills; the documents it names give 0 for member 9001',
+    'the page shows 2 for sitting dates signed; the documents it names give none for member 9001',
+    'the page shows 3 for sitting dates the register asked for; the documents it names give none for member 9001',
+  ]);
+  assert.deepEqual(againstRecord(VACANT, named, figures), ['the page shows a Parliament record, and the roster has no sitting member for this seat']);
+  assert.deepEqual(againstRecord(undefined, named, figures), ['the page shows a Parliament record, and the roster has no sitting member for this seat']);
+  assert.deepEqual(againstRecord(entry, [{ key: recordKey('bills'), doc: null }, named[1]], figures),
+    ['a record document the page names could not be read from the host: data/mp/v1/bills.0123456789ab.json']);
+});
+
+for (const { how: mode, direct } of MODES) {
+  test(`a record published: every seat page with a sitting member shows it, counted again from the documents it names; a seat with no questions document still shows the rest (${mode})`, async () => {
+    const states = ['IN-GA', 'IN-ML'];
+    const roster = rosterBody(rosterFor(states, { S15_1: VACANT }));
+    // Goa's two seats and Tura have questions; Shillong has no sitting member
+    const site = await serving(standIn(DIST, { replace: publishingRecord(roster, recordFor(['S05_1', 'S15_2'])) }));
+    const result = await sweep({ base: site.origin, browser, direct, states });
+    assert.deepEqual(result.failures, []);
+    assert.deepEqual(result.record, { pages: 3, documents: ['attendance.open', 'bills'].map(recordKey) });
+    assert.equal(result.totals.record, 3);
+    const seat = (uid) => result.seats.find((r) => r.uid === uid);
+    assert.deepEqual(seat('S05_1').record.sort(), ['attendance.open', 'bills', 'questions/S05_1.open'].map(recordKey).sort());
+    // a label's letters are capitals on screen (CSS), so the lines are compared without case
+    assert.equal(seat('S05_1').rec.toLowerCase(), ('Signed the register on 2 of 3 sitting days | Private members’ bills introduced: 1 · 1 pending | '
+      + 'Questions asked: 2 · 2 unstarred · 0 starred · session 9').toLowerCase());
+    assert.deepEqual(seat('S05_2').record.sort(), ['attendance.open', 'bills'].map(recordKey), 'no questions document for this seat');
+    assert.match(seat('S05_2').rec, / \| This member’s questions are not available right now\.$/);
+    assert.deepEqual([seat('S15_1').record, seat('S15_1').hasRec], [[], false]);
+    assert.match(seat('S15_1').rec, /^This seat has no sitting member, so there is no Parliament record to show\.$/);
+    assert.match(report(result), /\nParliament record: 3 seat pages show one, each counted again from the documents it names\n/);
+    // the house's documents are read by the sweep a few times, a seat's own once
+    const reads = (kind) => site.seen.filter((r) => r.path === `/elections/india/${recordKey(kind)}`).length;
+    assert.ok(reads('bills') >= 3 + 1 && reads('bills') <= 3 + 4, `${reads('bills')} reads of the bills for 3 pages that show them`);
+    assert.equal(reads('questions/S05_1.open'), 2, 'the page\'s own read, and the sweep\'s');
+  });
+
+  test(`a seat that still shows the record collected by hand, beside pages that show the published one, is no failure (${mode})`, async () => {
+    // Bathinda's member is the file's, and no questions of theirs are published
+    const bathinda = { sitting: { mpsno: 4433, name: 'Member S19_11', party: { short: 'MUP', name: 'Made Up Party' } }, others: [] };
+    const site = await serving(standIn(DIST, { replace: publishingRecord(rosterBody(rosterFor(['IN-PB'], { S19_11: bathinda })), recordFor([])) }));
+    const result = await sweep({ base: site.origin, browser, direct, states: ['IN-PB'] });
+    assert.deepEqual(result.failures, []);
+    assert.deepEqual([result.record.pages, result.totals.record], [12, 13]);
+    const seat = result.seats.find((r) => r.uid === 'S19_11');
+    assert.deepEqual([seat.record, seat.hasRec], [[], true]);
+    assert.match(seat.rec, /Attendance · 107 of 156 days/i);
+  });
+
+  test(`a seat page that shows another count than the documents it names is a failure (${mode})`, async () => {
+    // one page at a time: what the page read of North Goa's questions has two, and what the host gives the sweep has three
+    const site = await serving(standIn(DIST, { replace: publishingRecord(rosterBody(rosterFor(GOA)), recordFor(['S05_1', 'S05_2']),
+      { 'questions/S05_1.open': askedOf('S05_1', [1, 2, 3]) }) }));
+    const result = await sweep({ base: site.origin, browser, direct, states: GOA, concurrency: 1 });
+    assert.deepEqual(result.failures, [
+      'seat IN-GA North Goa (/elections/india/mp/?s=IN-GA&c=northgoa): the page shows 2 for questions asked; the documents it names give 3 for member 9000']);
+    assert.match(report(result), /\nParliament record: 2 seat pages show one, and not every one shows what its documents give \(the failures below say which\)\n/);
+  });
+
+  test(`no record published beside a roster is no failure, and the run says so (${mode})`, async () => {
+    const site = await serving(standIn(DIST, { replace: publishing(() => ({ status: 200, body: rosterBody(rosterFor(GOA)) })) }));
+    const result = await sweep({ base: site.origin, browser, direct, states: GOA });
+    assert.deepEqual(result.failures, []);
+    assert.deepEqual(result.record, { pages: 0, documents: [] });
+    assert.ok(result.seats.every((r) => !r.hasRec && /^Not available yet — this member’s Sansad record has not been added from/.test(r.rec)),
+      'a sitting member, and nothing published of the record');
+    assert.match(report(result), /\nno Parliament record is published at this host: /);
+  });
+}
 
 for (const { how: mode, direct } of MODES) {
   test(`a roster published: every seat page shows its own entry, a seat with no sitting member says so, a member with no party is named without one, and the roster is read a few times, not once a page (${mode})`, async () => {

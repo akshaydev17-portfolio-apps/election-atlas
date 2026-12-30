@@ -1748,8 +1748,8 @@ class TheHarvestProbeIsStartedByHandAndWritesNothing(unittest.TestCase):
 
 
 class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
-    """harvest-parliament.yml is the one workflow a schedule starts. It sends two requests a day to
-    sansad.in and writes one bucket: pre-prod's. No live instance exists, and nothing in the file
+    """harvest-parliament.yml is the one workflow a schedule starts. It asks sansad.in for the day's
+    check and the passes that calls for, and writes one bucket: pre-prod's. No live instance exists, and nothing in the file
     (no input, no variable, no expression) can point it at the live bucket. It publishes with a key
     of its own, kept in the `preprod` environment, and names no other credential and no other environment."""
 
@@ -1761,12 +1761,13 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
 
     NAME = HARVEST
 
-    def test_a_daily_schedule_and_a_person_start_it_and_the_only_thing_to_fill_in_is_a_rollback(self):
+    def test_a_daily_schedule_and_a_person_start_it_and_the_only_things_to_fill_in_are_a_rollback_and_a_full_pass(self):
         started_by = triggers(self.NAME)
         self.assertEqual(sorted(started_by), ['schedule', 'workflow_dispatch'])
         self.assertEqual(started_by['schedule'], [{'cron': '17 21 * * *'}], 'once a day, and not at the start of an hour')
-        self.assertEqual(started_by['workflow_dispatch'], {'inputs': {'rollback_to': {
-            'description': started_by['workflow_dispatch']['inputs']['rollback_to']['description'], 'required': False, 'type': 'string', 'default': ''}}})
+        self.assertEqual(started_by['workflow_dispatch'], {'inputs': {
+            'rollback_to': {'description': started_by['workflow_dispatch']['inputs']['rollback_to']['description'], 'required': False, 'type': 'string', 'default': ''},
+            'full': {'description': started_by['workflow_dispatch']['inputs']['full']['description'], 'required': False, 'type': 'boolean', 'default': False}}})
 
     def test_it_is_the_only_workflow_a_schedule_starts(self):
         self.assertEqual([name for name in ALL if 'schedule' in triggers(name)], [self.NAME])
@@ -1800,7 +1801,8 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
         self.assertEqual([value for value in values(doc) if 'production' in value], [])
         self.assertEqual({job_name: job['environment'] for job_name, job in doc['jobs'].items() if 'environment' in job},
                          {'ready': {'name': 'preprod', 'deployment': False}, 'publish': {'name': 'preprod', 'deployment': False}})
-        self.assertEqual([value for value in values(doc) if 'inputs.' in value and 'inputs.rollback_to' not in value], [])
+        self.assertEqual([value for value in values(doc) if 'inputs.' in value and 'inputs.rollback_to' not in value], ['${{ inputs.full }}'],
+                         'the one other input says how much is asked of sansad.in, and reaches no step that writes')
         self.assertEqual([value for value in values(doc) if 'vars.' in value], [], 'no repository or environment variable decides anything')
         self.assertNotIn('env', doc)
 
@@ -1869,26 +1871,58 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
         self.assertNotIn('environment', job)
         self.assertNotIn('env', job)
         self.assertEqual(workflow(self.NAME)['permissions'], {'contents': 'read'})
-        for step in job['steps']:
-            self.assertNotIn('env', step)
+        # the one value a step is given is whether a person asked for a full pass
+        self.assertEqual([step['env'] for step in job['steps'] if 'env' in step], [{'FULL': '${{ inputs.full }}'}])
         asks = [words for step in job['steps'] for words in commands(step.get('run', '')) if words[:1] == ['python3']]
-        self.assertEqual(asks, [['python3', 'harvest/parliament.py', '--out', '$RUNNER_TEMP/mp/documents', '--report', '$RUNNER_TEMP/mp/harvest-report.json']])
+        every_day = ['python3', 'harvest/parliament.py', '--out', '$RUNNER_TEMP/mp/documents', '--published', '$RUNNER_TEMP/mp/published/manifest.json',
+                     '--report', '$RUNNER_TEMP/mp/harvest-report.json']
+        self.assertEqual(asks, [every_day + ['--full'], every_day])
         self.assertEqual(REPO / parliament.WORKFLOW, WORKFLOWS / self.NAME, 'the one workflow sansad.in may be asked from')
         for name in ALL:
             for job_name, job, step in steps(name):
                 if (name, job_name) != (self.NAME, 'harvest'):
                     self.assertNotIn('harvest/parliament.py', step.get('run', ''), f'{name} {job_name}: a second place the requests are sent from')
 
-    def test_only_the_built_documents_and_the_reports_leave_the_jobs(self):
+    def test_the_harvest_step_asks_for_a_full_pass_only_when_a_person_ticked_it(self):
+        job = jobs(self.NAME)['harvest']
+        (step,) = [step for step in job['steps'] if 'harvest/parliament.py' in step.get('run', '')]
+        for full, want in (('true', True), ('false', False), ('', False)):       # a schedule gives no input: the empty word
+            with self.subTest(full=full), tempfile.TemporaryDirectory() as tmp:
+                stub = Path(tmp) / 'bin'
+                stub.mkdir()
+                (stub / 'python3').write_text('#!/bin/sh\nprintf \'%s\\n\' "$@" > "$RUNNER_TEMP/argv"\n')
+                (stub / 'python3').chmod(0o755)
+                done = run_step(job, step, {'PATH': f'{stub}:{os.environ["PATH"]}', 'RUNNER_TEMP': tmp, 'FULL': full}, tmp)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                argv = (Path(tmp) / 'argv').read_text().split()
+                self.assertEqual(argv[:7], ['harvest/parliament.py', '--out', f'{tmp}/mp/documents', '--published', f'{tmp}/mp/published/manifest.json',
+                                            '--report', f'{tmp}/mp/harvest-report.json'])
+                self.assertEqual(argv[7:], ['--full'] if want else [])
+
+    def test_the_published_manifest_reaches_the_harvest_as_the_file_the_key_check_wrote(self):
+        _, check = named(self.NAME, self.CHECKS)
+        (checks_key,) = [words for words in commands(check['run']) if 'harvest/publish.py' in words]
+        wrote = checks_key[checks_key.index('--published') + 1].replace('$RUNNER_TEMP', '${{ runner.temp }}')
+        (upload,) = [step for step in jobs(self.NAME)['ready']['steps'] if step.get('with', {}).get('name') == 'mp-published']
+        self.assertEqual(upload['with'], {'name': 'mp-published', 'path': wrote, 'if-no-files-found': 'error', 'retention-days': 7})
+        self.assertNotIn('if', upload, 'a key check that failed hands on nothing')
+        (download,) = [step for step in jobs(self.NAME)['harvest']['steps'] if step.get('uses', '').startswith('actions/download-artifact@')]
+        self.assertEqual(download['with'], {'name': 'mp-published', 'path': wrote.rsplit('/', 1)[0]})
+        asks = index(self.NAME, 'harvest', lambda s: 'harvest/parliament.py' in s.get('run', ''))
+        self.assertLess(jobs(self.NAME)['harvest']['steps'].index(download), asks)
+
+    def test_only_the_built_documents_the_published_manifest_and_the_reports_leave_the_jobs(self):
         uploads = [(job_name, step) for job_name, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/upload-artifact@')]
         (documents,) = [(job_name, step) for job_name, step in uploads if step['with']['name'] == 'mp-documents']
         self.assertEqual(documents[0], 'harvest')
         self.assertEqual(documents[1]['with'], {'name': 'mp-documents', 'path': '${{ runner.temp }}/mp/documents', 'if-no-files-found': 'error', 'retention-days': 7})
         self.assertNotIn('if', documents[1], 'no document is handed on from a harvest that failed')
         self.assertEqual([(job_name, step['with']['name']) for job_name, step in uploads],
-                         [('ready', 'ready-report'), ('harvest', 'harvest-report'), ('harvest', 'mp-documents'), ('publish', 'publish-report')])
+                         [('ready', 'ready-report'), ('ready', 'mp-published'), ('harvest', 'harvest-report'), ('harvest', 'mp-documents'),
+                          ('publish', 'publish-report')])
         downloads = [(job_name, step['with']) for job_name, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/download-artifact@')]
-        self.assertEqual(downloads, [('publish', {'name': 'mp-documents', 'path': '${{ runner.temp }}/mp/documents'}),
+        self.assertEqual(downloads, [('harvest', {'name': 'mp-published', 'path': '${{ runner.temp }}/mp/published'}),
+                                     ('publish', {'name': 'mp-documents', 'path': '${{ runner.temp }}/mp/documents'}),
                                      ('record', {'pattern': '*-report', 'path': '${{ runner.temp }}/mp', 'merge-multiple': True})])
 
     def test_each_report_is_handed_on_as_a_file_also_when_its_job_failed_and_never_through_an_output_or_a_variable(self):
@@ -1992,8 +2026,9 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
         self.assertEqual(workflow(self.NAME)['concurrency'], {'group': 'harvest-parliament-preprod', 'cancel-in-progress': False})
         minutes = jobs(self.NAME)['harvest']['timeout-minutes']
         self.assertGreaterEqual(minutes * 60 - parliament.RUN_LIMIT, 5 * 60, 'time left for the setup steps and for handing the documents on')
-        for job in jobs(self.NAME).values():
-            self.assertLessEqual(job['timeout-minutes'], 30)
+        self.assertLessEqual(minutes, 180, 'half of what GitHub lets a job run')
+        for job_name, job in jobs(self.NAME).items():
+            self.assertLessEqual(job['timeout-minutes'], {'harvest': 180, 'publish': 60}.get(job_name, 10), job_name)
             for step in job['steps']:
                 self.assertNotIn('continue-on-error', step)
 

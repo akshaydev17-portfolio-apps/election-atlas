@@ -15,7 +15,10 @@ The check record. A run that wrote a manifest leaves one small JSON file on the
 branch `harvest-log`, at <harvester>/<instance>/<year>/<manifest time>.json:
 the manifest's time and hash, each document's content hash before and after,
 the seat ids whose entry changed, what is held, what could not be built, the
-commit of the Harvester and the run's address. It is the public, permanent log
+commit of the Harvester and the run's address. Of the documents there is one of
+for each seat (a member's questions), it lists the seats whose document was
+published, by kind, and not a pair of hashes for each: the manifest it names
+has those. It is the public, permanent log
 of what was published and when; the bucket keeps the manifests themselves. The branch is made on the
 first record, with no parent: it shares no history with main, and main's rules
 do not cover it. A run that published nothing leaves no record. A run whose
@@ -31,7 +34,11 @@ The alert issue. One per Harvester and instance, by its title:
     opened, saying which request or document, with what status, and the run;
     a run with no usable publish key says which secret is missing, and a run
     that could not build the sessions document says so, and whether the roster
-    was published all the same;
+    was published all the same; the seats whose questions could not be read are
+    listed with why;
+  * a session is on and the question total has been ahead of the published one
+    for three days: the same, though every job succeeded. The passes are not
+    keeping up, and nothing else would say so;
   * the publish job failed or was cancelled (a job that runs out of time is
     one or the other) and there is no report of it: the same, and the issue
     says that it is not known whether the manifest was written, and that the
@@ -73,7 +80,7 @@ from pathlib import Path
 
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from harvest import instances  # noqa: E402
+from harvest import instances, mpdocs  # noqa: E402
 
 BRANCH = 'harvest-log'
 BOT = 'github-actions[bot]'
@@ -134,6 +141,24 @@ def run_url(env):
     return f'{env.get("GITHUB_SERVER_URL", "https://github.com")}/{env.get("GITHUB_REPOSITORY", "")}/actions/runs/{env.get("GITHUB_RUN_ID", "")}'
 
 
+def by_seat(kinds):
+    """{kind without its seat: [seat ids]} of the kinds that are a seat's; the others are left out."""
+    found = {}
+    for kind in sorted(kinds):
+        family, seat = mpdocs.family(kind)
+        if seat:
+            found.setdefault(family, []).append(seat)
+    return found
+
+
+def grouped(reasons):
+    """{seat id: why} as lines, the seats that share a reason together."""
+    seats = {}
+    for seat, why in sorted(reasons.items()):
+        seats.setdefault(why, []).append(seat)
+    return '\n'.join(f'{", ".join(found)}: {why}' for why, found in sorted(seats.items(), key=lambda pair: pair[1]))
+
+
 def read(path):
     """A report, or None when the job did not get as far as writing one."""
     try:
@@ -150,9 +175,10 @@ def check_record(harvester, instance, published, env):
     stamp = published['manifest']['stamp']
     record = {
         'harvester': harvester, 'instance': instance, 'manifest': published['manifest'],
-        'documents': published.get('documents', {}), 'published': published.get('published', []),
-        'seats_changed': published.get('seats_changed', {}), 'held': published.get('held', {}),
-        'unbuilt': published.get('unbuilt', {}),
+        'documents': {kind: found for kind, found in published.get('documents', {}).items() if not mpdocs.family(kind)[1]},
+        'published': [kind for kind in published.get('published', []) if not mpdocs.family(kind)[1]],
+        'seats_changed': {**published.get('seats_changed', {}), **by_seat(published.get('published', []))},
+        'held': published.get('held', {}), 'unbuilt': published.get('unbuilt', {}),
         'rolled_back_to': published.get('rolled_back_to'), 'notes': published.get('notes', []),
         'commit': env.get('GITHUB_SHA'), 'run': run_url(env),
     }
@@ -195,10 +221,22 @@ def what_failed(ready_result, harvest_result, publish_result, ready, harvested, 
                          f'{request.get("bytes")} bytes, {request.get("attempts")} attempt(s)')
     done = published or {}
     unbuilt = (harvested or {}).get('unbuilt') or {}
-    for kind in sorted(unbuilt):
+    for kind in sorted(kind for kind in unbuilt if not mpdocs.family(kind)[1]):
         lines.append(f'The **{kind}** document could not be built from what sansad.in answered, and was not published. '
                      f'The manifest keeps the {kind} document it already names, or names none if it never had one.')
         lines.append(quoted(unbuilt[kind]))
+    for family, seats in by_seat(unbuilt).items():
+        lines.append(f'The **{family}** of {len(seats)} seat(s) could not be built from what sansad.in answered, and were not published. '
+                     'The manifest keeps what it names for those seats. The other seats\' were handed on.')
+        lines.append(quoted(grouped({seat: unbuilt[f'{family}/{seat}'] for seat in seats})))
+    failed_seats = ((harvested or {}).get('pass') or {}).get('seats_failed') or {}
+    if 'questions' in unbuilt and failed_seats:
+        lines.append(f'The seats that failed, {len(failed_seats)} of them, and why:')
+        lines.append(quoted(grouped(failed_seats)))
+    stale = (harvested or {}).get('stale')
+    if stale:
+        lines.append(f'**Stale.** A session is on, and the question total at sansad.in ({stale.get("total")}) has been ahead of the published one '
+                     f'({stale.get("published_total")}, read {stale.get("published_read")}) for {stale.get("days")} days: the passes are not keeping up.')
     if unbuilt and 'roster' in done.get('published', []) and (done.get('manifest') or {}).get('confirmed'):
         lines.append('The **roster** was built and was published.')
     elif unbuilt and 'roster' in done.get('same', []):
@@ -212,7 +250,13 @@ def what_failed(ready_result, harvest_result, publish_result, ready, harvested, 
     elif publish_result == 'failure':
         held = done.get('held') or {}
         if held:
-            lines.append('Held back, the published version kept: ' + ', '.join(f'**{kind}**' for kind in sorted(held)) + '.')
+            names = [f'**{kind}**' for kind in sorted(held) if not mpdocs.family(kind)[1]]
+            names += [f'**{family}** of {len(seats)} seat(s) ({", ".join(seats)})' for family, seats in by_seat(held).items()]
+            lines.append('Held back, the published version kept: ' + ', '.join(names) + '.')
+        if done.get('withheld'):
+            lines.append(f'More than {mpdocs.MAX_SEATS_FAILED} seats had a document held or not built in this run, so **no seat\'s document was published from it**: '
+                         'that many at once is a block or a changed answer, not the world.')
+        if held or done.get('withheld'):
             lines.append(quoted('\n'.join(done.get('notes', []))))
         if unconfirmed:
             lines.append('The publish job sent the manifest and **could not confirm it**: the new set may be the one the pages now read. '
@@ -222,7 +266,7 @@ def what_failed(ready_result, harvest_result, publish_result, ready, harvested, 
         elif done.get('failure'):
             lines.append('The publish job failed. The manifest is the one it was: whatever the job wrote before it stopped is named by no manifest.')
             lines.append(quoted(done['failure']))
-        elif published is not None and not (held or done.get('unbuilt')):
+        elif published is not None and not (held or done.get('unbuilt') or done.get('withheld')):
             lines.append('The publish job failed, and its report names no failure: see the run\'s log.')
     if publish_result in ('failure', 'cancelled') and published is None:
         left = f'The publish job ended as `{publish_result}` and left no report that could be read'

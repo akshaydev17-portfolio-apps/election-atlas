@@ -1,6 +1,6 @@
 /* The member-of-Parliament page's data adapters: which seat a query names (and
    what the page says when it names none), who holds it on the page's evidence,
-   the MPLADS fund and works, the Lok Sabha record, and the assembly seats under
+   the MPLADS fund and works, the Parliament record, and the assembly seats under
    the constituency. Every function takes its inputs explicitly and returns what
    the page renders; nothing here fetches or holds state. */
 import { DEFAULT_STATE, countOf, fold, notAvailable, seatFold, titleCase } from './atlas.ts';
@@ -10,7 +10,9 @@ import type { Party } from './types.ts';
 
 /* ── the data files this page reads (fields it uses only) ─────────────── */
 
-/* parliament/{S}/{c}.json: the member's Lok Sabha record from sansad.in. */
+/* parliament/{S}/{c}.json: a member's Lok Sabha record as it was collected by hand
+   from sansad.in, for the few seats that have one. The page shows it only where
+   this environment has no published record for the seat (recordShown, below). */
 export type Bill = { billNumber?: string | number | null; billName?: string; introducedOn?: string; status?: string; sourceUrl?: string };
 export type Question = {
   questionNumber?: number;
@@ -62,6 +64,17 @@ export type Sitting = { mpsno: number; name: string; party: { short: string; nam
 export type Former = { mpsno: number; name: string; status: string };
 export type SeatHolder = { sitting: Sitting | null; others: Former[] };
 export type RosterDoc = { data: { seats: Record<string, unknown> } };
+
+/* The Parliament record, from the documents the same Harvester publishes beside
+   the roster. `questions/<seat id>.open` and `.past` are one member's questions
+   of the latest session and of the earlier ones; `attendance.open` and `.past`
+   the registers of the same sessions, for every member; `bills` every private
+   members' bill of the Lok Sabha, each with the number of the member it is
+   attributed to, or none. */
+export type DocRef = { key: string; fetchedAt: string };
+export type RecordKinds = { bills: string; attendanceOpen: string; attendancePast: string; questionsOpen: string; questionsPast: string };
+export type AskedQuestion = { session: number; date: string; type: string; number: number; subject: string; ministry: string; pdf: string | null };
+export type MemberBill = { number: string; year: number; title: string; introduced: string | null; status: string | null; text: string | null };
 
 /* geo/ls/{S}.json and geo/ac/{S}.json: only the properties the page reads. A
    Lok Sabha seat's ls_seat_code is its number within the state, which an
@@ -134,6 +147,7 @@ export function stateSeats(topo: PcTopo | null, state: string): SeatRef[] {
 export const constituencyOf = (par: ParliamentDoc | null, seat: PcGeomProps): string =>
   par?.profile?.constituency || seat.ls_seat_name;
 
+
 /* ── an address that names no seat ────────────────────────────────────── *
  * The page then says so and lists the state's seats; it draws no member and no
  * section, because there is no seat for them to be about. */
@@ -167,17 +181,27 @@ export function winnerOf(results: DetailDoc | null, seatKey: string): Candidate 
  * and the page shows what it showed before there was one: a roster is never
  * half-read. */
 export const MP_MANIFEST = 'mp/v1/manifest.json';       // under the data directory
-const ROSTER_KEY = /^data\/mp\/v1\/roster\.[0-9a-f]{12}\.json$/;
+const DOC_KEY = /^data\/mp\/v1\/([a-z][a-z0-9-]*(?:\/[A-Z][0-9]{2}_[0-9]+)?(?:\.[a-z]+)?)\.[0-9a-f]{12}\.json$/;
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
 
-/* The roster a manifest names: its path under the atlas root and when the list
-   it was built from was read. null when the manifest names none. */
-export function rosterRef(manifest: unknown): { key: string; fetchedAt: string } | null {
+/* The document of a kind that a manifest names: its path under the atlas root
+   and when what it was built from was read. null when the manifest names none,
+   or names for the kind a key that is not that kind's. */
+export function docRef(manifest: unknown, kind: string): DocRef | null {
   if (!isObject(manifest) || manifest.schema !== 'mp/v1' || !isObject(manifest.documents)) return null;
-  const entry = manifest.documents.roster;
-  if (!isObject(entry) || typeof entry.key !== 'string' || !ROSTER_KEY.test(entry.key)) return null;
+  const entry = Object.hasOwn(manifest.documents, kind) ? manifest.documents[kind] : null;
+  if (!isObject(entry) || typeof entry.key !== 'string' || DOC_KEY.exec(entry.key)?.[1] !== kind) return null;
   return { key: entry.key, fetchedAt: typeof entry.fetched_at === 'string' ? entry.fetched_at : '' };
+}
+
+/* The roster a manifest names. */
+export const rosterRef = (manifest: unknown): DocRef | null => docRef(manifest, 'roster');
+
+/* A document of the kind it is read as, or null: its data. */
+export function dataOf(doc: unknown, kind: string): Record<string, unknown> | null {
+  if (!isObject(doc) || doc.schema !== 'mp/v1' || doc.kind !== kind || doc.provenance !== 'published') return null;
+  return isObject(doc.data) ? doc.data : null;
 }
 
 /* A document as a roster, or null when it is not one. */
@@ -346,15 +370,17 @@ export function resolveMember(input: {
 /* The result shown is the Election Commission of India's, so the ECI is
    named as its publisher in every branch, in the same words the national,
    state and MLA pages use; the other sources follow. */
-export function caveatText(hasRecord: boolean, hasMplads: boolean, hasRoster = false): string {
+export function caveatText(hasRecord: boolean | 'published', hasMplads: boolean, hasRoster = false): string {
   const sources = [
-    hasRecord ? 'the Lok Sabha record (sansad.in)' : null,
+    hasRecord === 'published' ? 'the Lok Sabha’s questions, attendance registers and bills (sansad.in)'
+      : hasRecord ? 'the Lok Sabha record (sansad.in)' : null,
     hasMplads ? 'MPLADS (eSAKSHI portal)' : null,
   ].filter(Boolean);
   return 'Result: Election Commission of India statistical reports. ' +
     (hasRoster ? 'Sitting member and party: the Lok Sabha’s member list (sansad.in). ' : '') +
     (sources.length ? `Figures from official sources: ${sources.join(' and ')}. ` : '') +
-    (hasRecord ? 'Every question and bill links to its official document. ' : '') +
+    (hasRecord === 'published' ? 'Every question and bill links to its official document on sansad.in. '
+      : hasRecord ? 'Every question and bill links to its official document. ' : '') +
     'Where a section says “not available yet”, that data has not been added.';
 }
 
@@ -457,9 +483,165 @@ export function pageOf<T>(rows: readonly T[], page: number, size: number): { pag
   return { page: p, count, rows: rows.slice(p * size, p * size + size) };
 }
 
-/* ── the Lok Sabha record ─────────────────────────────────────────────── */
+/* ── the Parliament record ────────────────────────────────────────────── *
+ * Three sections, each from documents of its own, each shown only for the
+ * member the roster says sits: a document of another member (the seat changed
+ * hands and the next pass has not run) is no record of this one. A document
+ * that is missing, unreadable or not in the shape the Harvester writes gives no
+ * model, and its section says it is not available right now. */
 export const GOOD_ATTENDANCE = 85;
+export const NO_RECORD_VACANT = 'This seat has no sitting member, so there is no Parliament record to show.';
+export const sectionUnavailable = (what: string): string => `This member’s ${what} not available right now.`;
+export const NO_BILLS = 'No private members’ bill in this Lok Sabha.';
+export const GOVERNMENT_BILLS = 'Government bills are listed by ministry on sansad.in, not by member, so they are not shown here.';
+export const NO_QUESTIONS = 'No question on record in this Lok Sabha.';
 
+/* The kinds a seat's record is read from, as the manifest names them. */
+export const recordKinds = (uid: string): RecordKinds => ({
+  bills: 'bills', attendanceOpen: 'attendance.open', attendancePast: 'attendance.past',
+  questionsOpen: `questions/${uid}.open`, questionsPast: `questions/${uid}.past`,
+});
+
+const isWhole = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
+const wholes = (v: unknown): number[] | null => (Array.isArray(v) && v.every(isWhole) ? (v as number[]) : null);
+const textOrNull = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+/* A link the page gives is to sansad.in over https, or is not given. */
+const officialLink = (v: unknown): string | null => (typeof v === 'string' && v.startsWith('https://sansad.in/') ? v : null);
+
+/* "sessions 1 to 9", "session 9", "sessions 2, 4 and 5": the sessions a figure is of. */
+export function sessionsText(sessions: readonly number[]): string {
+  const s = [...new Set(sessions)].sort((a, b) => a - b);
+  if (!s.length) return 'no session';
+  if (s.length === 1) return `session ${s[0]}`;
+  if (s[s.length - 1] - s[0] === s.length - 1) return `sessions ${s[0]} to ${s[s.length - 1]}`;
+  return `sessions ${s.slice(0, -1).join(', ')} and ${s[s.length - 1]}`;
+}
+
+export type QuestionsModel = { rows: AskedQuestion[]; starred: number; unstarred: number; sessions: number[] };
+
+/* A member's questions, newest first, from the seat's questions documents
+   (either may be absent). null when none of them is a document of this member. */
+export function questionsModel(docs: readonly { doc: unknown; kind: string }[], mpsno: number): QuestionsModel | null {
+  const rows: AskedQuestion[] = [];
+  const sessions: number[] = [];
+  let read = 0;
+  for (const { doc, kind } of docs) {
+    const data = dataOf(doc, kind);
+    const of = data ? wholes(data.sessions) : null;
+    if (!data || data.mpsno !== mpsno || !of || !Array.isArray(data.questions)) continue;
+    const found = data.questions.filter((q): q is Record<string, unknown> => isObject(q) && isWhole(q.session) && isWhole(q.number)
+      && typeof q.date === 'string' && typeof q.type === 'string' && typeof q.subject === 'string' && typeof q.ministry === 'string');
+    if (found.length !== data.questions.length) continue;       // never part of a document
+    read++;
+    sessions.push(...of);
+    rows.push(...found.map(q => ({
+      session: q.session as number, date: q.date as string, type: q.type as string, number: q.number as number,
+      subject: (q.subject as string).trim(), ministry: (q.ministry as string).trim(), pdf: officialLink(q.pdf),
+    })));
+  }
+  if (!read) return null;
+  rows.sort((a, b) => b.date.localeCompare(a.date) || a.type.localeCompare(b.type) || a.number - b.number);
+  const starred = rows.filter(q => q.type === 'STARRED').length;
+  return { rows, starred, unstarred: rows.length - starred, sessions: [...new Set(sessions)].sort((a, b) => a - b) };
+}
+
+export type AttendanceModel = {
+  signed: number;        // sitting dates the member signed the register on (S, S*, S#)
+  days: number;          // sitting dates the register asked the member to sign on
+  notRequired: number;   // sitting dates marked "not required" (NR), which are in neither
+  pct: number;
+  good: boolean;
+  pending: number;       // sitting dates whose register is not out yet
+  sessions: number[];
+};
+const SIGNED = ['S', 'S*', 'S#'];
+
+/* A member's attendance from the two register documents (either may be absent).
+   null when neither has a row for the member. */
+export function attendanceModel(docs: readonly { doc: unknown; kind: string }[], mpsno: number): AttendanceModel | null {
+  let signed = 0, days = 0, notRequired = 0, pending = 0, read = 0;
+  const sessions: number[] = [];
+  for (const { doc, kind } of docs) {
+    const data = dataOf(doc, kind);
+    if (!data || !Array.isArray(data.marks) || !isObject(data.members) || !Array.isArray(data.sessions)) continue;
+    const marks = data.marks as unknown[];
+    const row = Object.hasOwn(data.members, String(mpsno)) ? data.members[String(mpsno)] : null;
+    if (typeof row !== 'string') continue;
+    read++;
+    for (const ch of row) {
+      const mark = ch === '-' ? null : marks[Number(ch)];
+      if (typeof mark !== 'string') continue;      // no row for the member on that date
+      if (mark === 'NR') notRequired++;
+      else { days++; if (SIGNED.includes(mark)) signed++; }
+    }
+    pending += Array.isArray(data.pending) ? data.pending.length : 0;
+    sessions.push(...data.sessions.flatMap(x => (isObject(x) && isWhole(x.number) && Array.isArray(x.dates) && x.dates.length ? [x.number] : [])));
+  }
+  if (!read) return null;
+  const pct = days ? 100 * signed / days : 0;
+  return { signed, days, notRequired, pct, good: pct >= GOOD_ATTENDANCE, pending, sessions: [...new Set(sessions)].sort((a, b) => a - b) };
+}
+
+/* What the page says of a member's attendance, counted from the registers. */
+export function attendanceLine(a: AttendanceModel): string {
+  const days = (n: number): string => countOf(n, 'sitting day');
+  if (!a.days) return a.notRequired ? `Not required to sign the register on any of ${days(a.notRequired)}` : 'No register with this member in it yet';
+  return `Signed the register on ${a.signed} of ${days(a.days)}` + (a.notRequired ? ` · not required on ${a.notRequired} more` : '');
+}
+
+export type BillsModel = { rows: MemberBill[]; statusLine: string };
+
+/* The private members' bills attributed to a member, newest first, and their
+   statuses counted. null when the document is not a bills document. */
+export function billsModel(doc: unknown, mpsno: number): BillsModel | null {
+  const data = dataOf(doc, 'bills');
+  if (!data || !Array.isArray(data.bills)) return null;
+  const all = data.bills.filter((b): b is Record<string, unknown> => isObject(b) && typeof b.number === 'string' && isWhole(b.year) && typeof b.title === 'string');
+  if (all.length !== data.bills.length) return null;
+  const rows = all.filter(b => b.mpsno === mpsno).map(b => ({
+    number: b.number as string, year: b.year as number, title: b.title as string,
+    introduced: textOrNull(b.introduced), status: textOrNull(b.status), text: officialLink(b.text),
+  })).sort((a, b) => (b.introduced ?? '').localeCompare(a.introduced ?? '') || b.year - a.year || Number(b.number) - Number(a.number));
+  const counts = new Map<string, number>();
+  for (const b of rows) counts.set(b.status ?? '', (counts.get(b.status ?? '') ?? 0) + 1);
+  const statusLine = [...counts].sort((a, b) => b[1] - a[1] || Number(!a[0]) - Number(!b[0]) || a[0].localeCompare(b[0]))
+    .map(([status, n]) => (status ? `${n} ${status.toLowerCase()}` : `${n} with no status given`)).join(' · ');
+  return { rows, statusLine };
+}
+
+export const billsHeading = (n: number): string => `Private members’ bills introduced: ${n}`;
+
+/* ── which record a page shows ────────────────────────────────────────── *
+ * The build has a record collected by hand for a few seats. With a roster that
+ * file is the sitting member's only when it has the same member number; another
+ * member's is not shown as this one's. A seat with such a file shows the
+ * published record only once that record is whole (the member's questions and
+ * attendance, of the latest session and of the earlier ones), so that no page
+ * loses figures it showed before there was a Harvester: until then, and where
+ * the Harvester has published nothing (the live site, until the job is
+ * promoted), it shows the file. Any other seat shows the published record when
+ * at least one of its three sections can be drawn. With neither: the seat has no
+ * sitting member; or the manifest names documents for it and none could be
+ * read ("not available right now"); or nothing has been added for it. */
+export type RecordShown = 'published' | 'committed' | 'vacant' | 'unavailable' | 'missing';
+export function recordShown(input: {
+  used: number;                        // the published documents a section was drawn from
+  whole: boolean;                      // whether the member's questions and attendance were drawn, open and past
+  named: boolean;                      // whether the manifest names any record document for the seat
+  committed: ParliamentDoc | null;     // the file of the build, when there is one
+  holder: SeatHolder | null;           // the roster's entry for the seat; null without a roster
+}): RecordShown {
+  const { used, whole, named, committed, holder } = input;
+  const sitting = holder ? holder.sitting : null;
+  const own = !!committed && (!holder || (sitting !== null && String(committed.mpsno ?? '') === String(sitting.mpsno)));
+  if (used > 0 && (whole || !own)) return 'published';
+  if (own) return 'committed';
+  if (holder && !sitting) return 'vacant';
+  return named ? 'unavailable' : 'missing';
+}
+
+/* The record collected by hand (parliament/{S}/{c}.json), as the page showed it
+   before there was a published one. */
 export function recordModel(par: ParliamentDoc) {
   const att = par.attendance ?? {};
   const attPct = att.totalDays ? 100 * (att.signedDays ?? 0) / att.totalDays : 0;
@@ -479,13 +661,17 @@ export function recordModel(par: ParliamentDoc) {
   };
 }
 
+
 export const QUESTION_FILTERS = ['All', 'Starred', 'Unstarred'] as const;
 export type QuestionFilter = typeof QUESTION_FILTERS[number];
 export const filterQuestions = <T extends { type?: string }>(qs: readonly T[], filter: QuestionFilter): T[] =>
   filter === 'All' ? [...qs] : qs.filter(q => q.type === filter.toUpperCase());
 
-/* "12.08.2026" → "12 Aug 2026"; anything else unchanged. */
-export function fmtDate(s: string | undefined): string {
+/* "2026-08-12" (a published document's date) and "12.08.2026" (the file
+   collected by hand) → "12 Aug 2026"; anything else unchanged. */
+export function fmtDate(s: string | null | undefined): string {
+  const iso = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) return MONTHS[+iso[2] - 1] ? `${+iso[3]} ${MONTHS[+iso[2] - 1]} ${iso[1]}` : (s ?? '');
   const m = String(s || '').match(/(\d{2})\.(\d{2})\.(\d{4})/);
   return m ? `${+m[1]} ${MONTHS[+m[2] - 1]} ${m[3]}` : (s ?? '');
 }
@@ -504,6 +690,7 @@ export function answerOf(rt: string | undefined): { label: string; body: string 
   if (!r.body || r.body.length <= 40) return null;
   return { label: r.who ? 'Answer · ' + titleCase(r.who) : 'Answer', body: r.body };
 }
+
 
 /* ── assembly seats ───────────────────────────────────────────────────── *
  * null when the state's assembly geometry is not mapped; otherwise the seats

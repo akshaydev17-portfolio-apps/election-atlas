@@ -1,9 +1,10 @@
 name: Harvest Parliament (pre-prod)
 
-# The Parliament-record Harvester's daily check, for PRE-PROD ONLY: who sits for
-# each Lok Sabha seat today, read from sansad.in and published to the pre-prod
-# bucket, where the pre-prod MP pages read it. docs/adr/0011 says why it is
-# built this way.
+# The Parliament-record Harvester, for PRE-PROD ONLY: who sits for each Lok
+# Sabha seat today, and each sitting member's questions, attendance and private
+# members' bills, read from sansad.in and published to the pre-prod bucket,
+# where the pre-prod MP pages read them. docs/adr/0011 says why it is built
+# this way, and docs/adr/0012 what it asks for on which day.
 #
 # There is no live instance, and two locks keep this one to pre-prod:
 #
@@ -29,7 +30,11 @@ name: Harvest Parliament (pre-prod)
 # Started by its schedule, daily at 21:17 UTC (02:47 in India), and by hand:
 #
 #   gh workflow run harvest-parliament.yml --ref main
+#   gh workflow run harvest-parliament.yml --ref main -f full=true
 #   gh workflow run harvest-parliament.yml --ref main -f rollback_to=20261230T212000Z
+#
+# `full=true` asks for every register and every member's whole list of
+# questions, whatever the day: what refills a bucket that was emptied.
 #
 # A schedule runs the file on main, at main's newest commit. Every job refuses
 # any other branch.
@@ -39,28 +44,47 @@ name: Harvest Parliament (pre-prod)
 #   ready     The key, before anything is asked of anybody: `harvest/publish.py
 #             --check` passes the guard, finds the secrets and reads the
 #             bucket's manifest with them once. A secret that is missing, or a
-#             key the bucket refuses, ends the run here.
+#             key the bucket refuses, ends the run here. It hands the manifest
+#             it read to the next job as an artifact: what is published already
+#             decides what is asked of sansad.in, and the next job has no key
+#             to read it with. The manifest is public: the pages read it.
 #   harvest   No secret, no GitHub environment, a token that can read this
-#             repository. harvest/parliament.py makes TWO requests to sansad.in
-#             (the session list, then the member list), one at a time and 1.5 s
+#             repository. harvest/parliament.py makes FOUR requests to sansad.in
+#             every day (the session list, the member list, the private
+#             members' bills, the question total), one at a time and 1.5 s
 #             apart, under the client string of harvest/config.json
-#             (harvest/politefetch.py). No answer, 408, 429 or 5xx is retried 3
-#             times, 30, 60 and 120 s apart or later if the host asks; a refusal
-#             (403, 404, any other status) is not retried. It builds the `seats`,
-#             `sessions` and `roster` documents, passes each through the
-#             provenance gate (harvest/validate.py) and hands them on as an
-#             artifact. When only `sessions` cannot be built, the other two are
-#             still handed on, and the publish job fails after publishing them.
-#             A member's row on sansad.in also holds an address,
+#             (harvest/politefetch.py). On a day Parliament sits, and for 3
+#             days after a session, it also asks for the register of each
+#             sitting date of the latest session and for each sitting member's
+#             questions of that session: about 550 requests more, in about half
+#             an hour. On every 28th day of the calendar, when a session
+#             number is new, when the bucket is empty and with `full=true`, it
+#             asks for every register and every member's whole list: about
+#             700 requests, in about an hour. No answer, 408, 429 or 5xx is
+#             retried 3 times, 30, 60 and 120 s apart or later if the host
+#             asks; a refusal (403, 404, any other status) is not retried, and
+#             after five requests in a row that failed nothing more is sent. It
+#             builds the `seats`, `sessions`, `roster`, `bills` and
+#             `question-total` documents, an `attendance` document for the
+#             latest session and one for the earlier ones, and each member's
+#             `questions`, passes each through the provenance gate
+#             (harvest/validate.py) and hands them on as an artifact. A
+#             document other than the roster's that cannot be built is left
+#             out, the rest is handed on, and the publish job fails after
+#             publishing it. A member's row on sansad.in also holds an address,
 #             telephone numbers and family details: none of that is put in a
 #             document, an artifact or the log.
 #   publish   harvest/publish.py checks the documents against their index,
 #             compares them with the bucket's manifest and writes only what
 #             changed: each changed document under a name of its own, read back
 #             and compared, then the manifest, last. Nothing new writes nothing.
-#             A roster with fewer sitting members than its floor is held back
-#             and the job fails. With `rollback_to` it fetches nothing and puts
-#             back the set a kept manifest names.
+#             A roster with fewer sitting members than its floor, or a document
+#             with fewer of something than the one published before it (a
+#             member's questions in a session, the rows of a sitting date), is
+#             held back and the job fails; more than 11 seats so held or not
+#             built, and no seat's document is published from the run. With
+#             `rollback_to` it fetches nothing and puts back the set a kept
+#             manifest names.
 #   record    Runs whatever happened. harvest/record.py writes the check record
 #             of a publish to the branch `harvest-log`, and opens, adds to or
 #             closes the one alert issue. Its token can write this repository's
@@ -105,6 +129,11 @@ on:
         required: false
         type: string
         default: ''
+      full:
+        description: 'Tick to ask for every register and every member''s whole list of questions, whatever the day (about 700 requests to sansad.in).'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -138,7 +167,7 @@ jobs:
           MP_HARVEST_R2_ACCESS_KEY_ID: ${{ secrets.MP_HARVEST_R2_ACCESS_KEY_ID }}
           MP_HARVEST_R2_SECRET_ACCESS_KEY: ${{ secrets.MP_HARVEST_R2_SECRET_ACCESS_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: python3 harvest/publish.py --instance preprod --bucket "$R2_BUCKET" --check --report "$RUNNER_TEMP/mp/ready-report.json"
+        run: python3 harvest/publish.py --instance preprod --bucket "$R2_BUCKET" --check --published "$RUNNER_TEMP/mp/published/manifest.json" --report "$RUNNER_TEMP/mp/ready-report.json"
       - name: What happened, for the record job
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
@@ -147,12 +176,20 @@ jobs:
           path: ${{ runner.temp }}/mp/ready-report.json
           if-no-files-found: ignore
           retention-days: 7
+      - name: The manifest as it is published, for the harvest job, which has no key
+        uses: actions/upload-artifact@v7
+        with:
+          name: mp-published
+          path: ${{ runner.temp }}/mp/published/manifest.json
+          if-no-files-found: error
+          retention-days: 7
 
   harvest:
     needs: ready
     if: ${{ github.ref == 'refs/heads/main' && !inputs.rollback_to }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # harvest/parliament.py ends itself after 150 minutes; a full pass takes about an hour
+    timeout-minutes: 170
     steps:
       - uses: actions/checkout@v7
         with:
@@ -160,8 +197,19 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - name: Two requests to sansad.in, and the seats, sessions and roster documents
-        run: python3 harvest/parliament.py --out "$RUNNER_TEMP/mp/documents" --report "$RUNNER_TEMP/mp/harvest-report.json"
+      - uses: actions/download-artifact@v8
+        with:
+          name: mp-published
+          path: ${{ runner.temp }}/mp/published
+      - name: The daily check of sansad.in and the passes it calls for, and the documents
+        env:
+          FULL: ${{ inputs.full }}
+        run: |
+          if [ "$FULL" = "true" ]; then
+            python3 harvest/parliament.py --out "$RUNNER_TEMP/mp/documents" --published "$RUNNER_TEMP/mp/published/manifest.json" --report "$RUNNER_TEMP/mp/harvest-report.json" --full
+          else
+            python3 harvest/parliament.py --out "$RUNNER_TEMP/mp/documents" --published "$RUNNER_TEMP/mp/published/manifest.json" --report "$RUNNER_TEMP/mp/harvest-report.json"
+          fi
       - name: What happened, for the record job
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
@@ -181,7 +229,8 @@ jobs:
     needs: [ready, harvest]
     if: ${{ always() && github.ref == 'refs/heads/main' && needs.ready.result == 'success' && (needs.harvest.result == 'success' || inputs.rollback_to) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # a first publish writes a document or two for each of 543 seats, each read back
+    timeout-minutes: 60
     # the environment's secrets and no deployment record: see the header
     environment:
       name: preprod

@@ -657,6 +657,9 @@ const ROSTER_KEY = "data/mp/v1/roster.0123456789ab.json";
 const MANIFEST_BYTES = new TextEncoder().encode(JSON.stringify({ schema: "mp/v1", documents: { roster: { key: ROSTER_KEY } } }));
 const ROSTER_BYTES = new TextEncoder().encode(JSON.stringify({ schema: "mp/v1", kind: "roster", data: { seats: {} } }));
 const published = () => ({ "data/mp/v1/manifest.json": MANIFEST_BYTES, [ROSTER_KEY]: ROSTER_BYTES });
+// the kinds harvest/mpdocs.py names: a name, a name and a part, and a seat's own document
+const KIND_KEYS = ["data/mp/v1/bills.0123456789ab.json", "data/mp/v1/question-total.0123456789ab.json", "data/mp/v1/attendance.open.0123456789ab.json",
+  "data/mp/v1/attendance.past.0123456789ab.json", "data/mp/v1/questions/S19_11.open.0123456789ab.json", "data/mp/v1/questions/U08_2.past.0123456789ab.json"];
 /** An env whose bucket records every key it is asked for. */
 function mpEnv(objects) {
   const asked = [];
@@ -702,6 +705,18 @@ test("a document is served under the name that holds its hash, and cached for a 
   assert.deepEqual(await res.json(), { schema: "mp/v1", kind: "roster", data: { seats: {} } });
 });
 
+test("a document of every kind the Harvester publishes is served: one for the house, a part of one, a seat's own", async () => {
+  const objects = { ...published(), ...Object.fromEntries(KIND_KEYS.map((key) => [key, ROSTER_BYTES])) };
+  for (const key of KIND_KEYS) {
+    const e = mpEnv(objects);
+    const res = await worker.fetch(new Request(`https://x/elections/india/${key}`), e);
+    assert.equal(res.status, 200, key);
+    assert.deepEqual(e.asked, [key]);
+    assert.equal(res.headers.get("cache-control"), "public, max-age=31536000, immutable", key);
+    assert.equal(mpKey(`/elections/india/${key}`), key);
+  }
+});
+
 test("a document the bucket does not hold is 404", async () => {
   const res = await worker.fetch(new Request(`https://x${MP}roster.ffffffffffff.json`), mpEnv(published()));
   assert.equal(res.status, 404);
@@ -728,6 +743,9 @@ test("nothing else under data/mp/ is served, and the bucket is not asked for it"
     `${MP}notes.json`, "/elections/india/data/mp/v2/manifest.json", `${MP}roster.0123456789ab.txt`,
     `${MP}roster.0123456789AB.json`, `${MP}roster.0123456789abc.json`, `${MP}.0123456789ab.json`,
     `${MP}`, "/elections/india/data/mp/", `${MP}manifest.json/`, `${MP}v1/manifest.json`,
+    `${MP}questions/s19_11.open.0123456789ab.json`, `${MP}questions/S19_11/open.0123456789ab.json`, `${MP}questions/S19_11.0123456789ab.json/x`,
+    `${MP}a/b/S19_11.open.0123456789ab.json`, `${MP}attendance.open.past.0123456789ab.json`,
+    `${MP}attendance.OPEN.0123456789ab.json`, `${MP}questions/S19_11.open.0123456789ab.json.txt`,
     `${MP}%2e%2e/state-legislation/IN-AP/bills/documents/f6d43f9459-bills.pdf`,
     `${MP}..%2Fstate-legislation%2FIN-AP%2Fbills%2Fdocuments%2Ff6d43f9459-bills.pdf`,
     `${MP}manifest%2Ejson`,

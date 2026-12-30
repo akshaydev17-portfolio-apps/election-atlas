@@ -32,6 +32,13 @@
 // which the Worker then serves (backend/src/mpdocs.js). Those seven pages must
 // name the roster's sitting member and party, or say the seat has none; every
 // other seat's page, which the roster has no entry for, must be as it was.
+// The Parliament record is published beside it (RECORD below, the documents of
+// harvest/parliament.py with made-up figures): Wayanad's page must show its
+// member's attendance, bills and questions from them, a seat whose documents are
+// missing or another member's must say that section is not available right now,
+// and a seat with no roster entry must say the record has not been added. The two
+// seats with a record collected by hand show it where nothing is published for
+// them (Bathinda), and the published one in its place where it is (Gorakhpur).
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -49,12 +56,14 @@ const CHROME = process.env.CHROME_PATH
   ?? ['/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync);
 
 /* ── the roster these tests publish ───────────────────────────────────────
-   Seven seats of the map, by the map's ids, with made-up members: a seat whose
+   Eight seats of the map, by the map's ids, with made-up members: a seat whose
    member died (Shillong), one with two former members and nobody sitting
    (Srinagar), one filled at a by-election (Wayanad, under a party the atlas has
    an entry for), one the 2024 data holds no result for (Surat, under a party it
    has no entry for), one whose party the list leaves blank (Nanded), one whose party
-   has only a short name (Tamluk) and one more (Nagaon). No real member's row is here. */
+   has only a short name (Tamluk), one more (Nagaon), and one the build has a
+   record collected by hand for (Gorakhpur, under that file's member number).
+   No real member's row is here. */
 const ATLAS = '/elections/india/';
 const MP_MANIFEST = `${ATLAS}data/mp/v1/manifest.json`;
 const ROSTER_KEY = 'data/mp/v1/roster.0123456789ab.json';
@@ -70,14 +79,48 @@ const ROSTER = {
     S06_24: { sitting: { mpsno: 9020, name: 'D K Member-Twenty', party: { short: 'Made Up (X)', name: 'Made Up Party (X)' } }, others: [] },
     S13_16: { sitting: { mpsno: 9040, name: 'Member Forty', party: { short: '', name: '' } }, others: [] },
     S25_30: { sitting: { mpsno: 9050, name: 'Member Fifty', party: { short: 'MUP', name: '' } }, others: [] },
+    S24_64: { sitting: { mpsno: 5144, name: 'Member Sixty', party: { short: 'BJP', name: 'Bharatiya Janata Party' } }, others: [] },
     S03_9: { sitting: { mpsno: 9030, name: 'Member Thirty', party: { short: 'BJP', name: 'Bharatiya Janata Party' } }, others: [] },
   } },
 };
-/* What the bucket holds, by key: the manifest and the roster it names. */
+/* The Parliament record these tests publish, by kind: every figure made up.
+   Wayanad's sitting member (9010) has questions in two documents, a row in both
+   registers and two of the three bills; Surat's (9020) has no questions document
+   and no row in a register; Nagaon's questions document is still the member's
+   before (9031), as on the day after a by-election. */
+const RECORD_READ = '2026-12-31T21:17:05Z';     // 1 Jan 2027 in India
+const published = (kind, data) => ({ schema: 'mp/v1', kind, provenance: 'published',
+  source: { publisher: 'sansad', url: 'https://sansad.in/api_ls/made-up', sha256: 'a'.repeat(64), fetched_at: RECORD_READ }, data });
+const asked = (session, date, type, number) => ({ session, date, type, number, subject: `Made-up subject ${number}`, ministry: 'MADE-UP AFFAIRS',
+  pdf: `https://sansad.in/getFile/loksabhaquestions/annex/made-up/${number}.pdf` });
+const bill = (number, mpsno, status) => ({ number: String(number), year: 2026, title: `The Made-Up (Amendment) Bill, 2026 (${number})`, category: 'Ordinary Bill',
+  ministry: 'MADE-UP AFFAIRS', introduced: '2026-12-24', status, text: `https://sansad.in/getFile/BillsTexts/made-up/${number}.pdf`, by: 'Somebody Shri', mpsno });
+const MARKS = ['S', 'S*', 'S#', 'NS', 'NS@', 'NR'];
+const RECORD = {
+  bills: published('bills', { loksabha: 18, bills: [bill(11, 9010, 'Pending'), bill(12, 9010, 'Removed'), bill(13, null, 'Pending')] }),
+  'attendance.open': published('attendance.open', { loksabha: 18, marks: MARKS, pending: ['2026-12-30'],
+    sessions: [{ number: 9, dates: ['2026-12-21', '2026-12-22', '2026-12-23'] }], members: { 5144: '000', 9010: '030', 9030: '555' } }),
+  'attendance.past': published('attendance.past', { loksabha: 18, marks: MARKS, pending: [],
+    sessions: [{ number: 8, dates: ['2026-08-11', '2026-08-12'] }], members: { 5144: '00', 9010: '10', 9030: '55' } }),
+  'questions/S11_4.open': published('questions/S11_4.open', { loksabha: 18, seat: 'S11_4', mpsno: 9010, sessions: [9],
+    questions: [asked(9, '2026-12-22', 'UNSTARRED', 901), asked(9, '2026-12-24', 'STARRED', 21)] }),
+  'questions/S11_4.past': published('questions/S11_4.past', { loksabha: 18, seat: 'S11_4', mpsno: 9010, sessions: [8],
+    questions: [asked(8, '2026-08-12', 'UNSTARRED', 455)] }),
+  'questions/S24_64.open': published('questions/S24_64.open', { loksabha: 18, seat: 'S24_64', mpsno: 5144, sessions: [9],
+    questions: [asked(9, '2026-12-22', 'UNSTARRED', 601)] }),
+  'questions/S24_64.past': published('questions/S24_64.past', { loksabha: 18, seat: 'S24_64', mpsno: 5144, sessions: [8],
+    questions: [asked(8, '2026-08-12', 'STARRED', 602)] }),
+  'questions/S03_9.open': published('questions/S03_9.open', { loksabha: 18, seat: 'S03_9', mpsno: 9031, sessions: [9],
+    questions: [asked(9, '2026-12-22', 'UNSTARRED', 777)] }),
+};
+const recordKey = (kind) => `data/mp/v1/${kind}.0123456789ab.json`;
+/* What the bucket holds, by key: the manifest, and the roster and the record documents it names. */
 const PUBLISHED = {
   'data/mp/v1/manifest.json': JSON.stringify({ schema: 'mp/v1', published_at: '2026-12-30T21:20:00Z', held: {},
-    documents: { roster: { key: ROSTER_KEY, content: 'c'.repeat(64), sha256: 'd'.repeat(64), bytes: 0, fetched_at: LIST_READ } } }),
+    documents: { roster: { key: ROSTER_KEY, content: 'c'.repeat(64), sha256: 'd'.repeat(64), bytes: 0, fetched_at: LIST_READ },
+      ...Object.fromEntries(Object.keys(RECORD).map((kind) => [kind, { key: recordKey(kind), content: 'c'.repeat(64), sha256: 'd'.repeat(64), bytes: 0, fetched_at: RECORD_READ }])) } }),
   [ROSTER_KEY]: JSON.stringify(ROSTER),
+  ...Object.fromEntries(Object.entries(RECORD).map(([kind, doc]) => [recordKey(kind), JSON.stringify(doc)])),
 };
 
 /* The assembled site served as the Worker's asset layer serves it. The MP
@@ -106,7 +149,7 @@ before(async () => {
     // the same roster, in the local bucket the Worker binds as DOCS (local workerd only: no account, no token)
     const files = mkdtempSync(join(tmpdir(), 'atlas-roster-'));
     for (const [key, body] of Object.entries(PUBLISHED)) {
-      const file = join(files, key.split('/').pop());
+      const file = join(files, key.replaceAll('/', '_'));
       writeFileSync(file, body);
       putLocally(APP, 'election-atlas-docs', key, file);
     }
@@ -385,7 +428,7 @@ test('MP page: a spelling the atlas never used, a state with no seat named, and 
   }
 });
 
-test('MP page: Bathinda shows its fund and Lok Sabha record; Janjgir-Champa and Fatehgarh Sahib list their assembly seats', async () => {
+test('MP page: Bathinda shows its fund, and the Parliament record collected by hand; Janjgir-Champa and Fatehgarh Sahib list their assembly seats', async () => {
   const mp = async (path) => {
     const { page, problems } = await openPage(path, '.page[data-loaded]');
     const seen = await readMp(page);
@@ -395,9 +438,11 @@ test('MP page: Bathinda shows its fund and Lok Sabha record; Janjgir-Champa and 
   };
   const bathinda = await mp('/elections/india/mp/?s=IN-PB&c=bathinda');
   assert.deepEqual([bathinda.seat, bathinda.title, bathinda.name], ['S19_11', 'Bathinda', 'Harsimrat Kaur Badal']);
+  // no roster entry for the seat: nothing is published for it here, so the page shows the file of the build
   assert.deepEqual([bathinda.hasFund, bathinda.hasRecord], [5, 3]);
   assert.match(bathinda.fund, /eSAKSHI MPLADS portal/);
-  assert.match(bathinda.record, /Attendance · \d+ of \d+ days/i);
+  assert.match(bathinda.record, /Attendance · 107 of 156 days/i);
+  assert.match(bathinda.record, /Questions · 88/i);
   assert.equal(bathinda.assembly.length, 9);
 
   const janjgir = await mp('/elections/india/mp/?s=IN-CT&c=janjgirchampa');
@@ -452,6 +497,96 @@ test('MP page, a roster published: Wayanad names the roster\'s sitting member an
   assert.doesNotMatch(seen.result2024, /Member Ten/);
   assert.doesNotMatch(seen.name + seen.role + seen.source, /Member Nine|won the seat/i);
   assert.match(seen.caveat, LIST_CAVEAT);
+});
+
+/* ── the Parliament record: the sitting member's, from the published documents ── */
+const readRecord = (page) => page.evaluate(() => {
+  const el = (sel) => document.querySelector(sel);
+  const text = (sel) => (el(sel)?.innerText ?? '').replace(/\s+/g, ' ').trim();
+  return {
+    documents: (el('.page').getAttribute('data-record') ?? '').split(' ').filter(Boolean).sort(),
+    whole: el('#ls-body') ? text('#ls-body') : null,
+    attendance: text('#att-body'), signed: el('#att-body')?.getAttribute('data-signed') ?? null, days: el('#att-body')?.getAttribute('data-days') ?? null,
+    bills: text('#bills-body'), billCount: el('#bills-body')?.getAttribute('data-count') ?? null,
+    billRows: [...document.querySelectorAll('#bills .bill')].map((b) => b.innerText.replace(/\s+/g, ' ').trim()),
+    billLinks: [...document.querySelectorAll('#bills .bill a')].map((a) => a.getAttribute('href')),
+    questions: text('#q-body'), questionCount: el('#q-body')?.getAttribute('data-count') ?? null,
+    questionRows: [...document.querySelectorAll('#questions .q')].map((q) => q.innerText.replace(/\s+/g, ' ').trim()),
+    questionLinks: [...document.querySelectorAll('#questions .q a')].map((a) => a.getAttribute('href')),
+    caveat: text('#caveat'), headings: [...document.querySelectorAll('.page section.block h3')].map((h) => h.textContent),
+  };
+});
+const record = async (path) => {
+  const { page, problems } = await openPage(path, '.page[data-loaded="seat"]');
+  const seen = await readRecord(page);
+  await page.close();
+  assert.deepEqual(problems, [], path);
+  return seen;
+};
+
+test('MP page, a record published: Wayanad shows its sitting member\'s attendance, bills and questions, each from its documents', async () => {
+  const seen = await record('/elections/india/mp/?s=IN-KL&c=wayanad');
+  assert.deepEqual(seen.documents, ['attendance.open', 'attendance.past', 'bills', 'questions/S11_4.open', 'questions/S11_4.past'].map(recordKey).sort());
+  assert.equal(seen.whole, null, 'three sections of their own, not the one that says nothing has been added');
+  assert.deepEqual(seen.headings.filter((h) => /Attendance|bills|Questions/.test(h)),
+    ['Attendance · 18th Lok Sabha', 'Private members’ bills · 18th Lok Sabha', 'Questions · 18th Lok Sabha']);
+  // S, NS, S in session 9 and S*, S in session 8: signed on 4 of 5
+  assert.deepEqual([seen.signed, seen.days], ['4', '5']);
+  assert.match(seen.attendance, /80\.0%/);
+  assert.match(seen.attendance, /Signed the register on 4 of 5 sitting days/i);
+  assert.match(seen.attendance, /sessions 8 to 9, read 1 Jan 2027/i);
+  assert.match(seen.attendance, /The register of 1 sitting day is not out yet\./i);
+  // the two bills attributed to the member, and not the one attributed to nobody; the statuses counted from the data
+  assert.equal(seen.billCount, '2');
+  assert.match(seen.bills, /Private members’ bills introduced: 2 · 1 pending · 1 removed/i);
+  assert.equal(seen.billRows.length, 2);
+  assert.match(seen.billRows.join(' | '), /No\. 12 of 2026 .*Introduced 24 Dec 2026 · Removed/i);
+  assert.deepEqual(seen.billLinks.sort(), [11, 12].map((n) => `https://sansad.in/getFile/BillsTexts/made-up/${n}.pdf`));
+  assert.match(seen.bills, /Government bills are listed by ministry on sansad\.in, not by member, so they are not shown here\./);
+  assert.doesNotMatch(seen.bills, /all pending/i);
+  // both questions documents, newest first, each linking to its official document and showing no answer text
+  assert.equal(seen.questionCount, '3');
+  assert.match(seen.questions, /Questions asked: 3 · 2 unstarred · 1 starred · sessions 8 to 9/i);
+  assert.deepEqual(seen.questionRows.map((r) => r.match(/subject (\d+)/i)?.[1]), ['21', '901', '455']);
+  assert.match(seen.questionRows[0], /Made-Up Affairs · 24 Dec 2026 · session 9 · official Q&A/i);
+  assert.deepEqual(seen.questionLinks, [21, 901, 455].map((n) => `https://sansad.in/getFile/loksabhaquestions/annex/made-up/${n}.pdf`));
+  assert.doesNotMatch(seen.questions, /See full answer|Answer ·/i);
+  assert.match(seen.caveat, /the Lok Sabha’s questions, attendance registers and bills \(sansad\.in\)/);
+});
+
+test('MP page, a record published: a section whose document is missing or another member\'s says it is not available right now; the rest stands', async () => {
+  // Surat: no questions document and no row in a register; the bills document has none of this member's
+  const surat = await record('/elections/india/mp/?s=IN-GJ&c=surat');
+  assert.deepEqual(surat.documents, [recordKey('bills')]);
+  assert.equal(surat.attendance, 'This member’s attendance is not available right now.');
+  assert.equal(surat.questions, 'This member’s questions are not available right now.');
+  assert.deepEqual([surat.billCount, surat.signed, surat.questionCount], ['0', null, null]);
+  assert.match(surat.bills, /Private members’ bills introduced: 0/i);
+  assert.match(surat.bills, /No private members’ bill in this Lok Sabha\./);
+  // Nagaon: the questions document is still the member's before: none of that member's questions is shown as the sitting member's
+  const nagaon = await record('/elections/india/mp/?s=IN-AS&c=nagaon');
+  assert.equal(nagaon.questions, 'This member’s questions are not available right now.');
+  assert.doesNotMatch(nagaon.questions, /subject 777/i);
+  // and the registers mark this member "not required" on every date
+  assert.deepEqual([nagaon.signed, nagaon.days], ['0', '0']);
+  assert.match(nagaon.attendance, /Not required to sign the register on any of 5 sitting days/i);
+  assert.doesNotMatch(nagaon.attendance, /%/);
+});
+
+test('MP page: a seat with a record collected by hand shows the published one in its place where this environment has it', async () => {
+  const seen = await record('/elections/india/mp/?s=IN-UP&c=gorakhpur');
+  assert.deepEqual(seen.documents, ['attendance.open', 'attendance.past', 'bills', 'questions/S24_64.open', 'questions/S24_64.past'].map(recordKey).sort());
+  assert.equal(seen.whole, null, 'the section of the file is gone');
+  assert.deepEqual([seen.signed, seen.days, seen.questionCount], ['5', '5', '2']);
+  assert.deepEqual(seen.questionRows.map((r) => r.match(/subject (\d+)/i)?.[1]), ['601', '602']);
+  assert.doesNotMatch(seen.questions, /See full answer|Answer ·/i);
+});
+
+test('MP page, a record published: a seat nobody sits for has no record, and says why', async () => {
+  const seen = await record('/elections/india/mp/?s=IN-ML&c=shillong');
+  assert.deepEqual(seen.documents, []);
+  assert.equal(seen.whole, 'This seat has no sitting member, so there is no Parliament record to show.');
+  assert.deepEqual([seen.attendance, seen.bills, seen.questions], ['', '', '']);
 });
 
 test('MP page, a roster published: Surat, which the 2024 data holds no result for, names its sitting member, with the party\'s full name and no symbol of another party', async () => {

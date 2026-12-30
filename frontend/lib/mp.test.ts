@@ -11,9 +11,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fold, notAvailable, seatFold } from './atlas.ts';
 import {
-  MPLADS_MISSING, MP_MANIFEST, RECORD_MISSING, RENAMED_SEATS, ageFrom, answerOf, asRoster, assemblySeats, caveatText, constituencyOf, filterQuestions,
-  filterWorks, findSeat, fmtDate, fundModel, noSeatText, noStateText, pageOf, parseQuery, partyCodeFor, readOn, recordModel, resolveMember,
-  rosterRef, seatHolder, seatKey, seatsHeading, splitReply, stageKey, stageLabel, stateSeats, tile, vacantLine, winnerOf,
+  GOVERNMENT_BILLS, MPLADS_MISSING, MP_MANIFEST, NO_BILLS, RECORD_MISSING, RENAMED_SEATS, ageFrom, answerOf, asRoster, assemblySeats, attendanceLine, attendanceModel,
+  billsHeading, billsModel, caveatText, constituencyOf, dataOf, docRef, filterQuestions, filterWorks, findSeat, fmtDate, fundModel, noSeatText,
+  noStateText, pageOf, parseQuery, partyCodeFor, questionsModel, readOn, recordKinds, recordModel, recordShown, resolveMember, rosterRef, seatHolder, seatKey, seatsHeading,
+  sectionUnavailable, sessionsText, splitReply, stageKey, stageLabel, stateSeats, tile, vacantLine, winnerOf,
   type AcTopo, type DetailDoc, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcTopo, type SeatHolder,
 } from './mp.ts';
 import { readData } from './testData.ts';
@@ -32,7 +33,7 @@ const regions = readData<RegionsDoc>('regions.json').regions;
 const pcsOf = (state: string) => readData<PcTopo>(`geo/ls/${state}.json`);
 const acStates = Object.keys(readData<{ checked: Record<string, unknown> }>('geo/ac/coverage.json').checked);
 
-function memberFor(S: string, C: string, par: ParliamentDoc | null, pcs: PcTopo, results: DetailDoc | null = detail) {
+function memberFor(S: string, C: string, pcs: PcTopo, results: DetailDoc | null = detail, par: ParliamentDoc | null = null) {
   const seat = findSeat(pcs, S, C);
   assert.ok(seat, `${S} ${C}`);
   return resolveMember({
@@ -192,7 +193,7 @@ test('every address the fund directories gave a seat still opens that seat', () 
 });
 
 test('with the Sansad record the page names the sitting member and their age', () => {
-  const m = memberFor('IN-UP', 'gorakhpur', gorakhpurPar, upPcs);
+  const m = memberFor('IN-UP', 'gorakhpur', upPcs, detail, gorakhpurPar);
   assert.equal(m.evidence, 'record');
   assert.equal(m.displayName, 'Ravindra Shukla Alias Ravi Kishan');
   assert.equal(m.roleLine, 'MP · Lok Sabha · Age 57');
@@ -201,8 +202,9 @@ test('with the Sansad record the page names the sitting member and their age', (
   assert.equal(m.stateName, 'Uttar Pradesh');
 });
 
-test('without the record the page says who won the seat at the 2024 general election', () => {
-  const m = memberFor('IN-UP', 'aligarh', null, upPcs);
+test('without a roster the page says who won the seat at the 2024 general election', () => {
+  const m = memberFor('IN-UP', 'aligarh', upPcs);
+  assert.equal(m.stateName, 'Uttar Pradesh');
   assert.equal(m.evidence, 'winner');
   assert.equal(m.roleLine, 'Won the seat · 2024 general election');
   assert.ok(m.name);
@@ -216,10 +218,11 @@ test('the seat is named by its Lok Sabha record, else by the map; never by the a
   const seat = findSeat(upPcs, 'IN-UP', 'gorakhpur')!;
   assert.equal(constituencyOf(null, seat), 'Gorakhpur');
   assert.equal(constituencyOf({ profile: { constituency: 'Gorakhpur (as recorded)' } }, seat), 'Gorakhpur (as recorded)');
+  assert.equal(memberFor('IN-UP', 'gorakhpur', upPcs).constituency, 'Gorakhpur');
 });
 
-test('with neither record nor result the page names nobody and says the result is not available yet', () => {
-  const m = memberFor('IN-UP', 'aligarh', null, upPcs, null);
+test('with neither roster nor result the page names nobody and says the result is not available yet', () => {
+  const m = memberFor('IN-UP', 'aligarh', upPcs, null);
   assert.equal(m.evidence, 'none');
   assert.equal(m.name, '');
   assert.equal(m.party, '');
@@ -244,7 +247,7 @@ const rosterOf = (seats: Record<string, unknown>) => ({
 });
 const GORAKHPUR = 'S24_64';
 const sits = (name: string, short: string, party: string, mpsno = 9001): SeatHolder => ({ sitting: { mpsno, name, party: { short, name: party } }, others: [] });
-function rostered(S: string, C: string, holder: SeatHolder | null, par: ParliamentDoc | null = null, results: DetailDoc | null = detail) {
+function rostered(S: string, C: string, holder: SeatHolder | null, results: DetailDoc | null = detail, par: ParliamentDoc | null = null) {
   const seat = findSeat(pcsOf(S), S, C);
   assert.ok(seat, `${S} ${C}`);
   return resolveMember({
@@ -339,7 +342,7 @@ test('the list\'s name is shown as it is: no case changed, no word dropped', () 
 
 test('the roster decides who is named, not the 2024 result and not the members file', () => {
   const winner = winnerOf(detail, findSeat(upPcs, 'IN-UP', 'aligarh')!.unique_id)!;
-  const before = memberFor('IN-UP', 'aligarh', null, upPcs);
+  const before = memberFor('IN-UP', 'aligarh', upPcs);
   const m = rostered('IN-UP', 'aligarh', sits('Member One', 'X', 'Party X', 9001));
   assert.notEqual(m.nameLine, before.nameLine);
   assert.notEqual(m.mpsno, before.mpsno, 'the member number is the roster\'s, not the 2024 winner\'s');
@@ -398,14 +401,14 @@ test('a party gets the atlas\'s colour and symbol only when the list\'s short na
 });
 
 test('the Sansad record\'s age is shown only for the member the record is of', () => {
-  const same = rostered('IN-UP', 'gorakhpur', sits('Member One', 'X', 'Party X', Number(gorakhpurPar.mpsno)), gorakhpurPar);
+  const same = rostered('IN-UP', 'gorakhpur', sits('Member One', 'X', 'Party X', Number(gorakhpurPar.mpsno)), detail, gorakhpurPar);
   assert.match(same.roleLine, /^MP · Lok Sabha · Age \d+$/);
   assert.equal(same.nameLine, 'Member One', 'and still the roster names them');
-  const other = rostered('IN-UP', 'gorakhpur', sits('Member One', 'X', 'Party X', 9001), gorakhpurPar);
+  const other = rostered('IN-UP', 'gorakhpur', sits('Member One', 'X', 'Party X', 9001), detail, gorakhpurPar);
   assert.equal(other.roleLine, 'Sitting member · Lok Sabha', 'another member number: the record is not this member\'s');
 });
 
-test('with no roster the page is what it was: the record, else the 2024 winner, said to be so', () => {
+test('with no roster the page names the 2024 winner, said to be so', () => {
   const seat = findSeat(upPcs, 'IN-UP', 'aligarh')!;
   const args = { par: null, seat, winner: winnerOf(detail, seat.unique_id), lsMember: members.members?.[seat.unique_id] ?? null, regionName: 'Uttar Pradesh', now: NOW };
   const before = resolveMember(args);
@@ -417,7 +420,8 @@ test('with no roster the page is what it was: the record, else the 2024 winner, 
   const named = resolveMember({ ...args, parties });
   assert.equal(named.partyLabel, parties.find(p => p.code === named.party)?.name ?? named.party);
   assert.equal(resolveMember({ ...args, parties: [] }).partyLabel, before.party);
-  assert.equal(memberFor('IN-UP', 'gorakhpur', gorakhpurPar, upPcs).evidence, 'record');
+  assert.equal(memberFor('IN-UP', 'gorakhpur', upPcs).evidence, 'winner');
+  assert.equal(memberFor('IN-UP', 'gorakhpur', upPcs, detail, gorakhpurPar).evidence, 'record');
 });
 
 test('the day a list was read is the day in India, and a time that cannot be read is no day', () => {
@@ -440,12 +444,13 @@ test('the caveat always credits the ECI for the result, then only the sources th
   const eci = 'Result: Election Commission of India statistical reports. ';
   assert.equal(caveatText(false, false),
     eci + 'Where a section says “not available yet”, that data has not been added.');
-  assert.equal(caveatText(true, true),
-    eci + 'Figures from official sources: the Lok Sabha record (sansad.in) and MPLADS (eSAKSHI portal). ' +
-    'Every question and bill links to its official document. Where a section says “not available yet”, that data has not been added.');
+  assert.equal(caveatText('published', true),
+    eci + 'Figures from official sources: the Lok Sabha’s questions, attendance registers and bills (sansad.in) and MPLADS (eSAKSHI portal). ' +
+    'Every question and bill links to its official document on sansad.in. Where a section says “not available yet”, that data has not been added.');
   assert.equal(caveatText(false, true),
     eci + 'Figures from official sources: MPLADS (eSAKSHI portal). Where a section says “not available yet”, that data has not been added.');
-  assert.match(caveatText(true, false), /^Result: Election Commission of India statistical reports\. Figures from official sources: the Lok Sabha record \(sansad\.in\)\. Every question and bill/);
+  assert.match(caveatText(true, false), /Figures from official sources: the Lok Sabha record \(sansad\.in\)\. Every question and bill links to its official document\. /);
+  assert.match(caveatText('published', false), /^Result: Election Commission of India statistical reports\. Figures from official sources: the Lok Sabha’s questions, attendance registers and bills \(sansad\.in\)\. Every question and bill/);
   // with a roster the page says whose word the member and party are
   assert.equal(caveatText(false, false, true),
     eci + 'Sitting member and party: the Lok Sabha’s member list (sansad.in). Where a section says “not available yet”, that data has not been added.');
@@ -460,8 +465,9 @@ test('a missing section says "not available yet" and carries no figure', () => {
 
 test('optional files are fetched only for the seats availability.json lists', () => {
   assert.deepEqual(avail.parliament?.['IN-UP'], ['gorakhpur']);
-  assert.ok(avail.mplads?.['IN-UP']?.includes('aligarh'));
   assert.equal(avail.parliament?.['IN-UP']?.includes('aligarh'), false);
+  assert.ok(avail.mplads?.['IN-UP']?.includes('aligarh'));
+  assert.equal(avail.mplads?.['IN-UP']?.includes('no-such-seat'), false);
 });
 
 test('MPLADS tiles: a count only when the tile has one; the crore string is last', () => {
@@ -503,6 +509,118 @@ test('works: stages, filters and paging', () => {
   assert.deepEqual(pageOf([], 3, 5), { page: 0, count: 1, rows: [] });
 });
 
+/* ── the Parliament record ────────────────────────────────────────────── *
+ * Documents in the shape harvest/parliament.py writes (tools/test_harvest_parliament.py
+ * holds the Harvester to it), with made-up members. */
+const published = (kind: string, data: unknown) => ({ schema: 'mp/v1', kind, provenance: 'published', source: {}, data });
+const question = (session: number, date: string, type: string, number: number, pdf: string | null = `https://sansad.in/getFile/q${number}.pdf`) =>
+  ({ session, date, type, number, subject: ` Subject ${number}  `, ministry: 'MADE-UP AFFAIRS', pdf });
+const KINDS = recordKinds(GORAKHPUR);
+const openDoc = published(KINDS.questionsOpen, { loksabha: 18, seat: GORAKHPUR, mpsno: 9001, sessions: [9],
+  questions: [question(9, '2026-12-22', 'UNSTARRED', 12), question(9, '2026-12-24', 'STARRED', 3)] });
+const pastDoc = published(KINDS.questionsPast, { loksabha: 18, seat: GORAKHPUR, mpsno: 9001, sessions: [7, 8],
+  questions: [question(8, '2026-08-12', 'UNSTARRED', 40, 'http://sansad.in/not-https.pdf')] });
+const both = [{ doc: openDoc, kind: KINDS.questionsOpen }, { doc: pastDoc, kind: KINDS.questionsPast }];
+
+test('a seat\'s record is read from five documents, each named by the manifest under its own kind', () => {
+  assert.deepEqual(KINDS, { bills: 'bills', attendanceOpen: 'attendance.open', attendancePast: 'attendance.past',
+    questionsOpen: 'questions/S24_64.open', questionsPast: 'questions/S24_64.past' });
+  const documents = {
+    bills: { key: 'data/mp/v1/bills.0123456789ab.json', fetched_at: '2026-12-30T21:17:05Z' },
+    'attendance.open': { key: 'data/mp/v1/attendance.open.0123456789ab.json' },
+    'questions/S24_64.open': { key: 'data/mp/v1/questions/S24_64.open.0123456789ab.json' },
+    'questions/S24_64.past': { key: 'data/mp/v1/questions/S24_65.past.0123456789ab.json' },      // another seat's document under this seat's kind
+    'attendance.past': { key: 'data/mp/v1/roster.0123456789ab.json' },                           // another kind's
+  };
+  const manifest = { schema: 'mp/v1', documents };
+  assert.deepEqual(docRef(manifest, 'bills'), { key: documents.bills.key, fetchedAt: '2026-12-30T21:17:05Z' });
+  assert.deepEqual(docRef(manifest, 'attendance.open'), { key: documents['attendance.open'].key, fetchedAt: '' });
+  assert.equal(docRef(manifest, KINDS.questionsOpen)?.key, 'data/mp/v1/questions/S24_64.open.0123456789ab.json');
+  assert.equal(docRef(manifest, KINDS.questionsPast), null);
+  assert.equal(docRef(manifest, 'attendance.past'), null);
+  assert.equal(docRef(manifest, 'toString'), null);
+  assert.equal(docRef({ schema: 'mp/v2', documents }, 'bills'), null);
+  assert.equal(dataOf(openDoc, KINDS.questionsPast), null, 'a document is read only as the kind it says it is');
+  assert.equal(dataOf({ ...openDoc, provenance: 'derived' }, KINDS.questionsOpen), null);
+});
+
+test('questions: both documents of the sitting member, newest first, counted by type', () => {
+  const q = questionsModel(both, 9001)!;
+  assert.deepEqual(q.rows.map(r => r.number), [3, 12, 40]);
+  assert.deepEqual([q.starred, q.unstarred, q.sessions], [1, 2, [7, 8, 9]]);
+  assert.equal(q.rows[0].subject, 'Subject 3');
+  assert.equal(q.rows[0].pdf, 'https://sansad.in/getFile/q3.pdf');
+  assert.equal(q.rows[2].pdf, null, 'a link that is not https to sansad.in is not given');
+  assert.equal(filterQuestions(q.rows, 'Starred').length, 1);
+  assert.equal(filterQuestions(q.rows, 'Unstarred').length, 2);
+  assert.equal(sessionsText(q.sessions), 'sessions 7 to 9');
+  assert.equal(sessionsText([9]), 'session 9');
+  assert.equal(sessionsText([2, 4, 5]), 'sessions 2, 4 and 5');
+});
+
+test('questions: one document alone is shown as what it is, and another member\'s is no record of this one', () => {
+  const open = questionsModel([both[0], { doc: null, kind: KINDS.questionsPast }], 9001)!;
+  assert.deepEqual([open.rows.length, open.sessions], [2, [9]]);
+  assert.equal(questionsModel(both, 9002), null, 'the seat changed hands and the next pass has not run');
+  assert.equal(questionsModel([], 9001), null);
+  const broken = published(KINDS.questionsOpen, { loksabha: 18, seat: GORAKHPUR, mpsno: 9001, sessions: [9], questions: [question(9, '2026-12-22', 'STARRED', 1), { number: 2 }] });
+  assert.equal(questionsModel([{ doc: broken, kind: KINDS.questionsOpen }], 9001), null, 'never part of a document');
+  const none = published(KINDS.questionsOpen, { loksabha: 18, seat: GORAKHPUR, mpsno: 9001, sessions: [9], questions: [] });
+  assert.deepEqual(questionsModel([{ doc: none, kind: KINDS.questionsOpen }], 9001), { rows: [], starred: 0, unstarred: 0, sessions: [9] });
+});
+
+const MARKS = ['S', 'S*', 'S#', 'NS', 'NS@', 'NR'];
+const registers = (kind: string, sessions: { number: number; dates: string[] }[], members: Record<string, string>, pending: string[] = []) =>
+  ({ doc: published(kind, { loksabha: 18, sessions, marks: MARKS, pending, members }), kind });
+
+test('attendance: signed days of the days the register asked for, counted from the marks', () => {
+  const open = registers('attendance.open', [{ number: 9, dates: ['2026-12-21', '2026-12-22', '2026-12-23'] }], { 9001: '034', 9002: '555', 9003: '0-0' }, ['2026-12-30']);
+  const past = registers('attendance.past', [{ number: 8, dates: ['2026-08-11', '2026-08-12'] }, { number: 7, dates: [] }], { 9001: '12', 9002: '55' });
+  const a = attendanceModel([open, past], 9001)!;
+  // S, NS, NS@ in the latest session; S*, S# in the one before: signed on 3 of 5, and "present but forgot to sign" is not a signature
+  assert.deepEqual([a.signed, a.days, a.notRequired, a.pending, a.sessions], [3, 5, 0, 1, [8, 9]]);
+  assert.equal(a.pct, 60);
+  assert.equal(a.good, false);
+  assert.equal(attendanceLine(a), 'Signed the register on 3 of 5 sitting days');
+  const minister = attendanceModel([open, past], 9002)!;
+  assert.deepEqual([minister.signed, minister.days, minister.notRequired], [0, 0, 5]);
+  assert.equal(attendanceLine(minister), 'Not required to sign the register on any of 5 sitting days');
+  const partly = attendanceModel([open], 9003)!;
+  assert.deepEqual([partly.signed, partly.days], [2, 2], 'a date with no row for the member is no day of theirs');
+  assert.equal(attendanceLine({ ...a, notRequired: 2 }), 'Signed the register on 3 of 5 sitting days · not required on 2 more');
+  assert.equal(attendanceLine({ ...a, days: 1, signed: 1 }), 'Signed the register on 1 of 1 sitting day');
+  assert.equal(attendanceModel([open, past], 9009), null, 'a member neither register has');
+  assert.equal(attendanceModel([{ doc: null, kind: 'attendance.open' }], 9001), null);
+  assert.equal(attendanceModel([{ doc: open.doc, kind: 'attendance.past' }], 9001), null);
+});
+
+test('bills: the private members\' bills attributed to the member, with their statuses counted from the data', () => {
+  const bill = (number: string, mpsno: number | null, status: string | null, introduced: string | null = '2026-12-24') =>
+    ({ number, year: 2026, title: `The Made-Up Bill (${number})`, category: 'Ordinary Bill', ministry: 'X', introduced, status,
+      text: `https://sansad.in/getFile/${number}.pdf`, by: 'Member One Shri', mpsno });
+  const doc = published('bills', { loksabha: 18, bills: [bill('1', 9001, 'Pending'), bill('2', 9002, 'Pending'), bill('3', 9001, 'Removed', '2026-08-01'),
+    bill('4', 9001, null), bill('5', null, 'Pending'), bill('6', 9001, 'Pending')] });
+  const b = billsModel(doc, 9001)!;
+  assert.deepEqual(b.rows.map(r => r.number), ['6', '4', '1', '3']);
+  assert.equal(b.statusLine, '2 pending · 1 removed · 1 with no status given');
+  assert.equal(billsHeading(b.rows.length), 'Private members’ bills introduced: 4');
+  assert.deepEqual(billsModel(doc, 9003), { rows: [], statusLine: '' }, 'a member with none: the page says so');
+  assert.equal(NO_BILLS, 'No private members’ bill in this Lok Sabha.');
+  assert.equal(GOVERNMENT_BILLS, 'Government bills are listed by ministry on sansad.in, not by member, so they are not shown here.');
+  assert.equal(billsModel(null, 9001), null);
+  assert.equal(billsModel(published('bills', { bills: [{ number: 7 }] }), 9001), null);
+  assert.equal(sectionUnavailable('questions are'), 'This member’s questions are not available right now.');
+});
+
+test('a date reads as a day, month and year; the letterhead is split off the answer of the record collected by hand', () => {
+  assert.equal(fmtDate('2026-08-12'), '12 Aug 2026');
+  assert.equal(fmtDate('12.08.2026'), '12 Aug 2026');
+  assert.equal(fmtDate(null), '');
+  assert.deepEqual(splitReply('MINISTER OF COAL\n(SHRI X)\n(a) Yes.\n(b) No.'), { who: 'MINISTER OF COAL (SHRI X)', body: '(a) Yes.\n(b) No.' });
+  assert.equal(answerOf('MINISTER\n(SHRI X)\nShort.'), null);
+  assert.equal(answerOf('MINISTER OF COAL\n(SHRI X)\n' + 'a'.repeat(50))?.label, 'Answer · Minister Of Coal (Shri X)');
+});
+
 test('the Lok Sabha record: attendance, question counts and filters', () => {
   const r = recordModel(gorakhpurPar);
   assert.equal(r.attPct.toFixed(1), '69.2');
@@ -513,12 +631,34 @@ test('the Lok Sabha record: attendance, question counts and filters', () => {
   assert.equal(recordModel({}).attPct, 0);
 });
 
-test('a question date reads as a day, month and year; the letterhead is split off the answer', () => {
-  assert.equal(fmtDate('12.08.2026'), '12 Aug 2026');
-  assert.equal(fmtDate('2026-08-12'), '2026-08-12');
-  assert.deepEqual(splitReply('MINISTER OF COAL\n(SHRI X)\n(a) Yes.\n(b) No.'), { who: 'MINISTER OF COAL (SHRI X)', body: '(a) Yes.\n(b) No.' });
-  assert.equal(answerOf('MINISTER\n(SHRI X)\nShort.'), null);
-  assert.equal(answerOf('MINISTER OF COAL\n(SHRI X)\n' + 'a'.repeat(50))?.label, 'Answer · Minister Of Coal (Shri X)');
+/* ── which record a page shows ────────────────────────────────────────── */
+const sitsAs = (mpsno: number) => sits('Member One', 'X', 'Party X', mpsno);
+const which = (over: Partial<Parameters<typeof recordShown>[0]>) =>
+  recordShown({ used: 0, whole: false, named: false, committed: null, holder: null, ...over });
+const own = Number(gorakhpurPar.mpsno);
+
+test('where nothing is published for the seat, the page shows the record collected by hand, for the member it is of', () => {
+  assert.equal(which({ committed: gorakhpurPar }), 'committed', 'no manifest: the live site');
+  assert.equal(which({ committed: gorakhpurPar, holder: sitsAs(own) }), 'committed', 'a roster, and no record documents');
+  assert.equal(which({ committed: gorakhpurPar, holder: sitsAs(own), named: true }), 'committed', 'documents named and none readable');
+  assert.equal(which({ committed: gorakhpurPar, holder: sitsAs(9001) }), 'missing', 'another member sits now');
+  assert.equal(which({ committed: gorakhpurPar, holder: { sitting: null, others: [] } }), 'vacant');
+});
+
+test('where the record is published and there is no file, the page shows what can be drawn of it', () => {
+  assert.equal(which({ used: 1, named: true, holder: sitsAs(9001) }), 'published');
+  assert.equal(which({ used: 5, whole: true, named: true, holder: sitsAs(9001) }), 'published');
+  assert.equal(which({ named: true, holder: sitsAs(9001) }), 'unavailable');
+  assert.equal(which({ holder: sitsAs(9001) }), 'missing');
+  assert.equal(which({ holder: { sitting: null, others: [] } }), 'vacant');
+});
+
+test('the switch: a seat with a file shows the published record once it is whole, and not before', () => {
+  const seat = { committed: gorakhpurPar, holder: sitsAs(own), named: true };
+  assert.equal(which(seat), 'committed');
+  assert.equal(which({ ...seat, used: 1 }), 'committed', 'the bills alone would take the attendance and questions off the page');
+  assert.equal(which({ ...seat, used: 5, whole: true }), 'published');
+  assert.equal(which({ ...seat, holder: sitsAs(9001), used: 1 }), 'published', 'the file is not this member\'s');
 });
 
 test('assembly seats: the ones under this constituency, in seat order; unmapped is not "none"', () => {
