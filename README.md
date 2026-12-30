@@ -23,7 +23,7 @@ at build time as WebP (`frontend/landing/`). The page self-hosts one Newsreader 
 covers Latin Extended-A, so an accented name never pulls a second font file.
 
 The shared site theme comes from site-shell (`akshaydev17-portfolio-apps/site-themes`, `shell/`). The Worker binds
-it as `SHELL` and passes each of the six pages' HTML (the four atlas pages, the country list and the [release notes](#feature-switches-and-the-release-notes))
+it as `SHELL` and passes each of five pages' HTML (the four atlas pages and the country list)
 through its `compose()`, which adds the theme's boot script and tokens right after
 `<meta charset>`, and fills the `<site-slot name="site-path">` at the top of each page's masthead
 (`frontend/components/SitePath.tsx`, and the country list's header) with the site path: the row of
@@ -54,7 +54,7 @@ history, no bill PDFs and no stored portraits. `CONTEXT.md` defines the terms us
 |---|---|
 | `frontend/` | the pages: Next.js 15 + React 19 + TypeScript, a static export with basePath `/elections/india` (national, `state/`, `mp/`, `mla/`), built the way the other apps on the site build theirs |
 | `frontend/sweep/` | the MP page sweep: every state page and every seat link of a deployment, opened in a browser; the plain client that asks the host for that browser; and the gate probe: whether that client reaches a host's sign-in gate, asked with no token (below, "The MP page sweep") |
-| `frontend/landing/` | the `/elections` country list: its renderer, card pictures, outlines (`outlines.json`, keyed by ISO code), search aliases and font; and the release-notes page as built, with no notes in it; `backend/build_site.py --db` runs it over the countries `backend/d1/countries.py` derives from D1 |
+| `frontend/landing/` | the `/elections` country list: its renderer, card pictures, outlines (`outlines.json`, keyed by ISO code), search aliases and font; `backend/build_site.py --db` runs it over the countries `backend/d1/countries.py` derives from D1 |
 | `data/` | data the pages read that is not in D1: geometry, regions, parties, MPLADS, Sansad records, member directory, bill indexes, `manifest.json`, `availability.json` |
 | `countries/IN/` | everything India-specific: `sources.json` (the publisher registry and each election's source and cross-check), `harvest/` (the harvesters, `countries/IN/harvest/README.md`), `inputs/` (import inputs) and `tests/` |
 | `harvest/` | country-neutral harvest code: fetch-and-hash plumbing, the registry reader and the per-record gate `harvest/validate.py`; `topology.py`, which builds the assembly maps from a publisher's polygons; `politefetch.py`, the requests of the scheduled Harvesters (one at a time per host, 1.5 s apart, a request retried 3 times when it got no complete answer or 408, 429 or 5xx, which can pass, and not when the host refused it, as with 403 or 404, so as not to press a host that said no; a host left alone after five failed requests in a row, under the one client string of `config.json`); `probe.py`, which asks sansad.in and the MPLADS portal twelve things and says whether each answered as expected, had nothing published yet or failed; and the Parliament-record Harvester: `parliament.py` (the daily check), `seatmatch.py`, `mpdocs.py`, `publish.py` and `record.py` (below, "The MP documents") |
@@ -718,16 +718,19 @@ shown. What the atlas's jobs do get is under [Releases](#releases): the gate and
 one more thing, and have two more reasons to refuse.
 
 **The release-notes page** is public, like the rest of the atlas, and sits under the atlas's own
-path: no route was added. The page is built with the line "No release notes yet."
-(`frontend/landing/release-notes.mjs`). For each request the Worker asks the provider for the
-notes and writes them into the page in place of that line (`backend/src/release-notes.js`),
-then passes the page through site-shell like the others. The blocks, their order and their
+path: no route was added. No file of it is built, and the atlas has no markup or style for it:
+for each request the Worker asks the provider for the notes and hands them to site-shell's
+`releaseNotes()` (`backend/src/release-notes.js`), which draws the whole page, the same for every
+app (the site-themes README, "Release notes"). A change to how it looks is made there and needs
+no change here. The atlas passes no `live`, so no version is marked "Live". When site-shell is
+unbound, has no such method or throws, the Worker answers a bare list of the headings and lines,
+with no style. The address without its slash, and `/index.html`, redirect to the page. The blocks, their order and their
 headings are the tool's (`releaseNoteBlocks` in the provider file): the atlas groups nothing and
 words no heading itself, so the page reads as every other app's does. It shows only what the provider
 returns: a release's approved notes, and a feature's line only while its switch reads as on in
 that Worker. **A switch that is off appears nowhere on the page or in its data: not its name,
 not its description, not its note.** No switch is named at all, on or off. With no store, a
-store that cannot be read, or nothing recorded yet, the page is served as built. Pre-prod's page
+store that cannot be read, or nothing recorded yet, the page says there are no notes. Pre-prod's page
 shows pre-prod's notes, behind pre-prod's sign-in. `flags.json` itself is not published
 (`backend/build_site.py`).
 
@@ -756,7 +759,8 @@ deployed, and once handed switches that exist only for the test
 workerd and site-shell, with pre-prod's local store holding the document the tool wrote for
 `v1.0.0` and the lines from before versions (`fixtures/release-notes-v1.0.0.json`, made by running
 the tool's two commands against the stand-in stores of its own tests): the two blocks, their
-headings and every line as read from the screen, on a wide screen and at a phone's width; a store
+headings and every line as the page says them, on a wide screen and at a phone's width, with no
+sideways scroll (how it looks is site-shell's and tested there); a store
 with nothing recorded; and the live Worker, which shows its own store's notes and nothing of
 pre-prod's. None of them reaches Cloudflare.
 `docs/adr/0004-feature-switches-read-through-openfeature-and-a-public-release-notes-page.md`
@@ -764,7 +768,8 @@ records the first decisions and what the first pre-prod deploy showed;
 `docs/adr/0007-a-release-has-a-version-its-notes-are-drawn-as-the-tools-blocks-and-its-commit-is-tagged.md`
 records versions, the tag, the move to the tool's version 8.0.0 and what is still not shown;
 `docs/adr/0009-the-tool-moves-to-v9-0-0-before-the-first-versioned-release.md` records the move
-to 9.0.0, what it changes for the atlas and what only the real stores can show.
+to 9.0.0, what it changes for the atlas and what only the real stores can show;
+`docs/adr/0014-site-shell-draws-the-release-notes-page.md` records that site-shell draws the page.
 
 ## Workflows (GitHub Actions, environments `preprod` and `production`)
 

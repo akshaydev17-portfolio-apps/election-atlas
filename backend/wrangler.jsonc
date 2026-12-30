@@ -29,9 +29,9 @@
     // redirects (308) to /elections/india/, for the country list (/elections/,
     // which serves ?page=N's prerendered page, and /elections and
     // /elections/page/*, which it redirects to it), for the release notes
-    // (/elections/release-notes/, which it fills from the switch store), and
-    // for the four atlas pages, the list and the release notes, whose HTML it
-    // passes through site-shell for the shared theme. The pages are listed one by one so every chunk, card file,
+    // (/elections/release-notes/, which has no file: site-shell draws it from
+    // the switch store's notes), and for the four atlas pages and the list,
+    // whose HTML it passes through site-shell for the shared theme. The pages are listed one by one so every chunk, card file,
     // picture and data file stays free; a query (state/?s=IN-UP&y=2024) still
     // matches, as patterns match the path only.
     "run_worker_first": [
@@ -47,8 +47,8 @@
       "/elections%2f*",
       "/elections/",
       "/elections/page/*",
-      // The release notes: the page as built says there are none; the Worker
-      // writes this environment's notes into it (src/release-notes.js).
+      // The release notes: no file; the Worker has site-shell draw this
+      // environment's notes (src/release-notes.js).
       "/elections/release-notes/",
       "/elections/india/data/state-legislation/*",
       // The MP documents the scheduled Harvesters publish to the bucket
@@ -63,11 +63,12 @@
     ]
   },
 
-  // The shared site parts (the theme, for now): the six pages' HTML goes
-  // through site-shell's compose() (akshaydev17-portfolio-apps/site-themes, shell/).
+  // The shared site parts (akshaydev17-portfolio-apps/site-themes, shell/): five
+  // pages' HTML goes through site-shell's compose(), and its releaseNotes()
+  // draws the release-notes page.
   // site-shell must be deployed before this binding is, or this deploy fails.
-  // src/index.js fails open: if site-shell is down, the page is served exactly
-  // as built.
+  // src/index.js fails open: if site-shell is down, a page is served exactly
+  // as built, and the release notes as a bare list.
   "services": [{ "binding": "SHELL", "service": "site-shell" }],
 
   "r2_buckets": [{ "binding": "DOCS", "bucket_name": "election-atlas-docs" }],

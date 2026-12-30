@@ -30,7 +30,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { DIST, PREPROD, SHELL, putLocally, siteThemes, startSession, versionConfig } from './session.mjs';
+import { BEFORE_NOTES_WORKER, DIST, PREPROD, SHELL, putLocally, siteThemes, startSession, versionConfig } from './session.mjs';
 
 const BEFORE = '04543f3a00000000000000000000000000000000';
 const AFTER = '61dfef9b00000000000000000000000000000000';
@@ -53,17 +53,17 @@ let started = [];
 before(async () => {
   assert.ok(siteThemes, 'set SITE_THEMES_DIR to a checkout of akshaydev17-portfolio-apps/site-themes');
   assert.ok(existsSync(SHELL), `no site-shell config at ${SHELL}`);
-  assert.ok(existsSync(join(DIST, 'elections/release-notes/index.html')), 'no assembled site: run `npm run build` and backend/build_site.py first');
+  assert.ok(existsSync(join(DIST, 'elections/index.html')), 'no assembled site: run `npm run build` and backend/build_site.py first');
 
   // The site the version before served: this one without the page, and without the link to it.
   const site = join(scratch, 'site-before');
   cpSync(DIST, site, { recursive: true });
-  rmSync(join(site, 'elections/release-notes'), { recursive: true });
   const list = readFileSync(join(site, 'elections/index.html'), 'utf8');
   assert.ok(list.includes(NOTES_LINK), 'the country list links the release notes');
   writeFileSync(join(site, 'elections/index.html'), list.replaceAll(NOTES_LINK, ''));
 
   const configBefore = versionConfig('before', BEFORE, (config) => {
+    config.main = BEFORE_NOTES_WORKER;
     config.assets.directory = site;
     config.assets.run_worker_first = config.assets.run_worker_first.filter((rule) => rule !== NOTES);
   });
@@ -143,6 +143,7 @@ test('each version names its own commit in every answer of the Worker\'s: throug
   const served = await fetch(`${now.origin}${NOTES}`);
   assert.deepEqual([served.status, served.headers.get(COMMIT)], [200, AFTER]);
   assert.match(await served.text(), /<p class="none" data-release-notes>No release notes yet\.<\/p>/);
+  assert.match(served.headers.get('x-site-shell') ?? '', /; app=atlas$/);
   // A file the Worker only passes on from the assets (the bill index, under the PDFs' prefix) is named, and not a byte of it changes.
   const index = 'data/state-legislation/IN-KA/bills/index.json';
   const passed = await fetch(`${now.origin}${ROOT}${index}`);
@@ -194,6 +195,7 @@ test('a deploy that never arrives: the check fails within its wait, names the co
 test('the new version itself without the page: its own 404 is the answer, asked once, and the check fails at once', async (t) => {
   // Every request reaches the new version but the page's, which reaches a Worker tagged as the new version with the old site.
   const broken = await startSession([versionConfig('broken', AFTER, (config) => {
+    config.main = BEFORE_NOTES_WORKER;
     config.assets.directory = join(scratch, 'site-before');
   }), SHELL], PREPROD);
   t.after(broken.stop);

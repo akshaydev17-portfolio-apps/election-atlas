@@ -22,6 +22,8 @@ export const APP = join(backend, 'wrangler.jsonc');
 export const THROWING_SHELL = join(here, 'throwing-shell.jsonc');
 /** Test only: the atlas Worker with a switch declaration of the test's own (fixtures/flags-proof.js). */
 const PROOF_WORKER = join(here, 'fixtures/flags-proof.js');
+/** Test only: the atlas Worker without its release-notes page (rollout.test.mjs). */
+export const BEFORE_NOTES_WORKER = join(here, 'fixtures/before-notes.js');
 /** The checkout of akshaydev17-portfolio-apps/site-themes named by SITE_THEMES_DIR, if any. */
 export const siteThemes = process.env.SITE_THEMES_DIR ? resolve(process.env.SITE_THEMES_DIR) : null;
 export const SHELL = siteThemes && join(siteThemes, 'shell/wrangler.jsonc');

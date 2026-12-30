@@ -47,7 +47,7 @@ export const searchIndex = (countries, aliases = {}) =>
   countries.map((c, i) => ({ n: c.name, a: aliases[c.code] ?? [], s: c.slug, p: Math.floor(i / PAGE_SIZE) + 1 }));
 
 export const countryHref = (c) => `${ROOT}${c.slug}/`;
-/** The atlas's release notes (release-notes.mjs), linked from the foot of every page of the list. */
+/** The atlas's release notes (a page the Worker answers, backend/src/release-notes.js), linked from the foot of every page of the list. */
 export const NOTES_HREF = `${ROOT}release-notes/`;
 
 /** "Page 2 of 3 · countries 11–20 of 25, A to Z" */
