@@ -596,12 +596,16 @@ class TheCopyIsMadeOnlyWhenItIsNeeded(PreProd):
             if change:
                 change()
             held, record = self.held(), self.record()
-            done, outputs, calls = self.step(wf.DECIDE, self.runner_temp())
+            temp = self.runner_temp()
+            later_steps_env = temp / 'github-env'
+            later_steps_env.touch()
+            done, outputs, calls = self.step(wf.DECIDE, temp, GITHUB_ENV=str(later_steps_env))
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertEqual(len(done.stdout.splitlines()), 1)
             self.assertEqual(done.stderr, '')
             self.assertNoFigure(done.stdout)
             self.assertEqual(sorted(outputs), ['copy', 'reason'])
+            self.assertEqual(later_steps_env.read_text(), '', 'the live database\'s name does not outlive the step')
             self.assertEqual([words[:2] for words in calls], [['d1', 'execute']] * 3)
             self.assertEqual([words[2] for words in calls], [TWIN, TWIN, LIVE], 'the pre-prod database twice, the live one once')
             for words in calls:

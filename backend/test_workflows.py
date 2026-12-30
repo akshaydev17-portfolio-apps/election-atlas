@@ -288,15 +288,8 @@ class DatabaseNames(unittest.TestCase):
                          'one SELECT on the command line, and no --env: the database of the config\'s top level')
         self.assertTrue(reads_only('execute', args))
         self.assertNotIn(';', args[4], 'one statement')
-        # the name is read from the config's top level in this step, and is given to no other step
+        # the name is read from the config's top level in this step
         self.assertIn(['python3', 'worker_config.py', 'production'], commands(step['run']))
-        self.assertEqual(step['run'].count('LIVE_D1_DATABASE='), 1)
-        self.assertNotIn('GITHUB_ENV', step['run'], 'the name does not outlive the step')
-        self.assertNotIn('GITHUB_OUTPUT', step['run'])
-        for name in ALL:
-            for _, _, other in steps(name):
-                if other.get('name') != DECIDE:
-                    self.assertNotIn('LIVE_D1_DATABASE', json.dumps(other), other.get('name'))
 
     def test_no_step_is_handed_a_database_bucket_or_worker_name(self):
         for name in ALL:
