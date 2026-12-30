@@ -544,6 +544,26 @@ recorded on pre-prod with that switch on, for the commit live is running. No wor
 one: it is made by hand with `flags record-check` (the tool's README, "The recorded check before a
 switch goes on in live").
 
+**A command that writes a store waits until the store shows its write** (since the tool's
+`v9.0.0`; its README, "A read of the store can be behind a write"). Workers KV can answer a read
+with what a key held before its last write, for about a minute and with no limit stated. On
+2026-12-29 that cost pre-prod's release record six lines
+([the first versioned release](#the-first-versioned-release-v100)). So `flags on`, `off`,
+`release`, `before-notes`, `withdraw-note`, `rolled-back` and `record-check` each read their write
+back before they print their closing line. On a store that answers as pre-prod's did, that is
+about a minute more for each command and three at most. A command whose write the store does not
+show in that time ends with `written, but not confirmed` and exits 1, though the write was taken.
+
+**Everything that works on a store is on `v9.0.0` or later, and moves together:** the tool on the
+fleet's machine, which writes the stores, and the `uses:` lines here, whose release gate and tag
+step decide from the release records. An older version reads a store's keys alone, so it can
+still decide or write from an older answer; `backend/test_workflows.py` refuses a `uses:` line
+below `v9.0.0`. The tool's notes for an app also name two actions that write a store and wait for
+it, `flags-record-check` at the end of a pre-prod deploy job and `rollback` with `broken`. No
+workflow here uses either, so no job of the atlas's waits for a write or fails for one that is not
+shown. What the atlas's jobs do get is under [Releases](#releases): the gate and the tag step read
+one more thing, and have two more reasons to refuse.
+
 **The release-notes page** is public, like the rest of the atlas, and sits under the atlas's own
 path: no route was added. The page is built with the line "No release notes yet."
 (`frontend/landing/release-notes.mjs`). For each request the Worker asks the provider for the
@@ -589,7 +609,9 @@ pre-prod's. None of them reaches Cloudflare.
 `docs/adr/0004-feature-switches-read-through-openfeature-and-a-public-release-notes-page.md`
 records the first decisions and what the first pre-prod deploy showed;
 `docs/adr/0007-a-release-has-a-version-its-notes-are-drawn-as-the-tools-blocks-and-its-commit-is-tagged.md`
-records versions, the tag, the move to the tool's version 8.0.0 and what is still not shown.
+records versions, the tag, the move to the tool's version 8.0.0 and what is still not shown;
+`docs/adr/0008-the-tool-moves-to-v9-0-0-before-the-first-versioned-release.md` records the move
+to 9.0.0, what it changes for the atlas and what only the real stores can show.
 
 ## Workflows (GitHub Actions, environments `preprod` and `production`)
 
@@ -906,14 +928,74 @@ put it back on the released commit first (`portfolio-app rollback --env preprod 
 no entry in live's record, and its notes go with the next release. No command records a version
 on live that pre-prod does not hold.
 
+**When the gate or the tag step refuses over a record's copies.** Since the tool's `v9.0.0` each
+write of a release record also goes to a copy that is written once, and both steps read the names
+of a record's copies as well as its key: one more request for each record. A record no command of
+`v9.0.0` has written yet has no copy and is read from its key, as before. Two refusals are new.
+Neither step writes anything; a refusal by the gate comes before anything is deployed, and one
+by the tag step after the live deploy, as above.
+
+- **The list of a record's copies is incomplete.** The step lists again for up to three minutes
+  for each store before it says so, which is how much longer the step can take. Start the release
+  again a few minutes later, or run the failed tag job again (`gh run rerun <run id> --failed`).
+- **The record was written twice from copies that did not show each other,** so one of the two
+  writes is not in it. The step names the log entry whose write is missing. A job has no input
+  for the answer. From the fleet's machine, read that entry (`portfolio-app flags log --env
+  <preprod or production> --entry <its id>`), run again the command that recorded what still
+  holds, for that environment and with `--lost <its id>`, and then start the release, or the
+  failed tag job, again. The same answers a list that stays incomplete.
+
+Neither has been seen on a real store: the tool's tests make them happen in a stand-in.
+
 ### The first versioned release: v1.0.0
 
 The atlas's first version is `v1.0.0`. Its release notes are one line, and everything the atlas
 did before it had versions is six lines under "Before v1.0.0". The owner approved all seven as
 written here; they are given to the commands byte for byte. The commands are the tool's, run by
 hand in a checkout of this repository with the deploy token (how to run `portfolio-app` is under
-Rollback, below; the checkout of the tool is at the tag the `uses:` lines name, `v8.0.0` or
-later). `<name>` is who runs them. No workflow runs any of them, and none of them deploys.
+Rollback, below; the checkout of the tool is at the tag the `uses:` lines name, `v9.0.0`, or a
+later one, and never an earlier one). `<name>` is who runs them. No workflow runs any of them, and
+none of them deploys.
+
+**These commands were first run on pre-prod on 2026-12-29, with the tool at `v8.0.0`, and the
+record lost the six lines.** Step 3 of part (a) was run seconds after step 2. It read the release
+record as it was before step 2's write and wrote it back without the six lines. The log kept both
+entries; the record and the page had the version's block alone. Running step 2 again put the
+lines back. That is the account given of that day: the store was not read when this paragraph was
+written.
+
+**What a command does now, and what the operator sees.** Since `v9.0.0`, steps 2 and 3 work from
+the last write whatever the key answers, and each reads its own write back before it prints its
+closing line. So they are run one after the other, as written below, each when the one before has
+returned. Between a command's `recorded as …` line and its closing line it prints:
+
+```
+  written. Waiting for the store to show it, up to 180 seconds: a read can answer with what a key held before the write, for about a minute
+  the store shows it, after 60 seconds
+```
+
+The first of those lines can stand for up to three minutes with nothing after it. The command is
+waiting, not stuck: leave it. The closing line is `done` for step 2 and `the release of <commit>
+to pre-prod is recorded as v1.0.0` for step 3. The figures are the tool's, from its tests against
+a stand-in store that answers a minute late; how long a real store takes has not been measured.
+
+- **`written, but not confirmed`, exit 1.** The write was taken, and the store did not show it
+  within three minutes or showed another write that did not see it. Run step 4 and
+  `portfolio-app flags log --env preprod`. If they do not show the write, or the command named
+  another entry, run the same command again: a line that is already recorded is not recorded
+  twice (`= already recorded: …`, then `nothing to record; nothing was written`).
+- **A refusal that names a log entry whose write is "not in" the record.** Read what it prints,
+  and run again the command that recorded that entry, with `--lost <that entry's id>`. For the
+  six lines that is step 2.
+- **Lines lost before `v9.0.0` are not looked for.** Pre-prod's record was written by `v8.0.0`
+  and has no copies until `v9.0.0` first writes it. No command of `v9.0.0` compares such a record
+  with its log, and none refuses for a line it lacks: tried against the tool's stand-in, with the
+  six lines taken out of a record `v8.0.0` wrote, step 3 recorded the version and the release
+  gate passed the commit. **The check is the operator's.** Before step 3 is run with `v9.0.0`,
+  run step 4 and `portfolio-app flags log --env preprod`: step 4 must print `before` with all six
+  lines. If it does not, run step 2, wait for `done`, and run step 4 again. If step 2 itself
+  refuses, it names an entry: answer it as in the point above. A refusal that names none is not
+  one this section knows; stop, record nothing more, and report what it printed.
 
 **(a) On pre-prod, for the owner to read, once the change that draws the blocks is merged and its
 pre-prod deploy is green.** No word is needed: pre-prod's record is a preview. Right after that
@@ -941,12 +1023,21 @@ portfolio-app flags release --env preprod --sha <commit> --version v1.0.0 --by <
 portfolio-app flags notes --env preprod
 ```
 
-The owner then reads `https://preprod.akshayprabhakant.com/elections/release-notes/`, signed in:
+**Before the owner is asked to read, step 4 must print both the version's line and `before` with
+all six lines, and no line that starts with `!`.** The owner then reads
+`https://preprod.akshayprabhakant.com/elections/release-notes/`, signed in:
 `v1.0.0 · <the day of step 3>` with its line, then `Before v1.0.0` with the six. The live page is
 unchanged and still says there are no notes. Step 3 is refused unless pre-prod is running
 `<commit>`. If another merge reaches pre-prod before the release, the commit to release is the new
 one: run step 3 again for it, with the same version and the same line (the version is a label on
-pre-prod and moves with it); step 2 is not run again.
+pre-prod and moves with it); step 2 is not run again while step 4 still prints the six lines.
+Step 3 then says `moved from <the earlier commit>` and `no longer served: Added a release notes
+page.` before it records the line again under the new commit; step 4 shows it.
+
+**The merge that moves the atlas to `v9.0.0` is such a merge.** Pre-prod's record holds `v1.0.0`
+for the commit pre-prod ran on 2026-12-29. After that merge's pre-prod deploy: step 1, step 4 and
+the log (the check above), then step 3 for the new commit. That step 3 is the first write of
+`v9.0.0` to a real store.
 
 **(b) The live release, on the owner's word for it.** `<commit>` is the commit pre-prod runs and
 holds as `v1.0.0`; `<the owner's words>` are the words of that go-ahead, as given. If pre-prod's
@@ -976,7 +1067,10 @@ portfolio-app flags notes --env production
 
 Step 2 comes before step 3 so that the public page gets both blocks in one write. Between the
 green run and step 3 the live site is on the new commit and its page still says "No release notes
-yet.". The day in live's heading is the day of step 3, so it can differ from pre-prod's. Every
+yet.". Steps 2 and 3 wait for the store as on pre-prod, and are answered the same way when one
+ends with `written, but not confirmed` or refuses (with `--env production` and the owner's
+words). **Before the owner is told that the release notes are live, step 4 must print the
+version's line and `before` with all six lines, and no line that starts with `!`.** The day in live's heading is the day of step 3, so it can differ from pre-prod's. Every
 later release is the pre-prod `flags release`, the workflow and the live `flags release`, with the
 next version; `before-notes` is not run again.
 
@@ -999,7 +1093,13 @@ so from a checkout of that repository at the tag the `uses:` lines in `.github/w
 For a broken release, add `--broken "<what broke>" --seen <what showed it> --by <name>` to both commands.
 Once the Worker is back, the command then also switches off, in live, every switch that was not on
 when that version was last live, records the rollback, and prints the report the owner is owed.
-Without them a rollback changes no switch.
+Without them a rollback changes no switch. Since the tool's `v9.0.0` it then reads what it wrote
+to the store back: the report is printed first, the wait is about a minute and three at most, and
+if the store does not show the write by then the command ends with `written, but not confirmed`
+and exits 1, with the Worker rolled back all the same (check `portfolio-app flags status --env
+production` and `flags log --env production`). If the switch states were written twice from copies
+that did not show each other, it rolls the Worker back, switches nothing off, exits 1 and prints
+the same command with `--lost` added.
 
 What the rollback checks: that Cloudflare still holds a version of `election-atlas` tagged with
 that commit among the Worker's 100 newest. If it does not, it changes nothing and exits 2; if the

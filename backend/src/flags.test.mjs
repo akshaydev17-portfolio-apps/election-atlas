@@ -64,11 +64,11 @@ test("flags.json declares none of these tests' switches", () => {
   for (const name of NAMES) assert.equal(name in shipped.flags, false, name);
 });
 
-test("the provider is the portfolio-app tool's file at v8.0.0, byte for byte", () => {
+test("the provider is the portfolio-app tool's file at v9.0.0, byte for byte", () => {
   // skills/portfolio-app/reader/flags-provider.mjs of packages/portfolio-app in
-  // akshaydev17-portfolio-apps/my-skills-package at the tag v8.0.0, the version every
-  // `uses:` of the tool names (the file is the one v7.0.0 brought: v8.0.0 did not change
-  // it). A version of the tool that changes the file brings a new hash here, in one
+  // akshaydev17-portfolio-apps/my-skills-package at the tag v9.0.0, the version every
+  // `uses:` of the tool names (the file is the one v7.0.0 brought: v8.0.0 and v9.0.0 did
+  // not change it). A version of the tool that changes the file brings a new hash here, in one
   // change; an edit made in this repository fails.
   const bytes = readFileSync(new URL("./flags-provider.mjs", import.meta.url));
   assert.equal(createHash("sha256").update(bytes).digest("hex"), "d58e350f3d79e58859c1abcdcc8a45b81d98eacf06aa92e32be0b062c25f9d0a");
@@ -226,8 +226,10 @@ test("before any version is recorded, the page shows a release's approved lines 
 
 // ── versions: the blocks are the tool's ─────────────────────────────────
 
-// V1 is the document the tool wrote under "release-notes" (at v7.0.0, and the same at v8.0.0) when these two
-// were run, in this order, against the stores of its own test suite (nothing on Cloudflare):
+// V1 is the document the tool wrote under "release-notes" at v9.0.0 when these two were run, in
+// this order, against the stores of its own test suite (nothing on Cloudflare). It is the
+// document v7.0.0 and v8.0.0 wrote, plus the two fields v9.0.0 adds to every document it writes:
+// "entry", the id of the log entry of the write, and "after", the entry it was written from.
 //   flags before-notes --env preprod --note "<each of the six lines>"
 //   flags release --env preprod --sha <commit> --version v1.0.0 --note "Added a release notes page."
 // The same file is what the browser test puts in a local store (frontend/shell-contract/notes-page.test.mjs).
@@ -254,6 +256,9 @@ test("a store holding v1.0.0 and the lines from before versions: the version's b
   assert.deepEqual(blocks, [["v1.0.0 \u00b7 30 December 2026", [ADDED]], ["Before v1.0.0", BEFORE_V1]]);
   assert.doesNotMatch(html, /No release notes yet/);
   assert.match(html, /<p class="asof">Last updated <time datetime="2026-12-30">30 December 2026<\/time>\.<\/p>/);
+  // the two fields the tool's v9.0.0 writes into the document name log entries: the page shows neither
+  assert.deepEqual([typeof V1.entry, typeof V1.after], ["string", "string"], "the fixture is a document v9.0.0 wrote");
+  for (const id of [V1.entry, V1.after]) assert.equal(html.includes(id), false, "a log entry's id on the page");
   // the built page with the notes in place of its one line, and nothing else changed
   assert.equal(html.replace(/<ol class="notes"[\s\S]*?<p class="asof">[\s\S]*?<\/p>/, NO_NOTES), BUILT);
 });
