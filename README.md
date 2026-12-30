@@ -629,7 +629,7 @@ A check record of such a run lists it under `unbuilt`.
 
 ```sh
 gh workflow disable harvest-parliament.yml          # stop the daily run; `enable` starts it again
-gh workflow run harvest-parliament.yml              # a run now, on main
+gh workflow run harvest-parliament.yml              # a run now, on main, on a GitHub runner
 gh workflow run harvest-parliament.yml -f rollback_to=<UTC time of a kept manifest, as 20261230T212000Z>
 ```
 
@@ -641,6 +641,11 @@ took effect, `rolled_back_to` in `manifest.json` does. To make pre-prod's pages 
 `data/mp/v1/manifest.json` from `election-atlas-docs-preprod` with the workflow disabled: the
 Worker then answers 204 within five minutes. Nothing deletes old objects; they are small (the
 three documents are about 125 kB together) and a rollback needs them.
+
+**Who may ask the real host.** The scheduled job on a GitHub runner (and the probe workflow, on a
+runner), and nothing else: on a laptop, in a test or in a validation step `harvest/politefetch.py`
+refuses before anything is sent, and the stand-in, `tools/mp_standin.py`, is asked instead. (The
+older fetch scripts in `countries/IN/harvest/`, which no workflow runs, do not go through it.)
 
 **Requests to government hosts:** 2 a day to sansad.in and none to the MPLADS portal, one at a
 time, 1.5 s apart, as `Election Atlas (+https://akshayprabhakant.com/elections/)`. A second

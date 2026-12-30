@@ -4,7 +4,10 @@
     python3 harvest/parliament.py --out <directory> [--report <file>]
 
 Two requests to sansad.in through harvest/politefetch.py (one at a time, 1.5 s
-apart, named honestly, retried and stopped by its rules):
+apart, named honestly, retried and stopped by its rules). They are sent only by
+.github/workflows/harvest-parliament.yml on a GitHub runner; anywhere else the
+run is refused before anything is sent and builds nothing (the tests ask a
+stand-in, tools/mp_standin.py):
 
   1. the list of Lok Sabhas and their sessions. The Lok Sabha is the highest
      listed; nothing here names a Lok Sabha, a session or a date;
@@ -72,6 +75,7 @@ from harvest.politefetch import FetchFailed, HostStopped, PoliteFetcher  # noqa:
 from harvest.validate import validate  # noqa: E402
 
 SANSAD = 'https://sansad.in'
+WORKFLOW = '.github/workflows/harvest-parliament.yml'   # the only place sansad.in is asked from
 PUBLISHER = 'sansad'
 SITTING = 'Sitting'      # the member list's word for a member who holds the seat today
 FLOOR = 500              # sitting members; the house has 543 seats
@@ -310,7 +314,7 @@ def harvest(out, report=None, fetcher=None, base=SANSAD, data=DATA, say=print, e
     env = os.environ if env is None else env
     wall = wall or (lambda: dt.datetime.now(dt.timezone.utc))
     built_at = wall().replace(microsecond=0).isoformat().replace('+00:00', 'Z')
-    fetcher = fetcher or PoliteFetcher(timeout=TIMEOUT, run_limit=RUN_LIMIT, log=lambda line: say(f'   {line}'))
+    fetcher = fetcher or PoliteFetcher(workflow=WORKFLOW, timeout=TIMEOUT, run_limit=RUN_LIMIT, log=lambda line: say(f'   {line}'))
     said = {'harvester': 'parliament', 'at': built_at, 'ok': False, 'requests': [], 'failure': None, 'documents': {}, 'unbuilt': {}}
     say(f'Daily check started {built_at}; client string: {fetcher.client}')
     with tempfile.TemporaryDirectory() as cache:

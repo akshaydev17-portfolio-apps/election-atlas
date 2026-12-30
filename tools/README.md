@@ -88,7 +88,8 @@ checks the registry's shape and that both gates read it.
   2024 Lok Sabha seat.
 - `test_politefetch.py`: `harvest/politefetch.py` keeps its rules (the gap, one
   request at a time per host, the retries, the stop after five failed requests,
-  the run limit, the one client string). `test_harvest_probe.py`: `harvest/probe.py` sends its
+  the run limit, the one client string, and a real host asked only from the caller's own workflow
+  on a GitHub runner). `test_harvest_probe.py`: `harvest/probe.py` sends its
   twelve requests, judges each answer and fails by host and status. Both talk to
   `standin.py`, a server on this machine, and send nothing to a real host.
 - `test_harvest_parliament.py`, `test_harvest_publish.py`, `test_harvest_record.py`: the

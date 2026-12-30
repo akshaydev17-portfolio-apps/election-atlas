@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Can this machine reach the two official hosts the MP-record Harvesters will read?
+"""Can a GitHub runner reach the two official hosts the MP-record Harvesters will read?
 
     python3 harvest/probe.py
 
@@ -40,7 +40,9 @@ state listed, its first seat and that seat's first member row. Three values the
 Harvester will read from the portal's own lists are written here instead,
 because those lists are not among the twelve: HOUSE, TERM and CHART.
 
-.github/workflows/harvest-probe.yml runs this on a GitHub runner, by hand.
+.github/workflows/harvest-probe.yml runs this on a GitHub runner, started by
+hand. Anywhere else it is refused before anything is sent, says so and exits 1
+(harvest/politefetch.py).
 """
 import datetime as dt
 import json
@@ -55,6 +57,7 @@ from harvest.politefetch import FetchFailed, HostStopped, PoliteFetcher  # noqa:
 
 SANSAD = 'https://sansad.in'
 FUND = 'https://mplads.mospi.gov.in'
+WORKFLOW = '.github/workflows/harvest-probe.yml'   # the only place the hosts are asked from
 TRACE = 'https://www.cloudflare.com/cdn-cgi/trace'
 FUND_PATH = '/rest/PreLoginDashboardData/'
 FUND_CONTENT_TYPE = 'application/json; charset=utf-8'   # the portal answers 415 without it
@@ -362,8 +365,8 @@ class Probe:
         """Where the requests leave from, as Cloudflare's trace page sees it: 'US (colo IAD)', or why it is unknown."""
         try:
             lines = dict(line.split('=', 1) for line in self.fetcher.fetch(self.trace).body.decode('utf-8', 'replace').splitlines() if '=' in line)
-        except (FetchFailed, HostStopped) as error:
-            return f'unknown ({getattr(error, "reason", error)})'
+        except FetchFailed as error:
+            return f'unknown ({error.reason})'
         return f'{lines.get("loc", "unknown")} (Cloudflare colo {lines.get("colo", "unknown")})'
 
     def run(self):
@@ -423,8 +426,12 @@ def main(argv=None):
         print(__doc__)
         return 2
     say = lambda line='': print(line, flush=True)   # noqa: E731
-    fetcher = PoliteFetcher(timeout=TIMEOUT, run_limit=RUN_LIMIT, log=lambda line: say(f'   {line}'))
-    return 0 if Probe(fetcher, out=say).run() else 1
+    fetcher = PoliteFetcher(workflow=WORKFLOW, timeout=TIMEOUT, run_limit=RUN_LIMIT, log=lambda line: say(f'   {line}'))
+    try:
+        return 0 if Probe(fetcher, out=say).run() else 1
+    except HostStopped as refused:      # the first request of all may not be sent from here
+        say(f'STOPPED: {refused}')
+        return 1
 
 
 if __name__ == '__main__':

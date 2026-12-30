@@ -50,8 +50,7 @@ except ImportError as error:  # pragma: no cover
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-from harvest import parliament  # noqa: E402
-from harvest.probe import RUN_LIMIT  # noqa: E402
+from harvest import parliament, probe  # noqa: E402
 sys.path.insert(0, str(REPO / 'backend' / 'd1'))
 import export as d1_export  # noqa: E402
 import migrations as d1_migrations  # noqa: E402
@@ -1739,12 +1738,13 @@ class TheHarvestProbeIsStartedByHandAndWritesNothing(unittest.TestCase):
             self.assertNotIn('env', step)
             self.assertNotIn('if', step)
         self.assertNotIn('env', workflow(self.NAME))
+        self.assertEqual(REPO / probe.WORKFLOW, WORKFLOWS / self.NAME, 'the one workflow the probe may ask the hosts from')
 
     def test_one_run_at_a_time_and_the_probe_ends_itself_before_the_job_is_cancelled(self):
         self.assertEqual(workflow(self.NAME)['concurrency'], {'group': 'harvest-probe', 'cancel-in-progress': False})
         minutes = jobs(self.NAME)['probe']['timeout-minutes']
         self.assertLessEqual(minutes, 60)
-        self.assertGreaterEqual(minutes * 60 - RUN_LIMIT, 5 * 60, 'time left for the setup steps and for printing the table')
+        self.assertGreaterEqual(minutes * 60 - probe.RUN_LIMIT, 5 * 60, 'time left for the setup steps and for printing the table')
 
 
 class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
@@ -1873,6 +1873,7 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
             self.assertNotIn('env', step)
         asks = [words for step in job['steps'] for words in commands(step.get('run', '')) if words[:1] == ['python3']]
         self.assertEqual(asks, [['python3', 'harvest/parliament.py', '--out', '$RUNNER_TEMP/mp/documents', '--report', '$RUNNER_TEMP/mp/harvest-report.json']])
+        self.assertEqual(REPO / parliament.WORKFLOW, WORKFLOWS / self.NAME, 'the one workflow sansad.in may be asked from')
         for name in ALL:
             for job_name, job, step in steps(name):
                 if (name, job_name) != (self.NAME, 'harvest'):

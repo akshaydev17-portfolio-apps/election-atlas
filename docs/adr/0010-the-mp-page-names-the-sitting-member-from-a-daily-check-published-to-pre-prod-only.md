@@ -302,6 +302,27 @@ It is stopped by `gh workflow disable harvest-parliament.yml`, or by reverting t
 leaves the last published roster in place. Deleting `data/mp/v1/manifest.json` from the pre-prod
 bucket puts pre-prod's pages back to the 2024 winner.
 
+### Who may ask the real host
+
+The real host is asked by the scheduled job on a GitHub runner (and by the probe workflow on a
+runner) and by nothing else; a laptop, a test or a validation step gets a refusal.
+
+- The refusal is in `harvest/politefetch.py`, so every Harvester that uses it has it. A request to
+  a host that is not this machine (127.0.0.0/8, ::1, localhost) is refused before any connection is
+  made, and is not tried again, unless `GITHUB_ACTIONS` is `true` and `GITHUB_WORKFLOW_REF` names
+  the workflow file that the calling script writes down as its own. No flag, argument or other
+  variable turns it off. The message says why and names the stand-in, `tools/mp_standin.py`; the
+  script exits 1 having built nothing.
+- GitHub documents both among its default environment variables ("Variables reference",
+  https://docs.github.com/en/actions/reference/workflows-and-actions/variables, read 2026-12-30):
+  `GITHUB_ACTIONS` is "Always set to `true` when GitHub Actions is running the workflow", and
+  `GITHUB_WORKFLOW_REF` is "The ref path to the workflow. For example,
+  `octocat/hello-world/.github/workflows/my-workflow.yml@refs/heads/my_branch`". The page says they
+  "are available to every step in a workflow" and ties neither to what started the run, so a
+  scheduled run and one started by hand have both. It also says a workflow cannot overwrite them.
+- The older fetch scripts in `countries/IN/harvest/` do not go through `politefetch.py`, so this
+  guard does not reach them. No workflow runs them, and this change leaves them as they are.
+
 ## Consequences
 
 - Pre-prod's MP pages name who sits, and say whose word that is and when it was read. The live
@@ -374,6 +395,10 @@ bucket puts pre-prod's pages back to the 2024 winner.
   with nothing built: a refused request, a failing one after its
   retries, HTML where JSON is expected, a list cut short, a missing field, a seat that cannot be
   paired, two sitting members, a document the gate refuses.
+- The guard on the real host: refused with no runner variables, with another workflow's ref and with
+  `GITHUB_ACTIONS` unset, nothing sent and nothing retried; allowed with both right, through an
+  opener that sends nothing; this machine always allowed; both scripts, run with no runner
+  variables, exit 1 with the message and try no connection.
 - The publish job against a bucket in memory: a first publish, nothing changed, one document
   changed, the manifest last, a read-back that differs, an object already there with other
   bytes, a held roster and its release on the third day, the same count with other seats empty
@@ -407,7 +432,8 @@ bucket puts pre-prod's pages back to the 2024 winner.
   one former member and with two, Surat; a seat the roster lacks unchanged; the click from a
   state page; phone widths. And the sweep with a roster that agrees, one that names another
   member, one that lacks a seat, and one the host then refuses.
-- Once, by hand, with two polite requests on 2026-12-29: the real session list and member list
+- Once, by hand, before the guard on the real host was built (a hand run is now refused), with two
+  polite requests on 2026-12-29: the real session list and member list
   through the same code. 543 of 543 seats paired, 540 by name, 3 by spelling and none by being
   the last one left; 539 sitting
   members and 4 seats with none; three documents that pass the gate, of 71,889, 50,732 and 3,116

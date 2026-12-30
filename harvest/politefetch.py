@@ -1,12 +1,18 @@
 """Polite requests to an official host, for the scheduled Harvesters.
 
     from harvest.politefetch import PoliteFetcher
-    fetcher = PoliteFetcher()
+    fetcher = PoliteFetcher(workflow='.github/workflows/harvest-parliament.yml')
     answer = fetcher.fetch('https://sansad.in/api_ls/...')            # GET
     answer = fetcher.fetch(url, body=b'{}', headers={'Content-Type': ...})  # POST
 
 The rules, which every request made through a fetcher keeps:
 
+  * A host that is not this machine is asked by the caller's own workflow on a
+    GitHub runner and by nothing else. `workflow` is that workflow's file: unless
+    GITHUB_ACTIONS is "true" and GITHUB_WORKFLOW_REF names that file, the request
+    raises HostStopped before any connection is made. Nothing turns this off. On
+    any other machine the stand-in is asked (tools/mp_standin.py): localhost,
+    127.0.0.0/8 and ::1 are always allowed.
   * One request at a time per host, and `gap` seconds (1.5) of silence after
     each answer before the next request to that host. Two hosts do not wait
     for each other. A host is the name in the address, whatever the port.
@@ -38,7 +44,9 @@ named by SSL_CERT_FILE when that is set.
 """
 import email.utils
 import http.client
+import ipaddress
 import json
+import os
 import ssl
 import threading
 import time
@@ -57,6 +65,8 @@ FAILED_IN_A_ROW = 5
 TIMEOUT = 90
 MAX_BYTES = 64 * 1024 * 1024   # a guard against an unexpectedly huge body
 RETRIED_STATUSES = (408, 429)
+REFUSED = ('this host is asked by the scheduled job on a GitHub runner and by nothing else; '
+           'on any other machine use the stand-in, tools/mp_standin.py')
 
 
 def client_string(config=CONFIG):
@@ -116,6 +126,24 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _is_this_machine(host):
+    if host == 'localhost':
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _runs_in(workflow):
+    """Whether this process is a step of the workflow file `workflow` on a GitHub runner.
+
+    GitHub sets both variables itself, whatever started the run; the second reads
+    <owner>/<repository>/.github/workflows/<file>@<ref>."""
+    file = os.environ.get('GITHUB_WORKFLOW_REF', '').partition('@')[0].split('/', 2)[2:]
+    return os.environ.get('GITHUB_ACTIONS') == 'true' and file == [workflow]
+
+
 class _Host:
     def __init__(self):
         self.lock = threading.Lock()
@@ -141,9 +169,10 @@ def _retry_after(value, now):
 
 
 class PoliteFetcher:
-    def __init__(self, client=None, gap=GAP, retry_waits=RETRY_WAITS, failed_in_a_row=FAILED_IN_A_ROW,
+    def __init__(self, workflow=None, client=None, gap=GAP, retry_waits=RETRY_WAITS, failed_in_a_row=FAILED_IN_A_ROW,
                  run_limit=None, timeout=TIMEOUT, max_bytes=MAX_BYTES,
                  sleep=time.sleep, clock=time.monotonic, wall=time.time, log=None):
+        self.workflow = workflow    # None: only this machine may be asked
         self.client = client_string() if client is None else client
         self.gap = gap
         self.retry_waits = tuple(retry_waits)
@@ -164,11 +193,13 @@ class PoliteFetcher:
         """One request, GET or, with a body, POST. Returns the 2xx Answer.
 
         Raises FetchFailed when the request failed, HostStopped when the run has
-        stopped for the host."""
+        stopped for the host or may not ask it from here."""
         parts = urllib.parse.urlsplit(url)
         if parts.scheme not in ('http', 'https') or not parts.hostname:
             raise ValueError(f'not an http address: {url!r}')
         host = parts.hostname.lower()
+        if not _is_this_machine(host) and not _runs_in(self.workflow):
+            raise HostStopped(host, REFUSED)
         with self._hosts_lock:
             state = self._hosts.setdefault(host, _Host())
         with state.lock:

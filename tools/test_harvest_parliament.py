@@ -25,6 +25,7 @@ from harvest import mpdocs, parliament, seatmatch  # noqa: E402
 from harvest.politefetch import client_string  # noqa: E402
 from harvest.validate import validate  # noqa: E402
 from mp_standin import MEMBERS_PATH, SESSIONS_PATH, MemberList  # noqa: E402
+from standin import run_off_the_runner  # noqa: E402
 
 PERSONAL = ('Made Up Road', '110001', '011-00000000', '0000000000', 'example.org', '01 Jan 1970', 'Married', 'x.jpg')
 
@@ -433,6 +434,15 @@ class WhatStopsTheDailyCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / 'left-over.json').write_text('{}')
             self.assertEqual(parliament.main(['--out', tmp]), 2)
+
+    def test_off_the_runner_it_asks_nobody_builds_nothing_says_why_and_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, report = Path(tmp) / 'out', Path(tmp) / 'report.json'
+            status, printed, tried = run_off_the_runner('harvest/parliament.py', '--out', str(out), '--report', str(report))
+            self.assertEqual((status, tried, out.exists()), (1, [], False), printed)
+            self.assertIn('by the scheduled job on a GitHub runner and by nothing else', printed.splitlines()[-1])
+            self.assertIn('tools/mp_standin.py', printed.splitlines()[-1])
+            self.assertIn('GitHub runner', json.loads(report.read_text())['failure']['reason'])
 
 
 if __name__ == '__main__':

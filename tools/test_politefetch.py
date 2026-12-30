@@ -9,12 +9,14 @@ in the few tests that need real time, which is then a fraction of a second.
 """
 import email.utils
 import json
+import os
 import socket
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -80,6 +82,85 @@ class TheClientString(unittest.TestCase):
                 path.write_text(json.dumps(bad))
                 with self.assertRaises(ValueError, msg=bad):
                     politefetch.client_string(path)
+
+
+def on_a_runner(**variables):
+    """The process's environment with these runner variables and no other."""
+    rest = {name: value for name, value in os.environ.items() if not name.startswith('GITHUB_')}
+    return unittest.mock.patch.dict(os.environ, dict(rest, **variables), clear=True)
+
+
+class AHostIsAskedOnlyFromItsOwnWorkflowOnAGitHubRunner(unittest.TestCase):
+    """No request leaves this machine: the fetcher's opener is replaced by one that only notes what it is handed."""
+    OURS = '.github/workflows/harvest-parliament.yml'
+    REF = f'o/r/{OURS}@refs/heads/main'
+
+    def opener(self, f):
+        asked = []
+
+        class Answered:
+            status, headers = 200, {}
+            __enter__ = lambda self: self       # noqa: E731
+            __exit__ = lambda self, *exc: None  # noqa: E731
+            read = lambda self, limit: b'[]'    # noqa: E731
+
+        def note(request, timeout=None):
+            asked.append(request.full_url)
+            return Answered()
+        f._opener.open = note
+        return asked
+
+    def refused(self, url='https://sansad.in/api_ls/member', workflow=OURS, **variables):
+        f, hand = fetcher(workflow=workflow)
+        asked = self.opener(f)
+        with on_a_runner(**variables):
+            for _ in range(7):      # the first request and every later one, and for the same reason each time
+                with self.assertRaises(HostStopped) as raised:
+                    f.fetch(url)
+                self.assertIn('by the scheduled job on a GitHub runner and by nothing else', str(raised.exception))
+                self.assertIn('tools/mp_standin.py', str(raised.exception))
+        self.assertEqual((asked, hand.sleeps), ([], []))    # nothing sent, nothing waited for or tried again
+
+    def test_refused_with_no_runner_variables(self):
+        self.refused()
+
+    def test_refused_in_another_workflow(self):
+        for ref in ('o/r/.github/workflows/ci.yml@refs/heads/main', f'o/r/.github/workflows/ci.yml@refs/heads/{self.OURS}',
+                    f'o/r/x/{self.OURS}@refs/heads/main', f'o/r/{self.OURS}.yml@refs/heads/main', self.OURS, ''):
+            with self.subTest(ref):
+                self.refused(GITHUB_ACTIONS='true', GITHUB_WORKFLOW_REF=ref)
+        self.refused(GITHUB_ACTIONS='true')
+
+    def test_refused_when_it_is_not_said_to_be_a_runner(self):
+        self.refused(GITHUB_WORKFLOW_REF=self.REF)
+        for value in ('', 'false', '1', 'True'):
+            with self.subTest(value):
+                self.refused(GITHUB_ACTIONS=value, GITHUB_WORKFLOW_REF=self.REF)
+
+    def test_refused_to_a_caller_that_names_no_workflow(self):
+        self.refused(workflow=None, GITHUB_ACTIONS='true', GITHUB_WORKFLOW_REF=self.REF)
+        self.refused(workflow=None, GITHUB_ACTIONS='true')
+
+    def test_every_host_that_is_not_this_machine_is_refused(self):
+        for host in ('mplads.mospi.gov.in', 'www.cloudflare.com', 'localhost.example.org', '127.0.0.1.example.org', '10.0.0.1', '[2001:db8::1]', '0.0.0.0'):
+            with self.subTest(host):
+                self.refused(f'https://{host}/')
+
+    def test_allowed_in_its_own_workflow_on_a_runner(self):
+        f, hand = fetcher(workflow=self.OURS)
+        asked = self.opener(f)
+        with on_a_runner(GITHUB_ACTIONS='true', GITHUB_WORKFLOW_REF=self.REF):
+            self.assertEqual(f.fetch('https://sansad.in/api_ls/member').body, b'[]')
+        self.assertEqual(asked, ['https://sansad.in/api_ls/member'])
+
+    def test_this_machine_is_always_allowed(self):
+        f, hand = fetcher(gap=0)
+        asked = self.opener(f)
+        urls = [f'http://{host}:1/' for host in ('127.0.0.1', '127.8.9.10', 'localhost', 'LOCALHOST', '[::1]')]
+        with on_a_runner():
+            for url in urls:
+                f.fetch(url)
+        self.assertEqual(asked, urls)
 
 
 class TheGap(unittest.TestCase):
