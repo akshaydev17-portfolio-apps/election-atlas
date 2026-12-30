@@ -20,7 +20,8 @@ table into the pre-prod database, `atlas_preprod_copy`, that says three things:
 
   * the pins of the commit it was built from: the data (backend/atlas-source.json's commit and
     countries/IN/inputs), the migrations (backend/migrations), and the recipe (deploy.yml, this
-    script, backend/d1/ingest.py and what it imports);
+    script, backend/d1/ingest.py and what it imports, and the files of preprod/ that the tool's
+    copy reads);
   * the state of the live database it was copied from, read before the copy;
   * its own state at the end of that deploy.
 
@@ -77,10 +78,13 @@ DATA_PIN = REPO / 'backend' / 'atlas-source.json'
 INPUTS = REPO / 'countries' / 'IN' / 'inputs'
 MIGRATIONS = REPO / 'backend' / 'migrations'
 # What builds the pre-prod database from a copy: the steps (the tool's version is in them), the
-# import and what it imports, this script, and the tool's own SQL for a fresh copy when there is one.
+# import and what it imports, this script, and the two files of preprod/ the tool's own copy
+# reads from the commit: contact-columns.json, the columns whose email addresses it replaces
+# in the copy, and after-seed.sql, the SQL it runs on a fresh copy when there is one. A change
+# to the declaration alone has to reach pre-prod, and it reaches it only through a copy.
 RECIPE = ('.github/workflows/deploy.yml', 'backend/d1/ingest.py', 'backend/d1/preprod_copy.py',
           'harvest/__init__.py', 'harvest/validate.py', 'harvest/common.py', 'harvest/registry.py',
-          'preprod/after-seed.sql')
+          'preprod/contact-columns.json', 'preprod/after-seed.sql')
 RECIPE_GLOBS = ('countries/*/sources.json',)
 
 REASONS = {
@@ -94,7 +98,7 @@ REASONS = {
     'data-pin': 'needed, because this commit\'s data pin differs from the one the pre-prod database was built from',
     'migrations': 'needed, because this commit\'s migrations are not the ones the pre-prod database was built with',
     'recipe': 'needed, because the steps that build the pre-prod database have changed since it was built '
-              '(the deploy workflow, the import or this decision)',
+              '(the deploy workflow, the import, this decision, or a file of preprod/ that the tool\'s copy reads)',
     'same': 'not needed: it holds what a green deploy of this data pin left, and the live database has not changed since',
 }
 SAID = 'copy of the live database into the pre-prod database: '

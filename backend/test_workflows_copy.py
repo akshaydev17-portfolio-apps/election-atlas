@@ -107,7 +107,7 @@ class PreProd(unittest.TestCase):
     rows = staticmethod(wf.TheImport.rows)
     FILES = ('backend/d1/ingest.py', 'backend/d1/preprod_copy.py', 'backend/d1/rows_guard.py', 'backend/d1/rows_read.py', 'backend/worker_config.py',
              'backend/wrangler.jsonc', 'backend/atlas-source.json', 'backend/migrations', 'harvest', 'countries/IN/sources.json',
-             '.github/workflows/deploy.yml')
+             'preprod/contact-columns.json', '.github/workflows/deploy.yml')
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -451,15 +451,18 @@ class TheCopyIsMadeOnlyWhenItIsNeeded(PreProd):
         self.assertEqual(outputs['copy'], 'no')
 
     def test_a_change_to_what_builds_the_database_is_a_reason(self):
+        # preprod/contact-columns.json: the columns whose email addresses the tool's copy replaces. A
+        # change to it alone reaches the pre-prod database only through a copy.
         for rel in ('.github/workflows/deploy.yml', 'backend/d1/ingest.py', 'backend/d1/preprod_copy.py', 'harvest/validate.py',
-                    'countries/IN/sources.json'):
+                    'countries/IN/sources.json', 'preprod/contact-columns.json'):
             with self.subTest(rel):
                 self.a_green_deploy()
                 file = self.checkout / rel
                 file.write_text(file.read_text() + '\n')
                 run = self.green()
                 self.assertEqual(run['decision'], SAID + 'needed, because the steps that build the pre-prod database have changed since '
-                                 'it was built (the deploy workflow, the import or this decision)')
+                                 'it was built (the deploy workflow, the import, this decision, or a file of preprod/ that the '
+                                 'tool\'s copy reads)')
                 self.assertEqual((run['copy'], run['reason']), ('yes', 'recipe'))
                 shutil.copy(REPO / rel, file)
 
@@ -726,7 +729,8 @@ class WhatTheDecisionRestsOn(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
         files = [Path(file).resolve() for file in json.loads(done.stdout.splitlines()[-1])]
         loaded = {file.relative_to(REPO).as_posix() for file in files if file.is_relative_to(REPO)}
-        not_the_imports = {'.github/workflows/deploy.yml', 'backend/d1/preprod_copy.py', 'preprod/after-seed.sql'}
+        not_the_imports = {'.github/workflows/deploy.yml', 'backend/d1/preprod_copy.py', 'preprod/contact-columns.json',
+                           'preprod/after-seed.sql'}
         self.assertEqual(loaded, set(preprod_copy.RECIPE) - not_the_imports, 'the files the import loads and the recipe differ')
         for rel in preprod_copy.RECIPE:
             if rel != 'preprod/after-seed.sql':

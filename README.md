@@ -692,7 +692,7 @@ copy of the live database into the pre-prod database: not needed: it holds what 
 | `needed, because the live database has changed since the pre-prod database was copied from it` | a release has applied a migration or imported documents since, or the live database was restored |
 | `needed, because this commit's data pin differs from the one the pre-prod database was built from` | the merge moved `backend/atlas-source.json`'s commit or changed a file under `countries/IN/inputs/` |
 | `needed, because this commit's migrations are not the ones the pre-prod database was built with` | a migration file was edited or removed with none pending |
-| `needed, because the steps that build the pre-prod database have changed since it was built …` | `deploy.yml`, `backend/d1/ingest.py` or a file it loads, `backend/d1/preprod_copy.py`, or a `countries/*/sources.json` changed. A new version of the tool's actions is a change to `deploy.yml` |
+| `needed, because the steps that build the pre-prod database have changed since it was built …` | `deploy.yml`, `backend/d1/ingest.py` or a file it loads, `backend/d1/preprod_copy.py`, a `countries/*/sources.json`, or `preprod/contact-columns.json` changed. A new version of the tool's actions is a change to `deploy.yml`. The declaration in `preprod/` is there because the tool replaces the email addresses of the columns it names while it copies, so a change to it reaches pre-prod only through a copy |
 | `not needed: …` | none of the above. No copy is made, the migrations step finds none pending, the import prints `none needed`, and the run writes no row to any database |
 
 How it knows. The last step of a green pre-prod deploy that copied writes a small table into the

@@ -117,7 +117,7 @@ class WhatAStateAndAPinAre(Answers):
     def checkout(self):
         root = self.root / 'checkout'
         for rel in ('backend/atlas-source.json', 'backend/migrations', '.github/workflows/deploy.yml', 'backend/d1/ingest.py',
-                    'countries/IN/sources.json'):
+                    'countries/IN/sources.json', 'preprod/contact-columns.json'):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             if (REPO / rel).is_dir():
                 shutil.copytree(REPO / rel, root / rel)
@@ -150,12 +150,11 @@ class WhatAStateAndAPinAre(Answers):
         (root / 'backend' / 'migrations' / '0099_new.sql').write_text('SELECT 1;\n')
         self.assertEqual(moved(), {'migrations_pin'})
         (root / 'backend' / 'migrations' / '0099_new.sql').unlink()
-        for rel in ('.github/workflows/deploy.yml', 'backend/d1/ingest.py', 'countries/IN/sources.json'):
+        for rel in ('.github/workflows/deploy.yml', 'backend/d1/ingest.py', 'countries/IN/sources.json', 'preprod/contact-columns.json'):
             kept = (root / rel).read_bytes()
             (root / rel).write_bytes(kept + b'\n')
             self.assertEqual(moved(), {'recipe_pin'}, rel)
             (root / rel).write_bytes(kept)
-        (root / 'preprod').mkdir()
         (root / 'preprod' / 'after-seed.sql').write_text('SELECT 1;\n')
         self.assertEqual(moved(), {'recipe_pin'}, 'the SQL the tool runs after a copy, when there is one')
 

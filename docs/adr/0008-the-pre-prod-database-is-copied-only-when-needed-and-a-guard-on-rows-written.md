@@ -57,7 +57,7 @@ stops and raises something a person sees before the included amount can be passe
    | the live database changed | its state is not the one the record names |
    | the data pin | `backend/atlas-source.json`'s repository, commit or path, or any file under `countries/IN/inputs/`, differs from the record |
    | the migrations | the migration files differ from the record with none pending (one was edited or removed) |
-   | the recipe | `deploy.yml`, `backend/d1/ingest.py` and the modules it loads, `backend/d1/preprod_copy.py`, a `countries/*/sources.json`, or the tool's `preprod/after-seed.sql` if there is ever one, differ from the record |
+   | the recipe | `deploy.yml`, `backend/d1/ingest.py` and the modules it loads, `backend/d1/preprod_copy.py`, a `countries/*/sources.json`, `preprod/contact-columns.json` (the columns whose email addresses the tool replaces in the copy), or the tool's `preprod/after-seed.sql` if there is ever one, differ from the record |
 
    Anything the step cannot read is not a reason and not a pass: the job stops with nothing
    written.
