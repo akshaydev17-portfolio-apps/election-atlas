@@ -55,8 +55,8 @@ def map_states(data):
     return out
 
 
-def _states(theirs, ours):
-    """{their state name: (our state code, how)}."""
+def _place_states(theirs, ours):
+    """({their state name: (our state code, how)}, their names not placed, the map's codes not placed)."""
     found, left = {}, dict(ours)
     by_name = {}
     for code, state in ours.items():
@@ -74,9 +74,14 @@ def _states(theirs, ours):
         if len(same) == 1:
             found[name] = (same[0], 'seats')
             del left[same[0]]
-    rest = [n for n in theirs if n not in found]
+    return found, [n for n in theirs if n not in found], sorted(left)
+
+
+def _states(theirs, ours):
+    """{their state name: (our state code, how)}. Raises Unmatched unless every state on both sides is placed."""
+    found, rest, left = _place_states(theirs, ours)
     if rest or left:
-        raise Unmatched(f'states not paired: the publisher\'s {sorted(rest)}, the map\'s {sorted(left)}')
+        raise Unmatched(f'states not paired: the publisher\'s {sorted(rest)}, the map\'s {left}')
     return found
 
 
@@ -131,3 +136,36 @@ def pair(theirs, ours):
         for uid, (seat, seat_how) in sorted(_seats(theirs[name], ours[code]['seats'], f'{code} ({name})').items()):
             out['seats'][uid] = {'state': code, 'name': ours[code]['seats'][uid], 'theirs': seat, 'how': seat_how}
     return out
+
+
+def pair_each(theirs, ours):
+    """As pair(), judged state by state, for a publisher whose seats are asked for one state at a time.
+
+    `theirs` is {state name: [seat names]}, with None for a state whose seats could not be read.
+    Returns (the pairing, as pair() gives it, of every state whose seats pair one to one,
+             {the map's state code: why none of its seats is paired}).
+
+    A state is left out whole, and no seat of it is guessed at, when its seats could not be read or do
+    not pair one to one with the map's. Every state whose seats were read must still be placed, by
+    its name or by its set of seats, or Unmatched is raised and nothing is paired: a state that
+    cannot be placed could be any of those left. A state whose seats could not be read is placed
+    by its name alone; when its name is not the map's, the map's state left over is left out."""
+    found, rest, left = _place_states({name: seats or [] for name, seats in theirs.items()}, ours)
+    unread = sorted(name for name in rest if theirs[name] is None)
+    if sorted(rest) != unread or len(left) != len(unread):
+        raise Unmatched(f'states not paired: the publisher\'s {sorted(name for name in rest if theirs[name] is not None)}, the map\'s {left}')
+    out = {'states': {}, 'seats': {}}
+    left_out = {code: f'no state of the publisher\'s list is placed here: the seats of {unread} could not be read' for code in left}
+    for name, (code, how) in sorted(found.items(), key=lambda item: item[1][0]):
+        if theirs[name] is None:
+            left_out[code] = f'the seats of {name!r} could not be read'
+            continue
+        try:
+            seats = _seats(theirs[name], ours[code]['seats'], f'{code} ({name})')
+        except Unmatched as error:
+            left_out[code] = str(error)
+            continue
+        out['states'][code] = {'name': name, 'how': how}
+        for uid, (seat, seat_how) in sorted(seats.items()):
+            out['seats'][uid] = {'state': code, 'name': ours[code]['seats'][uid], 'theirs': seat, 'how': seat_how}
+    return out, left_out
