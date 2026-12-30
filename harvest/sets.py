@@ -157,6 +157,7 @@ def plan(found, before, held_before, today):
     `held` is what the manifest is to remember: for each held seat the check, the count, and the days it was seen."""
     held_before = held_before if isinstance(held_before, dict) else {}
     out = {'publish': [], 'same': [], 'held': {}, 'released': [], 'kept': [], 'absent': [], 'notes': []}
+    released = {}       # {seat id: (what is held of it if it is not published after all, the check it failed)}
     for uid in sorted(found['parts']):
         new, old = found['parts'][uid], before.get(uid)
         if old and old['content'] == new['content']:
@@ -169,12 +170,11 @@ def plan(found, before, held_before, today):
         was = held_before.get(uid)
         again = isinstance(was, dict) and was.get('check') == check[0] and was.get('value') == new['works']
         days = sorted(set((was.get('days') or []) if again else []) | {today})
+        held = {'check': check[0], 'value': new['works'], 'before': old['works'], 'days': days}
         if len(days) >= DAYS_TO_ACCEPT:
-            out['publish'].append(uid)
-            out['released'].append(uid)
-            out['notes'].append(f'{uid}: {check[1]}; the same count was seen on {len(days)} days ({", ".join(days)}), so it is published')
+            released[uid] = held, check[1]
         else:
-            out['held'][uid] = {'check': check[0], 'value': new['works'], 'before': old['works'], 'days': days}
+            out['held'][uid] = held
             out['notes'].append(f'{uid}: {check[1]}; held, day {len(days)} of {DAYS_TO_ACCEPT} for this count')
     for uid in sorted(found['failed']):
         out['kept' if uid in before else 'absent'].append(uid)
@@ -182,9 +182,19 @@ def plan(found, before, held_before, today):
             out['held'][uid] = held_before[uid]
     out['failing'] = len(found['failed']) + sum(1 for uid in out['held'] if uid in found['parts'])
     out['refused'] = out['failing'] > LIMIT
+    for uid, (held, why) in released.items():
+        seen = f'{uid}: {why}; the same count was seen on {len(held["days"])} days ({", ".join(held["days"])})'
+        if out['refused']:
+            out['held'][uid] = held
+            out['notes'].append(f'{seen}; held, as nothing of this run is published')
+        else:
+            out['publish'].append(uid)
+            out['released'].append(uid)
+            out['notes'].append(f'{seen}, so it is published')
+    out['publish'].sort()
     if out['refused']:
         out['notes'].append(f'{out["failing"]} seats failed or are held, more than the limit of {LIMIT}: nothing of this run is published')
-        out['publish'], out['released'] = [], []
+        out['publish'] = []
     return out
 
 

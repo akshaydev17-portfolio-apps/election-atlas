@@ -289,6 +289,22 @@ class ARecordThatShrank(Weeks):
         self.assertIn('released', said)
         self.assertIn('S91_1: the published record has 20 works and this one none', report['notes'][0])
 
+    def test_a_seat_due_for_release_in_a_run_that_publishes_nothing_keeps_its_days_and_is_released_by_the_next(self):
+        self.portal.drop_works('S91_1')
+        self.publish(7)
+        self.publish(14)
+        for uid in (*TWELVE[1:], 'S92_5'):
+            self.fail_seat(uid)
+        status, report, said = self.publish(21)
+        days = ['2027-01-09', '2027-01-16', '2027-01-23']
+        self.assertEqual((status, report['sets']['fund']['refused'], report['sets']['fund']['released']), (1, True, []))
+        self.assertEqual((self.index()[2], self.bucket.manifest()['held']['fund']['seats']['S91_1']['days']), (self.first[2], days))
+        self.assertNotIn('so it is published', ' '.join(report['notes']))
+        self.portal.answers.clear()
+        status, report, said = self.publish(28)
+        self.assertEqual((status, report['sets']['fund']['released'], self.index()[2]['S91_1']['works'], self.bucket.manifest()['held']),
+                         (0, ['S91_1'], 0, {}), said)
+
     def test_a_second_run_on_the_same_day_is_not_a_second_day(self):
         self.portal.drop_works('S91_1')
         self.publish(7)
