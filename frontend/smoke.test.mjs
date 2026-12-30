@@ -884,6 +884,114 @@ test('a zoomed map is moved by a drag, which opens no page; "Whole map" brings i
   assert.deepEqual(problems, []);
 });
 
+const viewOf = (page, id) => page.$eval(`#${id} .view`, (g) => {
+  const m = new DOMMatrix(getComputedStyle(g).transform);
+  return { k: m.a, x: m.e, y: m.f };
+});
+const zoomIn = async (page, id, presses) => {
+  await page.$eval(`#${id}`, (svg) => svg.scrollIntoView({ block: 'center' }));
+  for (let n = 0; n < presses; n++) {
+    await (await page.$(`#${id} + .zoom .zoom-in`)).click();
+    await settle();
+  }
+};
+
+test('a zoomed Lok Sabha map is shown whole when a state-level year is picked, and its zoom is at rest on the next constituency year', async () => {
+  const { page, problems } = await openState('IN-MH', MAP_VIEWS[0][1]);
+  const pick = (year) => page.$eval(`section:has(#map-pc) button[data-year="${year}"]`, (b) => b.click());
+  await zoomIn(page, 'map-pc', 2);
+  assert.equal((await viewOf(page, 'map-pc')).k, 4);
+  await pick(1996);
+  await page.waitForSelector('#map-pc path.stf', { timeout: 15000 });
+  await settle();
+  assert.deepEqual(await viewOf(page, 'map-pc'), { k: 1, x: 0, y: 0 });
+  assert.equal(await page.$('.map-box.zoomed'), null, 'a swipe over the map scrolls the page');
+  await pick(2024);
+  await page.waitForSelector('#map-pc path.pc', { timeout: 15000 });
+  await settle();
+  assert.deepEqual(await viewOf(page, 'map-pc'), { k: 1, x: 0, y: 0 });
+  assert.deepEqual(await page.$$eval('#map-pc + .zoom button', (bs) => bs.map((b) => b.disabled)), [true, false, true]);
+  await page.close();
+  assert.deepEqual(problems, []);
+});
+
+test('a press let go outside a zoomed map ends there: the map does not follow the bare pointer back in', async () => {
+  const { page, problems } = await openState('IN-MH', MAP_VIEWS[0][1]);
+  await zoomIn(page, 'map-pc', 2);
+  const before = await viewOf(page, 'map-pc');
+  const box = await (await page.$('#map-pc')).boundingBox();
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + 3, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 12, y);
+  await page.mouse.up();
+  await page.mouse.move(box.x + 40, y);
+  await page.mouse.move(box.x + box.width / 2, y + 50, { steps: 5 });
+  await settle();
+  assert.deepEqual(await viewOf(page, 'map-pc'), before);
+  assert.equal(await page.$('.map-box.dragging'), null);
+  await page.close();
+  assert.deepEqual(problems, []);
+});
+
+test('Enter on a Lok Sabha seat opens its MP page straight after a zoomed map was dragged by touch', async () => {
+  const { page, problems } = await openState('IN-MH', MAP_VIEWS[1][1]);
+  await zoomIn(page, 'map-pc', 2);
+  const before = await viewOf(page, 'map-pc');
+  const box = await (await page.$('#map-pc')).boundingBox();
+  const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.touchscreen.touchStart(from.x, from.y);
+  for (let n = 1; n <= 4; n++) await page.touchscreen.touchMove(from.x + 10 * n, from.y + 5 * n);
+  await page.touchscreen.touchEnd();
+  await settle();
+  assert.notDeepEqual(await viewOf(page, 'map-pc'), before, 'the touch dragged the map');
+  const href = await page.$eval('#map-pc a', (a) => { a.focus(); return a.getAttribute('href'); });
+  await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0', timeout: 10000 }), page.keyboard.press('Enter')]);
+  assert.equal(await page.evaluate(() => location.pathname + location.search), href);
+  await page.close();
+  assert.deepEqual(problems, []);
+});
+
+test('Tab on a zoomed map brings each seat into the frame at the same zoom, with its own result card beside it, also under a resting pointer', async () => {
+  const { page, problems } = await openState('IN-UP', MAP_VIEWS[0][1]);
+  await zoomIn(page, 'map-pc', 2);
+  const { k } = await viewOf(page, 'map-pc');
+  const box = await (await page.$('#map-pc')).boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.$eval('#map-pc a', (a) => a.focus({ preventScroll: true }));
+  for (let n = 0; n < 8; n++) {
+    await page.keyboard.press('Tab');
+    await new Promise((r) => setTimeout(r, 250));
+    const seat = await page.evaluate(() => {
+      const a = document.activeElement;
+      return { key: a.getAttribute('data-key'), name: a.getAttribute('aria-label').replace(/, Lok Sabha constituency$/, '') };
+    });
+    const now = await seatNow(page, 'map-pc', seat.key, TAP);
+    assert.ok(now.inFrame, `${seat.name} is in the frame`);
+    assert.equal((await viewOf(page, 'map-pc')).k, k, seat.name);
+    assert.equal(now.card, seat.name);
+    const seen = await page.evaluate(() => {
+      const c = document.querySelector('#card').getBoundingClientRect();
+      const s = document.activeElement.querySelector('path').getBoundingClientRect();
+      const m = document.querySelector('#map-pc').getBoundingClientRect();
+      return { mapInView: m.top >= -1 && m.bottom <= innerHeight + 1, beside: c.left < s.right + 30 && c.right > s.left - 30 && c.top < s.bottom + 30 && c.bottom > s.top - 30 };
+    });
+    assert.deepEqual(seen, { mapInView: true, beside: true }, seat.name);
+  }
+  // the pointer takes the card back as soon as it moves
+  const map = await (await page.$('#map-pc')).boundingBox();
+  const at = { x: map.x + map.width / 2 + 5, y: map.y + map.height / 2 + 5 };
+  await page.mouse.move(at.x, at.y);
+  await settle();
+  const [under, card] = await page.evaluate(({ x, y }) => [
+    document.elementFromPoint(x, y).closest('a')?.getAttribute('aria-label').replace(/, Lok Sabha constituency$/, ''),
+    document.querySelector('#card.on h3')?.textContent], at);
+  assert.ok(under);
+  assert.equal(card, under);
+  await page.close();
+  assert.deepEqual(problems, []);
+});
+
 /* Puducherry lies in four parts hundreds of kilometres apart. Each is drawn in
    its own named frame; Mahe, which the Lok Sabha map holds no shape for, keeps
    its frame there, and the frame says so. */

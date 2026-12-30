@@ -720,6 +720,7 @@ const StateMap = memo(function StateMap(props: {
   const drag = useRef<{ id: number; x: number; y: number; from: View; moved: boolean } | null>(null);
   /* A drag ends in a click on whatever lies under the pointer: that click is not one. */
   const dragged = useRef(false);
+  const keyed = useRef(false);
 
   useLayoutEffect(() => {
     const el = svg.current;
@@ -781,7 +782,8 @@ const StateMap = memo(function StateMap(props: {
   }, [size, shapes, stateFeature, areas]);
 
   /* Another map, or the same one at another size, is shown whole. */
-  useEffect(() => { setView(WHOLE); }, [geom]);
+  const oneFill = wholeFill !== null;
+  useEffect(() => { setView(WHOLE); }, [geom, oneFill]);
 
   const focusD = useMemo(() => {
     if (!geom || wholeFill !== null) return '';
@@ -811,7 +813,7 @@ const StateMap = memo(function StateMap(props: {
         id={props.svgId} ref={svg} role="group" aria-label={props.label}
         viewBox={geom ? `0 0 ${geom.W} ${geom.H}` : undefined}
         onPointerOver={e => {
-          if (drag.current?.moved) return;
+          if (drag.current?.moved || keyed.current) return;
           const key = keyOf(e.target);
           if (key) props.onOver(which, key, e.clientX, e.clientY);
         }}
@@ -820,6 +822,9 @@ const StateMap = memo(function StateMap(props: {
           if (k > 1 && e.button === 0) drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, from: view, moved: false };
         }}
         onPointerMove={e => {
+          const wasKeyed = keyed.current;
+          keyed.current = false;
+          if (drag.current && !(e.buttons & 1)) { drag.current = null; setDragging(false); }
           const g = drag.current;
           if (g && g.id === e.pointerId && geom) {
             const dx = e.clientX - g.x, dy = e.clientY - g.y;
@@ -833,28 +838,41 @@ const StateMap = memo(function StateMap(props: {
             setView(clampView({ k: g.from.k, x: g.from.x + dx, y: g.from.y + dy }, geom.W, geom.H, geom.K));
             return;
           }
-          if (keyOf(e.target)) props.onMove(e.clientX, e.clientY);
+          const key = keyOf(e.target);
+          if (key && wasKeyed) props.onOver(which, key, e.clientX, e.clientY);
+          else if (key) props.onMove(e.clientX, e.clientY);
         }}
         onPointerUp={e => { if (drag.current?.id === e.pointerId) { drag.current = null; setDragging(false); } }}
         onPointerCancel={e => { if (drag.current?.id === e.pointerId) { drag.current = null; setDragging(false); } }}
         onClickCapture={e => {
-          if (dragged.current) { dragged.current = false; e.preventDefault(); e.stopPropagation(); return; }
           /* A key press on a link (a click with no pointer) opens it at any size. */
-          if (!geom || !zoomable || e.detail === 0) return;
+          if (e.detail === 0) return;
+          if (dragged.current) { dragged.current = false; e.preventDefault(); e.stopPropagation(); return; }
+          if (!geom || !zoomable) return;
           const key = keyOf(e.target);
           const w = key ? geom.widest.get(key) : undefined;
           if (!w || w.d * k >= TAP) return;
           e.preventDefault();
           setView(zoomTo(w.x, w.y, Math.max(k, tapZoom(w.d)), geom.W, geom.H, geom.K));
         }}
-        onPointerLeave={() => props.onLeave(which)}
+        onPointerLeave={() => { if (!keyed.current) props.onLeave(which); }}
         onFocus={e => {
           const key = keyOf(e.target);
           if (!key) return;
-          const r = (e.target as Element).getBoundingClientRect();
+          const w = geom?.widest.get(key);
+          if (geom && w && k > 1 && e.target.matches(':focus-visible')) {
+            const to = zoomTo(w.x, w.y, k, geom.W, geom.H, geom.K);
+            keyed.current = true;
+            setView(to);
+            e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            const box = e.currentTarget.getBoundingClientRect();
+            props.onOver(which, key, box.left + to.x + w.x * k, box.top + to.y + w.y * k);
+            return;
+          }
+          const r = e.target.getBoundingClientRect();
           props.onOver(which, key, r.left + r.width / 2, r.top + r.height / 2);
         }}
-        onBlur={() => props.onLeave(which)}
+        onBlur={() => { keyed.current = false; props.onLeave(which); }}
       >
         {geom && (
           <>
