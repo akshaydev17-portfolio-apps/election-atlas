@@ -86,8 +86,9 @@ with `v9.0.0`, `flags notes --env preprod` must print `before` with all six line
   refusals: an incomplete list, and a record written twice from copies that did not show each
   other. The answer to the second, `--lost`, is given from the fleet's machine, not in a job.
 - Copies are never deleted: each write of a document adds one key to the store.
-- Pull requests 45, 46 and 48 were open against `v8.0.0` lines when this was written; where they
-  touch a `uses:` line the version is reconciled at their merge.
+- Pull requests 45 and 46 were open against `v8.0.0` lines when this was written; where they
+  touch a `uses:` line the version is reconciled at their merge. Pull request 48 (ADR 0008) merged
+  first, and its lines are among the ten above.
 
 ## What was run, and what only the real stores can show
 

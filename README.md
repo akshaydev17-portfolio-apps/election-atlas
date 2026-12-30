@@ -802,7 +802,7 @@ Not yet held to the rule: that end-of-job report (`backend/d1/rows_read.py`) sti
 read, for each query and from D1's 24-hour analytics. A separate change, already queued, removes
 them. The step that compares the export with the committed files also still prints how many files
 it wrote and compared. What the tool's own actions print is outside this repository's control and
-is set by the version pinned; at `v8.0.0`, `seed` and `migrate` print no figure about the data.
+is set by the version pinned; at `v9.0.0`, `seed` and `migrate` print no figure about the data.
 
 So that the saving can still be seen, the same report says in words, in the log and in the job
 summary, what the deploy did:
