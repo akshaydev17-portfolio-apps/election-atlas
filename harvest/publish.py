@@ -3,7 +3,7 @@
 
     python3 harvest/publish.py --instance preprod --bucket <bucket> --check [--report <file>]
     python3 harvest/publish.py --instance preprod --bucket <bucket> --documents <directory> [--report <file>]
-    python3 harvest/publish.py --instance preprod --bucket <bucket> --rollback-to 20261230T211700Z [--report <file>]
+    python3 harvest/publish.py --instance preprod --bucket <bucket> --rollback-to 20261230T211700Z [--only fund] [--report <file>]
 
 --instance is the instance of the job (harvest/instances.py; there is one,
 `preprod`) and --bucket the bucket the workflow read from the Worker config
@@ -67,11 +67,33 @@ back, the run cannot tell which set is published. It says exactly that, fails,
 and reports the manifest as written and unconfirmed, so the record job still
 records it. Any failure before that write leaves the manifest as it was.
 
+A record kept seat by seat (the fund) is a set (harvest/sets.py): one object
+for each seat, and an index that names them, which is the document the manifest
+names. The Harvester hands on the seats' objects; the index is put together
+here, against the published one. A seat whose record is the published one, fact
+for fact, keeps its entry, and so does a seat whose record the run could not
+build. A seat whose record shrank in a way a fund record does not shrink is
+held, as a roster is, and released when the same count has been seen on three
+different days. When more seats failed or are held than the set's limit,
+nothing of the run is published. Any seat failed or held makes the run exit 1
+after publishing the rest. An index older than 15 days behind runs that pass
+is reported as stale, for the alert issue, and does not fail the run.
+
+Two Harvesters publish into one manifest. Each reads it, changes only the kinds
+it built and leaves the others as they are; and it reads the manifest once
+more just before writing its own, and takes the other kinds from that, so that
+what another Harvester published while this one was writing is not lost. Two
+publishes whose last writes fall within the same moment can still lose one:
+the next run of that Harvester finds its document differs and publishes again.
+
 --rollback-to puts back the set a kept manifest names: every object it names
 must still be in the bucket with the bytes it names, and then that set is
 written as the current manifest. Nothing is fetched and no document is written.
 The next scheduled run publishes what the source says then, so a rollback
-holds only while the workflow is disabled or the fault is fixed.
+holds only while the workflow is disabled or the fault is fixed. With --only
+<kind> it puts back that kind alone and leaves the others as they are: the
+fund's rollback does not move the roster. Of a set it is the index that is
+checked; the parts it names are not read again, since nothing deletes them.
 
 Nothing is ever deleted: superseded documents and kept manifests stay in the
 bucket.
@@ -93,10 +115,11 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 if __package__ in (None, ''):
     sys.path.insert(0, str(REPO))
-from harvest import instances, mpdocs, r2s3  # noqa: E402
+from harvest import instances, mpdocs, r2s3, sets  # noqa: E402
 from harvest.validate import validate  # noqa: E402
 
 DAYS_TO_ACCEPT = 3
+PROBLEMS_SAID = 10      # of the problems found in a Harvester's output; the rest are counted
 # the environment variables the key is read from, and nothing else is: the workflow fills them from the instance's GitHub environment
 KEY_ID, SECRET, ACCOUNT = 'MP_HARVEST_R2_ACCESS_KEY_ID', 'MP_HARVEST_R2_SECRET_ACCESS_KEY', 'CLOUDFLARE_ACCOUNT_ID'
 
@@ -106,11 +129,12 @@ class Stopped(Exception):
 
     `refused`: the bucket answered a request and said no, so that request did not take effect.
     `exists`: the bucket refused a write because it already holds the name.
+    `logged`: what the public log says instead, when the message names a seat; the report and the alert issue have the message.
     """
 
-    def __init__(self, message, refused=False, exists=False):
+    def __init__(self, message, refused=False, exists=False, logged=None):
         super().__init__(message)
-        self.refused, self.exists = refused, exists
+        self.refused, self.exists, self.logged = refused, exists, logged or message
 
 
 class Unconfirmed(Exception):
@@ -171,8 +195,8 @@ def load(documents):
         index = json.loads((documents / mpdocs.INDEX).read_text(encoding='utf-8'))
     except (OSError, ValueError) as error:
         raise Stopped(f'no readable {mpdocs.INDEX} in {documents}') from error
-    if not isinstance(index, dict) or index.get('schema') != mpdocs.SCHEMA or not isinstance(index.get('documents'), dict) or not index['documents'] \
-            or not isinstance(index.get('unbuilt'), dict):
+    if not isinstance(index, dict) or index.get('schema') != mpdocs.SCHEMA or not isinstance(index.get('documents'), dict) \
+            or not isinstance(index.get('sets', {}), dict) or not (index['documents'] or index.get('sets')) or not isinstance(index.get('unbuilt'), dict):
         raise Stopped(f'{mpdocs.INDEX} is not a {mpdocs.SCHEMA} index of documents')
     stored, problems = {}, []
     for kind, found in index['documents'].items():
@@ -189,9 +213,109 @@ def load(documents):
         if not wrong and not isinstance(found.get('floors', []), list):
             wrong = [f'{kind}: floors is not a list']
         problems += wrong
+    logged = list(problems)
+    for kind, found in index.get('sets', {}).items():
+        wrong = load_set(documents, kind, found)
+        problems += wrong
+        if wrong:
+            logged.append(f'{kind}: the set or some of its parts; the alert issue says which and how')
     if problems:
-        raise Stopped('the documents are not what their index says: ' + '; '.join(problems))
+        more = f'; and {len(problems) - PROBLEMS_SAID} more' if len(problems) > PROBLEMS_SAID else ''
+        said = 'the documents are not what their index says: '
+        raise Stopped(said + '; '.join(problems[:PROBLEMS_SAID]) + more, logged=said + '; '.join(logged))
     return index, stored
+
+
+def part_path(documents, key):
+    """Where a part named by `key` is in a Harvester's output directory. The key has passed sets.check_seat."""
+    return Path(documents) / key[len(mpdocs.PREFIX):]
+
+
+def load_set(documents, kind, found):
+    """What is wrong with a set of a Harvester's output (harvest/sets.py): its sources, and every part against its entry."""
+    problems = sets.check_set(kind, found)
+    if problems:
+        return problems
+    problems = [f'{kind}: {problem}' for problem in validate({'provenance': 'published', 'source': found['source'], 'sources': found['sources']}, None, [])]
+    for uid, entry in found['parts'].items():
+        wrong = sets.check_seat(kind, uid, entry, sets.PART_KEYS)
+        if not wrong:
+            try:
+                data = part_path(documents, entry['key']).read_bytes()
+            except OSError:
+                wrong = [f'{kind}/{uid}: the file the index names is not there']
+        if not wrong:
+            wrong = sets.check_part(kind, uid, entry, data)
+        if not wrong:
+            wrong = [f'{kind}/{uid}: {problem}' for problem in validate(json.loads(data), None, [])]
+        problems += wrong
+    return problems
+
+
+def published_index(bucket, entry, kind):
+    """The seats of the index the manifest names for a set, {seat id: entry}; {} when it names none. Raises Stopped."""
+    if entry is None:
+        return {}
+    data = bucket.get(entry['key'])
+    problems = [f'{entry["key"]}, which the manifest names, is not in the bucket'] if data is None else mpdocs.check_entry(kind, entry, data)
+    if problems:
+        raise Stopped('the published index cannot be read: ' + '; '.join(problems))
+    try:
+        return sets.published_seats(json.loads(data), kind)
+    except ValueError as error:
+        said = f'{entry["key"]} in the bucket is not an index this job wrote'
+        raise Stopped(f'{said}: {error}', logged=f'{said}; the alert issue says how') from error
+
+
+def age_in_days(fetched_at, now):
+    """Whole days since an ISO time of a manifest's entry; None when it cannot be read."""
+    try:
+        then = dt.datetime.strptime(str(fetched_at), '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=dt.timezone.utc)
+    except ValueError:
+        return None
+    return (now - then).days
+
+
+def plan_set(kind, found, bucket, entry, held_before, today, say):
+    """What to do with a set (harvest/sets.py): (the plan, the published index's seats, what the report says of it)."""
+    seats_before = published_index(bucket, entry, kind)
+    made = sets.plan(found, seats_before, (held_before or {}).get('seats'), today)
+    total = lambda seats: sum(seat['works'] for seat in seats.values())     # noqa: E731
+    after = dict(seats_before, **{uid: found['parts'][uid] for uid in made['publish']})
+    said = {'published': made['publish'], 'released': made['released'], 'held': {uid: made['held'][uid] for uid in made['held'] if uid in found['parts']},
+            'failed': found['failed'], 'kept': made['kept'], 'absent': made['absent'], 'failing': made['failing'], 'refused': made['refused'],
+            'limit': sets.LIMIT, 'seats': {'before': len(seats_before), 'after': len(after), 'same': len(made['same'])},
+            'works': {'before': total(seats_before), 'after': total(after)}}
+    if made['refused']:
+        say(f'{kind}: more seats failed or are held than the limit of {sets.LIMIT}: nothing of this run is published')
+    elif made['publish']:
+        say(f'{kind}: the seats whose record changed and passed their checks are to be published' + (
+            '; some were held before and are released, the same count having been seen on '
+            f'{sets.DAYS_TO_ACCEPT} different days' if made['released'] else ''))
+    else:
+        say(f'{kind}: no seat\'s record is to be published: left as it was')
+    if said['held'] and not made['refused']:
+        say(f'{kind}: some seats failed a check against the published record and are held, until the same count has been seen on '
+            f'{sets.DAYS_TO_ACCEPT} different days')
+    if found['failed'] and not made['refused']:
+        say(f'{kind}: some seats\' documents were not built: each keeps what is published for it')
+    return made, seats_before, said
+
+
+def write_set(kind, found, made, seats_before, documents, bucket, say):
+    """Write a set's changed parts, each read back, then its index: (the index's entry for the manifest)."""
+    for uid in made['publish']:
+        key = found['parts'][uid]['key']
+        put_checked(bucket, key, part_path(documents, key).read_bytes())
+    say(f'{kind}: every part that changed is in the bucket, written and read back or there already with the same bytes')
+    doc = sets.index_document(kind, found, seats_before, made['publish'])
+    problems = validate(doc, None, [])
+    if problems:
+        raise Stopped(f'the {kind} index is refused by the provenance gate: ' + '; '.join(problems))
+    stored, entry = mpdocs.entry(doc)
+    wrote = put_checked(bucket, entry['key'], stored)
+    say(f'{kind}: {entry["key"]} {"written and read back" if wrote else "was already in the bucket with these bytes"}')
+    return {name: entry[name] for name in mpdocs.ENTRY_KEYS}
 
 
 def read_manifest(bucket, key=mpdocs.MANIFEST_KEY):
@@ -302,15 +426,17 @@ def unconfirmed(report, error):
 def publish(documents, bucket, now, say=print):
     """Steps 1 to 6 of the header. Returns the report. Raises Stopped."""
     index, stored = load(documents)
-    say(f'the documents are the ones their index names: {", ".join(sorted(stored))}')
+    say(f'the documents are the ones their index names: {", ".join(sorted([*stored, *index.get("sets", {})]))}')
     current = read_manifest(bucket)
     say('the bucket has no manifest yet: a first publish' if current is None else f'the bucket\'s manifest was published {current.get("published_at")}')
     before = (current or {}).get('documents', {})
     held_before = (current or {}).get('held', {})
     today = now.strftime('%Y-%m-%d')
     report = {'ok': True, 'changed': False, 'manifest': None, 'published': [], 'same': [], 'held': {}, 'unbuilt': index['unbuilt'], 'notes': [],
-              'documents': {}, 'seats_changed': {}, 'rolled_back_to': None}
-    held = {kind: entry for kind, entry in held_before.items() if kind not in index['documents']}
+              'documents': {}, 'seats_changed': {}, 'rolled_back_to': None, 'sets': {}, 'stale': {}}
+    index_sets = index.get('sets', {})
+    mine = set(index['documents']) | set(index_sets)
+    held = {kind: entry for kind, entry in held_before.items() if kind not in mine}
     for kind in sorted(index['documents']):
         found = index['documents'][kind]
         what, holding, note, logged = decide(found, before.get(kind), held_before.get(kind), today)
@@ -323,18 +449,43 @@ def publish(documents, bucket, now, say=print):
             report['held'][kind] = holding
         else:
             report['same' if what == 'same' else 'published'].append(kind)
+    plans = {}
+    for kind in sorted(index_sets):
+        made, seats_before, report['sets'][kind] = plan_set(kind, index_sets[kind], bucket, before.get(kind), held_before.get(kind), today, say)
+        plans[kind] = made, seats_before
+        report['documents'][kind] = {'before': (before.get(kind) or {}).get('content'), 'after': (before.get(kind) or {}).get('content')}
+        report['notes'] += [f'{kind}/{note}' for note in made['notes']]
+        report['same' if not made['publish'] else 'published'].append(kind)
+        if made['held']:
+            held[kind] = {'seats': made['held']}
+    trouble = any(found['failing'] for found in report['sets'].values())
     if not report['published'] and held == held_before:
         say('nothing new: no object and no manifest written' if not held else 'nothing new and the same documents held: nothing written')
-        report['ok'] = not held and not report['unbuilt']
+        report['ok'] = not report['held'] and not report['unbuilt'] and not trouble
+        report['stale'] = stale(index_sets, before, now)
         return report
     documents_now = dict(before)
     for kind in report['published']:
+        if kind in index_sets:
+            documents_now[kind] = write_set(kind, index_sets[kind], *plans[kind], documents, bucket, say)
+            report['documents'][kind]['after'] = documents_now[kind]['content']
+            report['seats_changed'][kind] = plans[kind][0]['publish']
+            continue
         found = index['documents'][kind]
         if 'seats' in (json.loads(stored[kind]).get('data') or {}):
             report['seats_changed'][kind] = seats_changed(bucket, before.get(kind), stored[kind])
         wrote = put_checked(bucket, found['key'], stored[kind])
         say(f'{kind}: {found["key"]} {"written and read back" if wrote else "was already in the bucket with these bytes"}')
         documents_now[kind] = {name: found[name] for name in mpdocs.ENTRY_KEYS}
+    # Another Harvester may have published while this one was writing its objects. What it published and what it holds
+    # are taken from the manifest as it is now, read again just before this run's own is written.
+    latest = read_manifest(bucket)
+    if latest != current:
+        say('the manifest changed while this run was writing: the documents of the other kinds are taken as they are now')
+        theirs, theirs_held = (latest or {}).get('documents', {}), (latest or {}).get('held', {})
+        documents_now = {**{kind: entry for kind, entry in theirs.items() if kind not in mine},
+                         **{kind: entry for kind, entry in documents_now.items() if kind in mine}}
+        held = {**{kind: entry for kind, entry in theirs_held.items() if kind not in mine}, **{kind: entry for kind, entry in held.items() if kind in mine}}
     manifest = {'schema': mpdocs.SCHEMA, 'published_at': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'harvester': index.get('harvester'),
                 'documents': documents_now, 'held': held}
     try:
@@ -342,12 +493,29 @@ def publish(documents, bucket, now, say=print):
     except Unconfirmed as error:
         return unconfirmed(report, error)
     report['changed'] = True
-    report['ok'] = not held and not report['unbuilt']
+    report['ok'] = not report['held'] and not report['unbuilt'] and not trouble
+    report['stale'] = stale(index_sets, documents_now, now)
     return report
 
 
-def rollback(stamp, bucket, now, say=print):
-    """Write the set a kept manifest names as the current one. Returns the report. Raises Stopped."""
+def stale(index_sets, documents, now):
+    """The sets of this run whose published index is older than sets.STALE_DAYS: {kind: {'fetched_at', 'days'}}.
+
+    An index is written anew by every run that finds a seat changed, and the portal changes every week. One that old,
+    behind runs that passed, means no run has found anything new for that long, which is worth a person's look."""
+    found = {}
+    for kind in index_sets:
+        days = age_in_days((documents.get(kind) or {}).get('fetched_at'), now)
+        if days is not None and days > sets.STALE_DAYS:
+            found[kind] = {'fetched_at': documents[kind]['fetched_at'], 'days': days, 'limit': sets.STALE_DAYS}
+    return found
+
+
+def rollback(stamp, bucket, now, say=print, only=None):
+    """Write the set a kept manifest names as the current one. Returns the report. Raises Stopped.
+
+    With `only`, a list of kinds: those kinds alone are put back as the kept manifest names them, and every
+    other kind stays as the current manifest has it."""
     try:
         key = mpdocs.kept_manifest_key(stamp)
     except ValueError as error:
@@ -356,6 +524,13 @@ def rollback(stamp, bucket, now, say=print):
     if old is None:
         raise Stopped(f'the bucket holds no {key}')
     current = read_manifest(bucket)
+    if only:
+        absent = sorted(kind for kind in only if kind not in old['documents'])
+        if absent:
+            raise Stopped(f'{key} names no {" or ".join(absent)} document, so there is none to put back')
+        kept = (current or {}).get('documents', {})
+        old = dict(old, documents={**kept, **{kind: old['documents'][kind] for kind in only}},
+                   held={kind: entry for kind, entry in (current or {}).get('held', {}).items() if kind not in only})
     for kind, found in sorted(old['documents'].items()):
         there = bucket.get(found['key'])
         problems = [f'{kind}: {found["key"]} is no longer in the bucket'] if there is None else mpdocs.check_entry(kind, found, there)
@@ -363,12 +538,15 @@ def rollback(stamp, bucket, now, say=print):
             raise Stopped('the set cannot be put back: ' + '; '.join(problems))
     say(f'every object {key} names is in the bucket with the bytes it names')
     manifest = {'schema': mpdocs.SCHEMA, 'published_at': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'harvester': old.get('harvester'),
-                'documents': old['documents'], 'held': {}, 'rolled_back_to': stamp}
+                'documents': old['documents'], 'held': old.get('held', {}) if only else {}, 'rolled_back_to': stamp}
+    if only:
+        manifest['rolled_back_only'] = sorted(only)
     before = (current or {}).get('documents', {})
     report = {'ok': True, 'changed': True, 'manifest': None,
               'published': sorted(kind for kind, found in old['documents'].items() if (before.get(kind) or {}).get('content') != found['content']),
               'same': sorted(kind for kind, found in old['documents'].items() if (before.get(kind) or {}).get('content') == found['content']),
-              'held': {}, 'notes': [f'rolled back to the manifest of {stamp}'], 'seats_changed': {}, 'rolled_back_to': stamp,
+              'held': {}, 'notes': [f'rolled back to the manifest of {stamp}' + (f', the {" and ".join(sorted(only))} alone' if only else '')],
+              'seats_changed': {}, 'rolled_back_to': stamp,
               'documents': {kind: {'before': (before.get(kind) or {}).get('content'), 'after': (old['documents'].get(kind) or {}).get('content')}
                             for kind in sorted(set(before) | set(old['documents']))}}
     try:
@@ -393,8 +571,12 @@ def main(argv=None, bucket=None, now=None, say=None, env=None):
     what.add_argument('--rollback-to', help='the time of a kept manifest, as in its name: 20261230T211700Z')
     ap.add_argument('--instance', required=True, choices=sorted(instances.INSTANCES), help='the instance of the job')
     ap.add_argument('--bucket', required=True, help='the bucket to publish to; it must be the instance\'s own')
+    ap.add_argument('--only', action='append', metavar='KIND',
+                    help='with --rollback-to: put back this kind of document alone (fund), and leave every other kind as it is')
     ap.add_argument('--report', help='write what happened here as JSON')
     args = ap.parse_args(argv)
+    if args.only and not args.rollback_to:
+        ap.error('--only goes with --rollback-to')
     say = say or (lambda line='': print(line, flush=True))
     now = now or dt.datetime.now(dt.timezone.utc)
     env = os.environ if env is None else env
@@ -406,9 +588,9 @@ def main(argv=None, bucket=None, now=None, say=None, env=None):
         if args.check:
             report = check(bucket, say)
         else:
-            report = rollback(args.rollback_to, bucket, now, say) if args.rollback_to else publish(args.documents, bucket, now, say)
+            report = rollback(args.rollback_to, bucket, now, say, args.only) if args.rollback_to else publish(args.documents, bucket, now, say)
     except Stopped as stopped:
-        say(f'STOPPED: {stopped}')
+        say(f'STOPPED: {stopped.logged}')
         report = {'ok': False, 'changed': False, 'failure': str(stopped)}
     if report.get('manifest') and report['manifest'].get('confirmed') is False:
         say(f'UNCONFIRMED: {report["failure"]}')
@@ -416,6 +598,11 @@ def main(argv=None, bucket=None, now=None, say=None, env=None):
         say(f'HELD: {", ".join(sorted(report["held"]))}. The manifest keeps the version it had.')
     for kind, why in sorted(report.get('unbuilt', {}).items()):
         say(f'NOT BUILT: {kind}: {why}. The manifest keeps the {kind} document it names, or names none, and this run fails.')
+    for kind, found in sorted(report.get('sets', {}).items()):
+        if found['failing']:
+            say(f'SEATS FAILED OR HELD: {kind}. Each keeps the record that is published for it, and this run fails; the alert issue says which and why.')
+    for kind in sorted(report.get('stale', {})):
+        say(f'STALE: no run has found a new {kind} record for longer than {sets.STALE_DAYS} days. This run does not fail for it; the alert issue is opened.')
     if args.report:
         Path(args.report).parent.mkdir(parents=True, exist_ok=True)
         Path(args.report).write_text(json.dumps(report, indent=1) + '\n', encoding='utf-8')

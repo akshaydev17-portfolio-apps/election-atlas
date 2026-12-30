@@ -272,7 +272,8 @@ class TheLastWrite(Published):
 
         def get(key):
             reads.append(key)
-            if key == mpdocs.MANIFEST_KEY and len([k for k in reads if k == mpdocs.MANIFEST_KEY]) == 2:    # the first is the read before publishing
+            # the first is the read before publishing, the second the one just before the manifest is written
+            if key == mpdocs.MANIFEST_KEY and len([k for k in reads if k == mpdocs.MANIFEST_KEY]) == 3:
                 raise publish.Stopped(f'{key} could not be read from the bucket: no answer')
             return real_get(key)
         self.bucket.get = get

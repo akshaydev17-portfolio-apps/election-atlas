@@ -7,9 +7,9 @@
 
 The three results are GitHub's words for how the jobs before this one ended
 (success, failure, cancelled, skipped); the reports are what
-`harvest/publish.py --check`, harvest/parliament.py and harvest/publish.py
-wrote with --report, when they got that far. --rollback-to is what the run was
-started with: empty for a daily run.
+`harvest/publish.py --check`, the Harvester (harvest/parliament.py or
+harvest/fund.py) and harvest/publish.py wrote with --report, when they got that
+far. --rollback-to is what the run was started with: empty for a scheduled run.
 
 The check record. A run that wrote a manifest leaves one small JSON file on the
 branch `harvest-log`, at <harvester>/<instance>/<year>/<manifest time>.json:
@@ -40,8 +40,14 @@ The alert issue. One per Harvester and instance, by its title:
     have changed nothing, or is not known to have taken effect or not. No
     later run retries it or settles it: the next scheduled run publishes what
     the source says then, which undoes a rollback that did take effect;
-  * the three jobs all succeeded: the open issue, if there is one, gets a
-    comment and is closed;
+  * a record kept seat by seat (the fund): the seats whose record could not
+    be built, by id and grouped by the reason, the seats held back and why,
+    and whether nothing of the run was published because too many failed;
+  * such a record's published index is older than its limit while the runs
+    pass: the same, though no job failed. It is the one alert that a run whose
+    three jobs all succeeded raises;
+  * the three jobs all succeeded, and nothing is stale: the open issue, if
+    there is one, gets a comment and is closed;
   * anything else (a run cancelled before the publish, a rollback that
     succeeded) leaves the issue as it is.
 
@@ -77,7 +83,9 @@ from harvest import instances  # noqa: E402
 
 BRANCH = 'harvest-log'
 BOT = 'github-actions[bot]'
-HARVESTERS = {'parliament': 'Parliament record'}
+HARVESTERS = {'parliament': 'Parliament record', 'fund': 'Fund record'}
+SOURCES = {'parliament': 'sansad.in', 'fund': 'mplads.mospi.gov.in'}        # the host each one asks, as the alert names it
+REASONS_SAID = 12   # of the different reasons seats failed for, in one alert; the rest are counted
 INSTANCES = {name: found['label'] for name, found in instances.INSTANCES.items()}     # the instances that exist; there is no other yet
 RESULTS = ('success', 'failure', 'cancelled', 'skipped')
 PAGES = 10          # of 100 open issues each, looked through for the alert issue
@@ -156,6 +164,8 @@ def check_record(harvester, instance, published, env):
         'rolled_back_to': published.get('rolled_back_to'), 'notes': published.get('notes', []),
         'commit': env.get('GITHUB_SHA'), 'run': run_url(env),
     }
+    if published.get('sets'):       # a record kept seat by seat: what each run did with the seats, by id
+        record['sets'] = published['sets']
     return f'{harvester}/{instance}/{stamp[:4]}/{stamp}.json', record
 
 
@@ -175,11 +185,62 @@ def write_record(github, path, record):
 
 # ---- the alert issue ----
 
-def what_failed(ready_result, harvest_result, publish_result, ready, harvested, published, rollback_to=None):
+def by_reason(failed):
+    """{seat id: reason} as lines for a code block, one for each reason: how many seats, which, and why."""
+    seats = {}
+    for uid, reason in sorted(failed.items()):
+        seats.setdefault(str(reason), []).append(uid)
+    ranked = sorted(seats.items(), key=lambda item: (-len(item[1]), item[0]))
+    lines = [f'{len(uids)} seat(s): {", ".join(uids[:15])}{", ..." if len(uids) > 15 else ""}\n    {reason[:300]}' for reason, uids in ranked[:REASONS_SAID]]
+    if len(ranked) > REASONS_SAID:
+        lines.append(f'and {len(ranked) - REASONS_SAID} more reason(s), for {sum(len(uids) for _, uids in ranked[REASONS_SAID:])} seat(s)')
+    return lines
+
+
+def set_lines(harvested, published, source):
+    """The lines of an alert about a record kept seat by seat (harvest/sets.py): the seats that failed or are held, and a stale index."""
+    lines = []
+    built = (harvested or {}).get('sets') or {}
+    done = (published or {}).get('sets') or {}
+    for kind in sorted(set(built) | set(done)):
+        failed = (done.get(kind) or {}).get('failed') or (built.get(kind) or {}).get('failed') or {}
+        said = done.get(kind) or {}
+        held = said.get('held') or {}
+        if said.get('refused'):
+            lines.append(f'**{kind}**: {said.get("failing")} seats failed or are held, more than the limit of {said.get("limit")}. '
+                         '**Nothing of this run was published**: that many at once is a block or a change in what the source sends.')
+        if failed:
+            lines.append(f'**{kind}**: the record of {len(failed)} seat(s) could not be built from what {source} answered. '
+                         + ('' if said.get('refused') else 'Each keeps the record that is published for it'
+                            + (f'; {len(said["absent"])} of them have none published yet.' if said.get('absent') else '.')))
+            for line in by_reason(failed):
+                lines.append(quoted(line))
+        if held:
+            lines.append(f'**{kind}**: the record of {len(held)} seat(s) shrank in a way a record does not by itself, and is held back; '
+                         'the published record is kept. The same count seen on three different days is published.')
+            lines.append(quoted('\n'.join(f'{uid}: {found.get("check")}, {found.get("before")} works published and {found.get("value")} now; '
+                                          f'seen on {", ".join(found.get("days") or [])}' for uid, found in sorted(held.items())[:30])
+                                + (f'\nand {len(held) - 30} more' if len(held) > 30 else '')))
+    requests = (harvested or {}).get('requests') or []
+    if lines and requests and (harvested or {}).get('ok'):
+        sent = (harvested or {}).get('requests_sent') or {}
+        lines.append(f'Requests that failed, of {sum(found.get("sent", 0) for found in sent.values())} sent '
+                     f'({sum(found.get("failed", 0) for found in sent.values())} failed; the first {len(requests)} are listed):')
+        lines.append(quoted('\n'.join(f'{request.get("what")} to {request.get("host")}: status {request.get("status")}, {request.get("bytes")} bytes, '
+                                      f'{request.get("attempts")} attempt(s), {request.get("reason")}' for request in requests[:20])))
+    for kind, found in sorted(((published or {}).get('stale') or {}).items()):
+        lines.append(f'**{kind}**: the published index was last built from what {source} said at {found.get("fetched_at")}, {found.get("days")} days ago: '
+                     f'no run since has found a seat whose record changed. Longer than {found.get("limit")} days of that is not expected of this source, '
+                     'and is worth a look at what the runs are being answered. This run did not fail for it.')
+    return lines
+
+
+def what_failed(ready_result, harvest_result, publish_result, ready, harvested, published, rollback_to=None, harvester='parliament'):
     """The lines of an alert: what failed or is held. Empty when nothing did."""
     lines = []
+    source = SOURCES[harvester]
     if ready_result == 'failure':
-        lines.append('The run stopped before it asked sansad.in anything: the key it publishes with is missing or cannot read the bucket. '
+        lines.append(f'The run stopped before it asked {source} anything: the key it publishes with is missing or cannot read the bucket. '
                      'Nothing was fetched and nothing was published.')
         lines.append(quoted((ready or {}).get('failure') or 'It did not say why: see the run\'s log.'))
     if harvest_result == 'failure':
@@ -196,7 +257,7 @@ def what_failed(ready_result, harvest_result, publish_result, ready, harvested, 
     done = published or {}
     unbuilt = (harvested or {}).get('unbuilt') or {}
     for kind in sorted(unbuilt):
-        lines.append(f'The **{kind}** document could not be built from what sansad.in answered, and was not published. '
+        lines.append(f'The **{kind}** document could not be built from what {source} answered, and was not published. '
                      f'The manifest keeps the {kind} document it already names, or names none if it never had one.')
         lines.append(quoted(unbuilt[kind]))
     if unbuilt and 'roster' in done.get('published', []) and (done.get('manifest') or {}).get('confirmed'):
@@ -222,14 +283,14 @@ def what_failed(ready_result, harvest_result, publish_result, ready, harvested, 
         elif done.get('failure'):
             lines.append('The publish job failed. The manifest is the one it was: whatever the job wrote before it stopped is named by no manifest.')
             lines.append(quoted(done['failure']))
-        elif published is not None and not (held or done.get('unbuilt')):
+        elif published is not None and not (held or done.get('unbuilt') or any(found.get('failing') for found in (done.get('sets') or {}).values())):
             lines.append('The publish job failed, and its report names no failure: see the run\'s log.')
     if publish_result in ('failure', 'cancelled') and published is None:
         left = f'The publish job ended as `{publish_result}` and left no report that could be read'
         lines.append(f'{left}. {unknown} See the run\'s log.' if rollback_to else
                      f'{left}, so it is **not known whether the manifest was written**. '
                      'The next run settles it: it finds nothing new if the set was published, and publishes if it was not. See the run\'s log.')
-    return lines
+    return lines + set_lines(harvested, published, source)
 
 
 def alert_issue(github, wanted):
@@ -247,14 +308,14 @@ def alert_issue(github, wanted):
 def alert(github, harvester, instance, results, reports, env, rollback_to=None):
     """Open, add to or close the alert issue. `results` and `reports` are (ready, harvest, publish). Returns what was done, in words."""
     wanted = title(harvester, instance)
-    failed = what_failed(*results, *reports, rollback_to)
+    failed = what_failed(*results, *reports, rollback_to, harvester)
     good = all(result == 'success' for result in results)
     if not failed and not good:
         return 'the alert issue is left as it is (ready {}, harvest {}, publish {})'.format(*results)
     issue = alert_issue(github, wanted)
     run = run_url(env)
     if failed:
-        after = ('This run was a rollback, and the next scheduled run does not retry it: it publishes what sansad.in says then, which undoes a rollback '
+        after = (f'This run was a rollback, and the next scheduled run does not retry it: it publishes what {SOURCES[harvester]} says then, which undoes a rollback '
                  'that did take effect. To put the set back for as long as you want it, run the rollback again and disable the workflow right after it; '
                  if rollback_to else
                  f'The pages of {INSTANCES[instance]} keep the last set that was published. The next scheduled run tries again; ')
