@@ -72,7 +72,7 @@ checks the registry's shape and that both gates read it.
 - `test_licence_statements.py`: what the repository says on the reuse of Esri
   India's assembly boundary layer is the fixed set of sentences in
   `countries/IN/boundary-licence-statements.json`. The test takes those sentences out
-  of ADR 0007, `data/geo/ac/coverage.json`, the layer's entry in `sources.json` and
+  of ADR 0010, `data/geo/ac/coverage.json`, the layer's entry in `sources.json` and
   every other listed file that names the layer, and fails if one of the words that
   file lists is left. It cannot see a sentence that uses none of those words, a
   test file, or text outside the repository (a pull request, a commit message).

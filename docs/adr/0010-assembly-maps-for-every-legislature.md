@@ -1,4 +1,4 @@
-# 7. Assembly maps for every legislature: Esri India's layer for 23, reused under a licence held by the owner
+# 10. Assembly maps for every legislature: Esri India's layer for 23, reused under a licence held by the owner
 
 Status: Accepted when this change merges
 Date: 2026-12-30

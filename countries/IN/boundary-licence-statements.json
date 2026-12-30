@@ -35,7 +35,7 @@
   ],
   "scope": {
     "whole_file": [
-      "docs/adr/0007-assembly-maps-for-every-legislature.md",
+      "docs/adr/0010-assembly-maps-for-every-legislature.md",
       "data/geo/ac/coverage.json"
     ],
     "entry_of_the_source": "countries/IN/sources.json",

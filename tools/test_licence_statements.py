@@ -3,7 +3,7 @@ layer is a fixed set of sentences, kept in countries/IN/boundary-licence-stateme
 This test reads the files that file puts in scope, takes the fixed sentences and
 field names out, and fails if a word about a licence or about the owner is left.
 
-What it covers: ADR 0007 and data/geo/ac/coverage.json in full; the layer's entry in
+What it covers: ADR 0010 and data/geo/ac/coverage.json in full; the layer's entry in
 countries/IN/sources.json, and any other string of that file that names the layer; and, in the pages, tools, harvesters and other documents listed, every file
 that names the layer. What it cannot cover: a sentence that uses none of the words;
 a test file, which holds altered sentences on purpose; and text that is not a file
