@@ -15,9 +15,10 @@ below are relative to it). A country's own harvesters live under
 
 `countries/<CC>/sources.json`, one file a country, together form the one
 allow-list: each publisher's `id`, `hosts`, `licence`, `licence_url` and
-`licence_checked` (and, where a licence asks for a credit, the
-`licence_name` and `attribution` a national record carries), and per election the official table its harvester reads and
-each second table it cross-checks before writing. `harvest/registry.py` reads
+`licence_checked` (and, for a publisher that asks to be credited, the
+`attribution` statement and the name shown beside it on a national record), and
+per election the official table its harvester reads and each second table it
+cross-checks before writing. `harvest/registry.py` reads
 every country's file. `harvest/validate.py` passes a source URL whose host is
 one of its publisher's hosts or a subdomain of one; `check_provenance.py` drops a
 leading `www.` and requires the host to be exactly a registered host. Adding a publisher is an edit there plus a migration that
