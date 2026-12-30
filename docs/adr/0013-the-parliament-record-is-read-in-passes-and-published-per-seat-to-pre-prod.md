@@ -50,8 +50,9 @@ Sabha and about 36,000 questions.
    is published. The accepted plan's rule "3 days behind, even if every run was green" is met
    differently: any run that fails to hand on a moved total fails its job and alerts that same
    day, and that includes a question total the publisher holds back (a held document makes the
-   publish exit 1). In a run that does not hand on the new total, with a session on and the total
-   ahead of the published one for 3 days, the alert also carries a line saying so.
+   publish exit 1). In a run that does not hand on the new total, with a session on, the total
+   ahead of the published one, and that one last read or changed 3 or more days ago, the alert also
+   carries a line saying so.
 
 5. **Only a runner asks the real host**, by ADR 0011's guard in `harvest/politefetch.py`, which
    the passes use unchanged.

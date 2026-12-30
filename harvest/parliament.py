@@ -143,7 +143,7 @@ MAX_PAGES = 40           # of one list; more is a list that does not end
 AFTER_SESSION = 3        # days after a session's last sitting date on which the session pass still runs
 FULL_EVERY = 28          # days: the full pass runs when the day's number in the calendar divides by this
 MAX_SEATS_FAILED = mpdocs.MAX_SEATS_FAILED   # 11, 2% of 543; more in one run and no seat's questions are handed on
-STALE_DAYS = 3           # a session on and the question total ahead of the published one this long: the alert
+STALE_DAYS = 3           # days since the published question total was last read or changed, for the alert's stale line
 RUN_LIMIT = 150 * 60     # seconds; harvest-parliament.yml's timeout-minutes is longer
 TIMEOUT = 60
 INDIA = dt.timedelta(hours=5, minutes=30)
@@ -474,7 +474,7 @@ def decide(today, loksabha, sessions, sitting, published, total, full=False):
 
 
 def stale(today, loksabha, sessions, published, total):
-    """A session is on and the question total has been ahead of the published one for STALE_DAYS: what to say, or None."""
+    """A session is on, the question total is ahead of the published one, and that one was last read or changed STALE_DAYS ago or more: what to say, or None."""
     entry = ((published or {}).get('documents') or {}).get(TOTAL) if isinstance(published, dict) else None
     latest = sessions[-1]
     if not isinstance(entry, dict) or total is None or not latest['dates']:
@@ -668,7 +668,7 @@ class Check:
             late = stale(today, loksabha, sessions, self.published, total)
             if late:
                 self.said['stale'] = late
-                self.say(f'   STALE: a session is on and the question total has been ahead of the published one for {STALE_DAYS} days or more')
+                self.say(f'   STALE: a session is on, the question total is ahead of the published one, and that one was last read or changed {late["days"]} days ago')
         self.said['pass'].update(requests=dict(self.asked), seats_built=len(asked), seats_failed=dict(self.seats_failed))
 
     def registers(self, part, loksabha, sessions):

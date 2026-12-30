@@ -485,7 +485,7 @@ class PublishedPasses(Published):
 
 
 class TheRecordOfAPass(unittest.TestCase):
-    """harvest/record.py: a small check record, the seats in the alert issue, and the alert for passes that are not keeping up."""
+    """harvest/record.py: a small check record, the seats in the alert issue, and the alert's stale line."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -554,7 +554,7 @@ class TheRecordOfAPass(unittest.TestCase):
         self.assertIn('**questions.open** of 12 seat(s) (S01_1, S01_10,', issue)
         self.assertIn("**no seat's document was published from it**", issue)
 
-    def test_a_session_on_with_the_question_total_ahead_for_three_days_and_not_handed_on_says_so_in_the_alert(self):
+    def test_a_total_ahead_in_session_of_one_read_three_days_ago_and_not_handed_on_adds_a_line_to_the_alert(self):
         lists = MemberList()
         published = lists.published(at='2026-12-26T21:20:00Z')
         published['documents']['question-total']['covers'] = f'18:{lists.total() - 40}'
@@ -574,13 +574,13 @@ class TheRecordOfAPass(unittest.TestCase):
         ok, docs, index, report, said, requests, files = run(lists, today=SITTING_DAY, published=published)
         self.assertNotIn('question-total', docs)
         self.assertEqual(report['stale'], late)
-        self.assertIn('STALE: a session is on and the question total has been ahead of the published one for 3 days or more', said)
+        self.assertIn('STALE: a session is on, the question total is ahead of the published one, and that one was last read or changed 3 days ago', said)
         self.assertNotIn(str(lists.total()), said)
         failed = {'ok': False, 'changed': False, 'manifest': None, 'published': [], 'same': ['roster'], 'held': {}, 'unbuilt': index['unbuilt'], 'notes': []}
         status, said = self.record(report, failed, ('success', 'success', 'failure'))
         issue = self.issue()
         self.assertIn('**Stale.**', issue)
-        self.assertIn(f'({lists.total()}) has been ahead of the published one ({lists.total() - 40}, read 2026-12-26T21:20:00Z) for 3 days', issue)
+        self.assertIn(f'({lists.total()}) is ahead of the published one ({lists.total() - 40}), which was last read or changed 3 days ago, at 2026-12-26T21:20:00Z', issue)
         self.assertIn('the alert issue opened', said)
 
 

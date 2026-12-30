@@ -36,9 +36,9 @@ The alert issue. One per Harvester and instance, by its title:
     that could not build the sessions document says so, and whether the roster
     was published all the same; the seats whose questions could not be read are
     listed with why;
-  * a session is on and the question total has been ahead of the published one
-    for three days, in a run that does not hand on the new total either: the
-    same, with a line saying that the passes are not keeping up;
+  * a session is on, the question total is ahead of the published one, and that
+    one was last read or changed three or more days ago, in a run that does not
+    hand on the new total either: the same, with a line saying so;
   * the publish job failed or was cancelled (a job that runs out of time is
     one or the other) and there is no report of it: the same, and the issue
     says that it is not known whether the manifest was written, and that the
@@ -235,8 +235,8 @@ def what_failed(ready_result, harvest_result, publish_result, ready, harvested, 
         lines.append(quoted(grouped(failed_seats)))
     stale = (harvested or {}).get('stale')
     if stale:
-        lines.append(f'**Stale.** A session is on, and the question total at sansad.in ({stale.get("total")}) has been ahead of the published one '
-                     f'({stale.get("published_total")}, read {stale.get("published_read")}) for {stale.get("days")} days: the passes are not keeping up.')
+        lines.append(f'**Stale.** A session is on, and the question total at sansad.in ({stale.get("total")}) is ahead of the published one '
+                     f'({stale.get("published_total")}), which was last read or changed {stale.get("days")} days ago, at {stale.get("published_read")}.')
     if unbuilt and 'roster' in done.get('published', []) and (done.get('manifest') or {}).get('confirmed'):
         lines.append('The **roster** was built and was published.')
     elif unbuilt and 'roster' in done.get('same', []):

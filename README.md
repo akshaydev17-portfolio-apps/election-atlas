@@ -613,7 +613,7 @@ India):
 |---|---|---|
 | the daily check | every run | 4: the sessions, the member list, the bills (one more for each further 500), the question total |
 | a session pass | the latest session is on, or ended within 3 days; or the question total is not the published one; or a seat has a new sitting member | one for each sitting member (that session's questions) and one for each sitting date of that session up to today |
-| a full pass | every 28th day of the calendar; a run with `full` ticked; and for any seat whose published questions of earlier sessions are not that member's (the first run, a new session, a new member, a seat never published) | one or more for each such member (the whole list, 600 a page) and one for each sitting date of the Lok Sabha |
+| a full pass | every 28th day of the calendar; a run with `full` ticked; and for any seat whose published questions of earlier sessions are not that member's (the first run, a new session, a new member, a seat never published) | one or more for each such member (the whole list, 500 a page) and one for each sitting date of the Lok Sabha |
 
 The harvest job holds no key, so it cannot read the bucket: the `ready` job, which holds it, hands
 the published manifest on as an artifact, and each entry there says what it covers (which member,
@@ -661,8 +661,8 @@ questions in a session, the rows of a register that was out) is held like a shor
 published, the run fails and alerts, and it is released once the same document has been built on
 three different days. When more than 11 seats have a document held or not built, no seat's
 document and no new question total is published. A run that does not hand on a moved question total
-fails and alerts that same day; if a session is on and the total has then been ahead of the published
-one for three days, the alert also says that the passes are not keeping up.
+fails and alerts that same day; if a session is on, the total is then ahead of the published one, and
+that one was last read or changed three or more days ago, the alert also says so.
 
 **When a failed seat or register is asked for again.** A failure is not remembered; each run
 decides its passes afresh from what is published. A session pass (a session on or ended within 3
@@ -742,7 +742,7 @@ the fetch scripts in `countries/IN/harvest/`, which no workflow runs, only
 **Requests to government hosts:** to sansad.in, 4 on a day with no pass; about 550 on a day of a
 session pass (the 4, one for each of about 540 sitting members, one for each sitting date of the
 session so far); about 710 for a full pass today (the 4, the members, and the 166 sitting dates
-this Lok Sabha has had), more as members' lists pass 600 questions. One at a time, 1.5 s apart, as
+this Lok Sabha has had), more as members' lists pass 500 questions. One at a time, 1.5 s apart, as
 `Election Atlas (+https://akshayprabhakant.com/elections/)`; none to the MPLADS portal. A second
 instance for the live site would double each figure. How long a pass takes on a GitHub runner is
 not measured: the harvest job is cut off at 170 minutes and the fetcher stops asking at 150.
