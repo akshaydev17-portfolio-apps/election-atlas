@@ -33,10 +33,9 @@ LOGIN = 'https://team.cloudflareaccess.com/cdn-cgi/access/login/preprod.example.
 TOKEN = {'CF_ACCESS_CLIENT_ID': 'id.access', 'CF_ACCESS_CLIENT_SECRET': 'the-secret'}
 RIBBON_STYLE = '<style data-site-shell>html::before{content:"PRE-PROD"}</style>'
 NO_NOTES = '<p class="none" data-release-notes>No release notes yet.</p>'
-SOME_NOTES = ('<ol class="notes" data-release-notes>\n<li><h3>v1.0.0 \u00b7 30 December 2026</h3>'
-              '<ul><li>Added a release notes page.</li></ul></li>\n<li><h3>Before v1.0.0</h3>'
-              '<ul><li>MP pages open for every seat.</li></ul></li>\n</ol>')
-
+SOME_NOTES = ('<main data-release-notes>\n<section><h2>v1.0.0</h2><p>30 December 2026</p>'
+              '<ul><li>Added a release notes page.</li></ul></section>\n<section><h2>Before v1.0.0</h2>'
+              '<ul><li>MP pages open for every seat.</li></ul></section>\n</main>')
 
 def page(body='', ribbon=False):
     html = f'<html><head><meta charset="utf-8"/>{RIBBON_STYLE if ribbon else ""}</head><body>{body}</body></html>'
@@ -242,7 +241,7 @@ class SmokeTest(Fixture):
         self.assertEqual(self.run_smoke(d.base, '--pending-ok')[0], 1)
 
     def test_the_release_notes_page_passes_with_notes_and_with_none(self):
-        for body in (NO_NOTES, SOME_NOTES):
+        for body in (f'<main>{NO_NOTES}</main>', SOME_NOTES):
             answers = healthy()
             answers['/elections/release-notes/'] = page(body)
             code, out = self.run_smoke(self.deployment(answers=answers).base)

@@ -19,7 +19,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { before, test } from 'node:test';
-import { APP, DIST, PREPROD, SHELL, proofConfig, siteThemes, startSession, storeLocally } from './session.mjs';
+import { APP, DIST, PREPROD, SHELL, THROWING_SHELL, proofConfig, siteThemes, startSession, storeLocally } from './session.mjs';
 
 const NOTES = '/elections/release-notes/';
 const SWITCHES = '/elections/release-notes/proof-switches';
@@ -28,13 +28,11 @@ const NAMES = Object.keys(PROOF.flags);
 const NONE = '<p class="none" data-release-notes>No release notes yet.</p>';
 const RIBBON = /<style data-site-shell>[^<]*PRE-PROD[^<]*<\/style>/;
 
-let build, builtPage;
+let build;
 before(() => {
   assert.ok(siteThemes, 'set SITE_THEMES_DIR to a checkout of akshaydev17-portfolio-apps/site-themes');
   assert.ok(existsSync(SHELL), `no site-shell config at ${SHELL}`);
-  const file = join(DIST, 'elections/release-notes/index.html');
-  assert.ok(existsSync(file), 'no assembled site: run `npm run build` and backend/build_site.py first');
-  builtPage = readFileSync(file, 'utf8');
+  assert.ok(existsSync(join(DIST, 'elections/index.html')), 'no assembled site: run `npm run build` and backend/build_site.py first');
   build = JSON.parse(readFileSync(join(siteThemes, 'shell/generated/build.json'), 'utf8'));
 });
 
@@ -54,40 +52,46 @@ const notes = () => ({
   updated: '2027-01-20T12:00:00Z',
 });
 /** The lines of the page's notes, in order; none when the page says there are none. */
-const lines = (html) => [...(html.match(/<ol class="notes" data-release-notes>[\s\S]*?<\/ol>/)?.[0] ?? '').matchAll(/<ul>([\s\S]*?)<\/ul>/g)]
-  .flatMap((m) => [...m[1].matchAll(/<li>([^<]*)<\/li>/g)].map((li) => li[1]));
+const lines = (html) => [...(html.match(/<(main|ol) data-release-notes>[\s\S]*<\/\1>/)?.[0] ?? '').matchAll(/<li>([^<]*)<\/li>/g)].map((li) => li[1]);
 const get = async (s, path, init) => {
   const res = await fetch(`${s.origin}${path}`, init);
   return { res, body: await res.text() };
 };
 
 // First, before any test writes a store: every session of this run shares one local state.
-test('the deployed Worker: the release-notes page is the atlas\'s, composed by site-shell, linked from the country list, and says there are none yet', async (t) => {
+test('the deployed Worker: the release-notes page is site-shell\'s, as the atlas\'s, linked from the country list, and says there are none yet', async (t) => {
   const s = await session(t, [APP, SHELL]);
   const { res, body } = await get(s, NOTES);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('x-site-shell'), `${build.id}; app=atlas`);
   assert.equal(res.headers.get('etag'), null, 'the page changes without a deploy: no validator');
-  assert.ok(body.includes(NONE), 'nothing is stored: the line the page was built with');
-  assert.match(body, /<h1 id="h1">Release notes<\/h1>/);
+  assert.ok(body.includes(NONE), 'nothing is stored');
+  assert.match(body, /<title>Release notes: Election Atlas<\/title>/);
+  assert.match(body, /<link rel="canonical" href="\/elections\/release-notes\/">/);
+  assert.match(body, /<link rel="icon" href="data:image\/svg\+xml,/);
   // the site path: the atlas as the current app, then this page as the trail's last crumb
   assert.match(body, /<a class="sp-app" href="\/elections\/" aria-current="true">/);
   assert.match(body, /<nav class="sp-trail" aria-label="Breadcrumb"><ol>[\s\S]*<li><span aria-current="page">Release notes<\/span><\/li><\/ol><\/nav>/);
-  assert.doesNotMatch(body, /class="back"/, 'the page\'s own back link is replaced by the site path');
-  // the built page plus what site-shell adds, and nothing of the Worker's own
-  assert.equal(body.replace(/<site-slot name="site-path"[\s\S]*?<\/site-slot>/, ''), builtPage
-    .replace('<meta charSet="utf-8"/>', `$&${build.inline}${build.scripts.map((f) => `<script defer src="/_site/${build.id}/${f}"></script>`).join('')}`)
-    .replace(/<site-slot name="site-path"[\s\S]*?<\/site-slot>/, ''));
 
   assert.match((await get(s, '/elections/')).body, /<footer class="foot"><a href="\/">← Akshay Prabhakant<\/a><a href="\/elections\/release-notes\/">Release notes<\/a>/);
-  // the address without its slash, and the file's own name, go to the one address
-  for (const path of ['/elections/release-notes', '/elections/release-notes/index.html']) {
+  // the address without its slash, and the file names, go to the one address
+  for (const path of ['/elections/release-notes', '/elections/release-notes/index.html', '/elections/release-notes.html']) {
     const moved = await fetch(`${s.origin}${path}`, { redirect: 'manual' });
-    assert.ok([301, 307, 308].includes(moved.status), `${path}: ${moved.status}`);
+    assert.equal(moved.status, 308, path);
     assert.equal(new URL(moved.headers.get('location'), s.origin).pathname, NOTES, path);
   }
   // a path under it is nobody's page
   assert.equal((await fetch(`${s.origin}${NOTES}nothing-here`)).status, 404);
+});
+
+test('a site-shell without releaseNotes(), in workerd: the atlas answers a bare list of the stored lines', async (t) => {
+  storeLocally(APP, { 'release-notes': notes() });
+  const s = await session(t, [APP, THROWING_SHELL]);
+  const { res, body } = await get(s, NOTES);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('x-site-shell'), null);
+  assert.deepEqual(lines(body), [CHANGE.note]);
+  assert.doesNotMatch(body, /<style|<link|<script/);
 });
 
 test('the deployed Worker: a release\'s line written to the live store shows on the live Worker only; the pre-prod twin reads its own store', async (t) => {
@@ -100,7 +104,7 @@ test('the deployed Worker: a release\'s line written to the live store shows on 
   const served = await get(live, NOTES);
   assert.deepEqual(lines(served.body), [CHANGE.note], 'the release\'s own line; flags.json declares no switch, so no feature line can show');
   assert.doesNotMatch(served.body, /No release notes yet|PRE-PROD|Only pre-prod/);
-  assert.match(served.body, /<p class="asof">Last updated <time datetime="2027-01-20">20 January 2027<\/time>\.<\/p>/);
+  assert.match(served.body, /Last updated <time datetime="2027-01-20">20 January 2027<\/time>/);
   for (const name of NAMES) {
     for (const text of [name, PROOF.flags[name].description, PROOF.flags[name].release_note]) assert.equal(served.body.includes(text), false, text);
   }
@@ -150,7 +154,7 @@ test('a switch of the test\'s own, in workerd: read through OpenFeature from the
   assert.deepEqual(lines((await get(twin, NOTES)).body), ['Only pre-prod has this line.']);
 });
 
-test('a store holding something unreadable, in workerd: every switch off, and the page served as built', async (t) => {
+test('a store holding something unreadable, in workerd: every switch off, and the page says there are no notes', async (t) => {
   const config = proofConfig();
   storeLocally(config, { state: 'this is not a state document', 'release-notes': 'nor is this a notes document' });
   const s = await session(t, [config, SHELL]);

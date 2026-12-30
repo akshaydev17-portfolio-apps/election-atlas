@@ -87,9 +87,9 @@ PAGES = ['', 'state/', 'mp/', 'mla/']
 OPEN_INDIA = '<a class="btn" href="/elections/india/">Open India</a>'
 NOTES = '/elections/release-notes/'
 NOTES_LINK = f'<a href="{NOTES}">Release notes</a>'
-# The one element of the release-notes page that holds its notes: the list the Worker
-# writes, or the line the page is built with (backend/src/release-notes.js).
-NOTES_PLACE = re.compile(r'<(?:ol class="notes"|p class="none") data-release-notes>')
+# The one element of the release-notes page that holds its notes, as site-shell's
+# releaseNotes() marks it: the notes, or the line that says there are none.
+NOTES_PLACE = re.compile(r'<(?:main|p class="none") data-release-notes>')
 # What site-shell-preprod adds to every page it composes (site-themes, shell/preprod.ts).
 RIBBON = re.compile(r'<style data-site-shell>[^<]*PRE-PROD')
 PICKER = re.compile(r'"(/_site/[0-9a-f]{12}/site\.js)"')

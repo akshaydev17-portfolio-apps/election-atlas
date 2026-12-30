@@ -4,7 +4,8 @@ Status: Accepted. That the tag job is the only job of any workflow that may writ
 superseded by
 [ADR 0008](0008-the-pre-prod-database-is-copied-only-when-needed-and-a-guard-on-rows-written.md)
 (2026-12-30): it is still the only one that may write the repository's contents, and `deploy.yml`'s
-alert job may write issues.
+alert job may write issues. That the page is the atlas's own markup (decision 3) is superseded by
+[ADR 0014](0014-site-shell-draws-the-release-notes-page.md); the blocks are still the tool's.
 Date: 2026-12-30
 
 ## Context

@@ -15,7 +15,9 @@
 //   flags release --env preprod --sha <commit> --version v1.0.0 --note "Added a release notes page."
 //
 // So what is read here is the path from the store to the screen: the provider,
-// the Worker's markup, site-shell and the page's stylesheet. The headings are
+// the Worker and site-shell, which draws the page. Only what the page says is
+// checked here, and that nothing is off the screen: how it looks is site-shell's
+// and tested there. The headings are
 // the tool's (releaseNoteBlocks in backend/src/flags-provider.mjs) and the
 // lines are the owner's, byte for byte. What the commands write to a real store
 // on Cloudflare, only the first recording on pre-prod shows (README, "Feature
@@ -50,7 +52,7 @@ let browser;
 before(async () => {
   assert.ok(siteThemes, 'set SITE_THEMES_DIR to a checkout of akshaydev17-portfolio-apps/site-themes');
   assert.ok(existsSync(SHELL), `no site-shell config at ${SHELL}`);
-  assert.ok(existsSync(join(DIST, 'elections/release-notes/index.html')), 'no assembled site: run `npm run build` and backend/build_site.py first');
+  assert.ok(existsSync(join(DIST, 'elections/index.html')), 'no assembled site: run `npm run build` and backend/build_site.py first');
   assert.ok(CHROME, 'set CHROME_PATH to a Chrome binary');
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox'] });
 });
@@ -81,29 +83,16 @@ async function read(origin, viewport = DESKTOP) {
   page.on('requestfailed', (r) => problems.push(`failed: ${r.url()} ${r.failure()?.errorText}`));
   page.on('response', (r) => { if (r.status() >= 400 && r.url().startsWith(origin)) problems.push(`${r.status()}: ${r.url()}`); });
   await page.goto(origin + NOTES, { waitUntil: 'networkidle0' });
-  await page.waitForSelector('main .log [data-release-notes]', { timeout: 15000 });
+  await page.waitForSelector('[data-release-notes]', { timeout: 15000 });
   const seen = await page.evaluate(() => {
-    const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
-    // how many lines of the screen a text takes: one box for each
-    const rows = (el) => { const range = document.createRange(); range.selectNodeContents(el); return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size; };
-    const shown = (el) => { const cs = getComputedStyle(el); const r = el.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0; };
-    const place = document.querySelectorAll('main .log [data-release-notes]');
+    const place = document.querySelectorAll('[data-release-notes]');
     return {
       places: place.length,
-      none: document.querySelector('main .log p.none')?.textContent ?? null,
-      blocks: [...document.querySelectorAll('main .log ol.notes > li')].map((li) => {
-        const heading = li.querySelector(':scope > h3');
-        const lines = [...li.querySelectorAll(':scope > ul > li')];
-        return {
-          heading: heading?.textContent ?? null, headingRows: heading ? rows(heading) : 0, headingBox: heading && box(heading),
-          lines: lines.map((line) => line.textContent), linesBox: box(li.querySelector(':scope > ul')),
-          allShown: !!heading && shown(heading) && lines.every(shown),
-          pastTheEdge: [heading, ...lines].filter((el) => el && el.getBoundingClientRect().right > innerWidth + 0.5).length,
-        };
-      }),
-      asOf: document.querySelector('main .log p.asof')?.textContent ?? null,
-      headings: [...document.querySelectorAll('main h1, main h2, main h3')].map((h) => `${h.tagName} ${h.textContent}`),
-      text: document.body.innerText,
+      none: document.querySelector('p.none[data-release-notes]')?.textContent ?? null,
+      notes: place[0].textContent,
+      lines: [...place[0].querySelectorAll('li')].map((li) => li.textContent),
+      title: document.querySelector('h1')?.textContent ?? null,
+      text: document.body.textContent,
       ribbon: getComputedStyle(document.documentElement, '::before').content.includes('PRE-PROD'),
       scrollWidth: document.documentElement.scrollWidth, innerWidth,
     };
@@ -112,8 +101,19 @@ async function read(origin, viewport = DESKTOP) {
   return { ...seen, problems };
 }
 
-/** The blocks as `[heading, lines]` pairs: what a reader reads, top to bottom. */
-const said = (seen) => seen.blocks.map((b) => [b.heading, b.lines]);
+/** The words of each heading and every line, in the order the page says them. */
+function assertSays(seen, blocks, at = '') {
+  assert.deepEqual(seen.lines, blocks.flatMap(([, lines]) => lines), `${at} every line exactly, and no other`);
+  let from = 0;
+  for (const [heading, lines] of blocks) {
+    for (const words of [...heading.split(' \u00b7 '), ...lines]) {
+      const found = seen.notes.indexOf(words, from);
+      assert.ok(found >= 0, `${at} "${words}" is on the page, in its place`);
+      from = found + words.length;
+    }
+  }
+}
+
 const V1_BLOCKS = [['v1.0.0 \u00b7 30 December 2026', [ADDED]], ['Before v1.0.0', BEFORE]];
 
 // First, before any test writes a store: every session of this run shares one local state.
@@ -121,7 +121,7 @@ test('nothing recorded in either store, as right after a deploy: pre-prod\'s pag
   for (const [name, extra] of [['live', []], ['pre-prod', PREPROD]]) {
     const seen = await read(await site(t, extra));
     assert.deepEqual(seen.problems, [], name);
-    assert.deepEqual([seen.places, seen.none, seen.blocks.length, seen.asOf], [1, NONE, 0, null], name);
+    assert.deepEqual([seen.places, seen.none, seen.lines.length], [1, NONE, 0], name);
     assert.equal(seen.ribbon, name === 'pre-prod', `${name}: composed by its own site-shell`);
   }
 });
@@ -132,7 +132,7 @@ test('the lines from before versions, recorded on pre-prod while no version is: 
   storeLocally(APP, { 'release-notes': { version: 1, updated: '2026-12-30T09:00:00Z', entries: [] } }, PREPROD);
   const seen = await read(await site(t, PREPROD));
   assert.deepEqual(seen.problems, []);
-  assert.deepEqual([seen.places, seen.none, seen.blocks.length], [1, NONE, 0]);
+  assert.deepEqual([seen.places, seen.none, seen.lines.length], [1, NONE, 0]);
   for (const line of BEFORE) assert.equal(seen.text.includes(line), false, line);
 });
 
@@ -144,46 +144,28 @@ test('pre-prod\'s store holds v1.0.0 and the lines from before versions: its pag
   const seen = await read(preprod);
   assert.deepEqual(seen.problems, []);
   assert.equal(seen.ribbon, true, 'this is the twin');
-  assert.deepEqual(said(seen), V1_BLOCKS, 'two blocks, in this order, each line exactly as approved');
+  assert.equal(seen.title, 'Release notes');
+  assertSays(seen, V1_BLOCKS);
   assert.deepEqual([seen.places, seen.none], [1, null], 'the notes stand where the line was');
   assert.equal(seen.text.includes(NONE), false);
-  assert.equal(seen.asOf, 'Last updated 30 December 2026.');
-  // the page's outline: its title, the section, then one heading for each block
-  assert.deepEqual(seen.headings, ['H1 Release notes', 'H2 Changes', 'H3 v1.0.0 \u00b7 30 December 2026', 'H3 Before v1.0.0']);
-  const [version, earlier] = seen.blocks;
-  for (const [name, block] of [['v1.0.0', version], ['Before v1.0.0', earlier]]) {
-    assert.ok(block.allShown, `${name}: its heading and every line are drawn`);
-    assert.equal(block.headingRows, 1, `${name}: the heading is one line on a wide screen`);
-    assert.ok(block.headingBox.right <= block.linesBox.left, `${name}: the heading stands beside its lines`);
-    assert.equal(block.pastTheEdge, 0, name);
-  }
-  assert.ok(version.linesBox.bottom <= earlier.headingBox.top, 'the version is above what came before it');
-  assert.equal(version.headingBox.left, earlier.headingBox.left, 'the headings share a column');
-  assert.equal(version.linesBox.left, earlier.linesBox.left, 'and so do the lines');
+  assert.ok(seen.text.includes('Last updated 30 December 2026.'));
 
   // the live Worker reads its own store, which holds nothing
   const other = await read(live);
   assert.deepEqual(other.problems, []);
-  assert.deepEqual([other.ribbon, other.places, other.none, other.blocks.length, other.asOf], [false, 1, NONE, 0, null]);
-  for (const line of [ADDED, ...BEFORE, 'v1.0.0']) assert.equal(other.text.includes(line), false, `the live page: ${line}`);
+  assert.deepEqual([other.ribbon, other.places, other.none, other.lines.length], [false, 1, NONE, 0]);
+  for (const line of [ADDED, ...BEFORE, 'v1.0.0', 'Last updated']) assert.equal(other.text.includes(line), false, `the live page: ${line}`);
 });
 
-test('on a phone the two blocks are laid out to the screen\'s width: each heading above its lines, nothing past the edge', async (t) => {
+test('on a phone: the same headings and lines, and no sideways scroll', async (t) => {
   storeLocally(APP, { 'release-notes': V1 }, PREPROD);
   const preprod = await site(t, PREPROD);
   for (const viewport of PHONES) {
     const seen = await read(preprod, viewport);
-    const at = `${viewport.width} px`;
+    const at = `${viewport.width} px:`;
     assert.deepEqual(seen.problems, [], at);
-    assert.deepEqual(said(seen), V1_BLOCKS, at);
-    assert.deepEqual([seen.scrollWidth, seen.innerWidth], [viewport.width, viewport.width], `${at}: the page lays out at the screen's width`);
-    for (const block of seen.blocks) {
-      assert.ok(block.allShown, `${at}: ${block.heading}`);
-      assert.ok(block.headingBox.bottom <= block.linesBox.top, `${at}: ${block.heading} stands above its lines`);
-      assert.equal(block.headingRows, 1, `${at}: ${block.heading} is one line`);
-      assert.equal(block.pastTheEdge, 0, `${at}: ${block.heading}`);
-      assert.ok(block.linesBox.width > viewport.width * 0.8, `${at}: the lines take the width of the screen`);
-    }
+    assertSays(seen, V1_BLOCKS, at);
+    assert.deepEqual([seen.scrollWidth, seen.innerWidth], [viewport.width, viewport.width], `${at} the page lays out at the screen's width`);
   }
 });
 
@@ -195,10 +177,10 @@ test('once live has recorded the release, the live page shows live\'s own blocks
   const live = await read(await site(t, []));
   assert.deepEqual(live.problems, []);
   assert.equal(live.ribbon, false);
-  assert.deepEqual(said(live), [['v1.0.0 \u00b7 2 January 2027', [ADDED]], ['Before v1.0.0', BEFORE]]);
-  assert.equal(live.asOf, 'Last updated 2 January 2027.');
+  assertSays(live, [['v1.0.0 \u00b7 2 January 2027', [ADDED]], ['Before v1.0.0', BEFORE]]);
+  assert.ok(live.text.includes('Last updated 2 January 2027.'));
   assert.equal(live.text.includes('30 December 2026'), false, 'nothing of pre-prod\'s record');
   const preprod = await read(await site(t, PREPROD));
-  assert.deepEqual(said(preprod), V1_BLOCKS);
+  assertSays(preprod, V1_BLOCKS);
   assert.equal(preprod.text.includes('2 January 2027'), false, 'nothing of live\'s record');
 });

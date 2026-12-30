@@ -45,17 +45,17 @@
 //     static assets.
 //
 //   /elections/release-notes/
-//     The atlas's release notes, for visitors. The page as built says there are
-//     none yet; the notes the switch store holds for visitors are written into
-//     it here (release-notes.js), read through the tool's provider (flags.js).
-//     They are the approved lines of each release and the line of each feature
-//     whose switch is on in this environment: a switch that is off never
-//     appears, and no switch is named. They are drawn as the provider's blocks:
-//     each version under its heading, then what came before versions. A store
-//     that cannot be read gives the page as built.
+//     The atlas's release notes, for visitors. There is no built file: the notes
+//     the switch store holds for visitors are read here through the tool's
+//     provider (flags.js) and handed to site-shell's releaseNotes(), which draws
+//     the whole page (release-notes.js). They are the approved lines of each
+//     release and the line of each feature whose switch is on in this
+//     environment: a switch that is off never appears, and no switch is named.
+//     A store that cannot be read gives the page with no notes; site-shell
+//     unbound or failing gives a bare list of them. The address without its
+//     slash, and /index.html, answer a permanent redirect (308) to it.
 //
-//   /elections/india/, state/, mp/, mla/ (the four pages), /elections/ and
-//   /elections/release-notes/
+//   /elections/india/, state/, mp/, mla/ (the four pages) and /elections/
 //     Served from the assets, then passed through site-shell's compose() (the
 //     SHELL service binding, akshaydev17-portfolio-apps/site-themes shell/), which adds the
 //     shared site theme to the page's <head> as it streams out and fills a
@@ -79,7 +79,7 @@
 
 import { switches } from "./flags.js";
 import { MP_PREFIX, serveMpDoc } from "./mpdocs.js";
-import { NOTES_PATH, withNotes } from "./release-notes.js";
+import { NOTES_ALIASES, NOTES_PATH, notesData, releaseNotesPage } from "./release-notes.js";
 import { tailFiles, tailFor, tailQuery, withTail } from "./sitepath.js";
 import { named } from "./version.js";
 
@@ -119,10 +119,7 @@ async function answer(request, env, url, file) {
     const [res, refetch] = await listPage(request, env, url);
     return withShell(res, env, refetch, "atlas", (page) => page);
   }
-  if (url.pathname === NOTES_PATH) {
-    const page = () => notesPage(request, env, file);
-    return withShell(await page(), env, page, "atlas", (res) => res);
-  }
+  if (url.pathname === NOTES_PATH) return notesPage(request, env, file);
   const page = () => env.ASSETS.fetch(request);
   return withShell(await page(), env, page, "atlas", (res) => withCrumbs(res, env, url));
 }
@@ -158,26 +155,18 @@ async function listPage(request, env, url) {
   return [await fetch1(), fetch1];
 }
 
-/**
- * The release-notes page with this environment's notes written into it. The
- * page is one file and the notes change without a deploy, so the answer carries
- * no validator: a browser must never revalidate it into a 304 on the file's
- * own etag. When the notes cannot be read the page is served as built, which
- * says there are none.
- */
+/** The release-notes page with this environment's notes (release-notes.js). */
 async function notesPage(request, env, file) {
-  const res = await env.ASSETS.fetch(request);
-  const type = res.headers.get("content-type") || "";
-  if (res.status !== 200 || !type.startsWith("text/html")) return res;
-  let notes = null;
-  try {
-    notes = await switches(env, file).provider.releaseNotes();
-  } catch (err) {
-    console.error("release notes: could not be read, serving the page as built:", String(err));
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method Not Allowed", { status: 405, headers: { allow: "GET, HEAD" } });
   }
-  const headers = new Headers(res.headers);
-  for (const name of ["content-length", "etag", "last-modified"]) headers.delete(name);
-  return new Response(withNotes(await res.text(), notes), { status: res.status, statusText: res.statusText, headers });
+  let data = null;
+  try {
+    data = notesData(await switches(env, file).provider.releaseNotes());
+  } catch (err) {
+    console.error("release notes: could not be read, serving the page with none:", String(err));
+  }
+  return releaseNotesPage(env, data);
 }
 
 /**
@@ -235,12 +224,13 @@ async function readData(env, url, file) {
  * Where a redirected URL lives now: /work/election-atlas[/rest][?query] is
  * /elections/india/[rest][?query] on the same host; /elections is /elections/,
  * and a prerendered list page /elections/page/N/ is /elections/?page=N (any
- * other path under /elections/page/ is /elections/), query kept. null for any
- * other URL.
+ * other path under /elections/page/ is /elections/), and an alias of the
+ * release notes is /elections/release-notes/, query kept. null for any other URL.
  */
 export function movedTo(url) {
   const { pathname } = url;
   if (pathname === LIST_ROOT.slice(0, -1)) return `${url.origin}${LIST_ROOT}${url.search}`;
+  if (NOTES_ALIASES.has(pathname)) return `${url.origin}${NOTES_PATH}${url.search}`;
   if (pathname.startsWith(LIST_PAGES) || pathname === LIST_PAGES.slice(0, -1)) {
     const n = /^\/elections\/page\/([1-9]\d*)\/?$/.exec(pathname)?.[1];
     const query = new URLSearchParams(url.search);

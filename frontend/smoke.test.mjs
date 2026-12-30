@@ -136,7 +136,7 @@ test('site-shell: every page is composed', { skip: !siteThemes && 'set SITE_THEM
     const res = await fetch(origin + path);
     assert.match(res.headers.get('x-site-shell') ?? '', /^[0-9a-f]{12}; app=atlas$/, name);
     const html = await res.text();
-    assert.match(html, /^<!DOCTYPE html>(?:<!--[^>]*-->)?<html[^>]*><head><meta charSet="utf-8"\/><script data-site-shell>/, name);
+    assert.match(html, /^<!DOCTYPE html>(?:<!--[^>]*-->)?<html[^>]*><head><meta char[Ss]et="utf-8"\/?><script data-site-shell>/, name);
     const js = html.match(/<script defer src="([^"]+\/[0-9a-f]{12}\/site\.js)"><\/script>/)?.[1];
     assert.ok(js?.startsWith(assetBase), `${name}: ${js}`);
     assert.equal((await fetch(origin + js)).status, 200, `${name}: ${js}`);
@@ -165,10 +165,13 @@ async function visit(path, ready, expect) {
   return { problems, text };
 }
 
+/* For what only site-shell supplies. */
+const themed = { skip: !siteThemes && 'the theme comes from site-shell: set SITE_THEMES_DIR' };
+
 const PAGES = [
   ['country list', '/elections/', '.card img[src$=".webp"]', /Election results, by country/],
-  // as built it says there are none; the Worker writes a store's notes into it (shell-contract/flags.test.mjs)
-  ['release notes', '/elections/release-notes/', 'main .log [data-release-notes]', /No release notes yet/],
+  // no file: the Worker has site-shell draw it, so it is only there through both (shell-contract/flags.test.mjs)
+  ...(siteThemes ? [['release notes', '/elections/release-notes/', '[data-release-notes]', /No release notes yet/]] : []),
   ['national, 2024', '/elections/india/?y=2024', '#map path.pc', /Union council of ministers · 2024/],
   ['national, 2024 as it stands', '/elections/india/?y=2024&t=stands', '#map path.pc', /As it stands · \d+ by-election/],
   ['national, 1980 (state level)', '/elections/india/?y=1980', '#map path.stf', /state-level result/],
@@ -1314,13 +1317,13 @@ test('country list: India\'s card, search by alias, and the page in the address'
   assert.deepEqual(problems, []);
 });
 
-test('release notes: the link at the foot of the country list opens the page, and its own link leads back', async () => {
+test('release notes: the link at the foot of the country list opens the page, and its own link leads back', themed, async () => {
   const { page, problems } = await openPage('/elections/', '.card');
   await Promise.all([page.waitForNavigation(), page.click('footer.foot a[href="/elections/release-notes/"]')]);
   assert.equal(new URL(page.url()).pathname, '/elections/release-notes/');
-  assert.equal(await page.$eval('main h1', (el) => el.textContent), 'Release notes');
-  assert.equal(await page.$eval('main .log [data-release-notes]', (el) => el.textContent), 'No release notes yet.');
-  await Promise.all([page.waitForNavigation(), page.click('footer.foot a[href="/elections/"]')]);
+  assert.equal(await page.$eval('h1', (el) => el.textContent), 'Release notes');
+  assert.equal(await page.$eval('[data-release-notes]', (el) => el.textContent), 'No release notes yet.');
+  await Promise.all([page.waitForNavigation(), page.click('footer a[href="/elections/"]')]);
   assert.equal(new URL(page.url()).pathname, '/elections/');
   assert.deepEqual(problems, []);
   await page.close();
@@ -1354,7 +1357,6 @@ test('no site-shell: the page draws in Classic Light from the fallback block', {
    first frame (the composed head boot script runs before anything paints), and a
    choice made with the header picker on one page must hold on the next page,
    through the one `site-theme` localStorage key every app on the origin shares. */
-const themed = { skip: !siteThemes && 'the theme comes from site-shell: set SITE_THEMES_DIR' };
 
 test('theme: a stored choice is on the first frame of every page', themed, async () => {
   // its own profile, so the stored choice does not leak into the other tests
@@ -1441,7 +1443,6 @@ for (const [stored, scheme, expected] of [['slate-light', 'light', 'classic-ligh
 const ATLAS_ROOT = '/elections/';
 const TRAILS = {
   'country list': [],
-  'release notes': ['Election Atlas', 'Release notes'],
   'national, 2024': ['Election Atlas', 'India'],
   'state, Uttar Pradesh 2024': ['Election Atlas', 'India', 'Uttar Pradesh'],
   'MP, Gorakhpur': ['Election Atlas', 'India', 'Uttar Pradesh', 'Gorakhpur'],
@@ -1572,7 +1573,6 @@ test('site path: the trail leads back up the atlas to the country list', themed,
 test('no site-shell: each page keeps its back link', { skip: !!siteThemes && 'site-shell composes this run' }, async () => {
   for (const [path, ready, text, href] of [
     ['/elections/', '.card', '← Akshay Prabhakant', '/'],
-    ['/elections/release-notes/', 'main .log', '← Election Atlas', '/elections/'],
     ['/elections/india/?y=2024', '#map path.pc', '← Election Atlas', '/elections/'],
     ['/elections/india/state/?s=IN-UP&y=2024', '#map-pc path', '← India', '/elections/india/'],
     ['/elections/india/mp/?s=IN-PB&c=bathinda', '.page', '← State', '/elections/india/state/?s=IN-PB'],

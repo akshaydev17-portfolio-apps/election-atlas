@@ -202,8 +202,8 @@ jobs:
         working-directory: frontend
         run: npm run test:lib
 
-      # The country list, the release notes and the national, state, MP and MLA pages in Chrome over
-      # the assembled site: each
+      # The country list and the national, state, MP and MLA pages in Chrome over
+      # the assembled site (the release notes have no file there): each
       # must draw with zero console errors and no failed request.
       - name: Frontend — browser smoke
         working-directory: frontend

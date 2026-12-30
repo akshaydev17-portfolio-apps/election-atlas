@@ -1,6 +1,7 @@
 # 4. Feature switches are read through OpenFeature from a store per environment; the release notes are a public page
 
-Status: Accepted
+Status: Accepted. How the page is built and drawn is superseded by
+[ADR 0014](0014-site-shell-draws-the-release-notes-page.md) (2026-12-30).
 Date: 2026-12-29
 
 ## Context
