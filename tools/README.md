@@ -88,9 +88,26 @@ checks the registry's shape and that both gates read it.
   2024 Lok Sabha seat.
 - `test_politefetch.py`: `harvest/politefetch.py` keeps its rules (the gap, one
   request at a time per host, the retries, the stop after five failed requests,
-  the run limit, the one client string). `test_harvest_probe.py`: `harvest/probe.py` sends its
+  the run limit, the one client string, a real host asked only from the caller's own workflow
+  on a GitHub runner, and the one host exempt from that). `test_harvest_probe.py`: `harvest/probe.py` sends its
   twelve requests, judges each answer and fails by host and status. Both talk to
   `standin.py`, a server on this machine, and send nothing to a real host.
+- `test_harvest_parliament.py`, `test_harvest_publish.py`, `test_harvest_record.py`: the
+  Parliament-record Harvester (`harvest/parliament.py`, `publish.py`, `record.py`; the README's
+  "The MP documents"). The daily check runs against `mp_standin.py`, a stand-in sansad.in on
+  this machine whose member list is made-up members ("Member 1" …) for the atlas map's real
+  seats, spelled as sansad.in spelled them on 2026-12-29, with made-up personal fields so a test
+  can show none of them reaches a document, a log line or a report. The publish job runs against
+  a bucket held in memory and the record job against a stand-in GitHub. Nothing is sent to a
+  real host, bucket or repository.
+- `test_harvest_log.py`: whole days through those three scripts, with the same stand-ins: no
+  measured count, size or seat is in what they print, and the check record and the alert issue
+  have them.
+- `test_r2s3.py`: `harvest/r2s3.py`, the publish job's client for R2's S3 API. Its signing is
+  held to the two worked examples of AWS's Signature Version 4 documentation; the rest, and the
+  last class of `test_harvest_publish.py`, talk to `r2_standin.py`, a stand-in for R2's S3 API on
+  this machine whose key is limited to one bucket, as the job's is: it works out each request's
+  signature again, refuses any other bucket and refuses to write over a name when asked not to.
 - the pages' own tests live with the frontend (`frontend/lib/*.test.ts`, run with
   `npm --prefix frontend run test:lib`); India's harvester tests live in
   `countries/IN/tests/` and run with

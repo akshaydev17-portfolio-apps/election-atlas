@@ -5,6 +5,8 @@
 their Sansad member number (`mpsno`). The pages use `mpsno` for one thing: the
 "View official photo on sansad.in" link to the member's official page,
 `https://sansad.in/ls/members/biography/<mpsno>?locale=en`. No photograph is stored.
+Where a roster is published, the MP page takes the member and the number from it instead
+(the root `README.md`, "The MP documents").
 
 ## How the join works
 

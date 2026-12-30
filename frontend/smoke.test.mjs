@@ -26,14 +26,21 @@
 // four parts far apart, is drawn as four named insets.
 // On a phone (360, 390 and 412 px) every page must also lay out at exactly the
 // screen's width, so the browser never zooms the whole page out.
+// A roster is published for seven seats (ROSTER below: made-up members, in the
+// shape the Parliament-record Harvester writes), as files of the static
+// stand-in or, with SITE_THEMES_DIR, as objects of the Worker's local bucket,
+// which the Worker then serves (backend/src/mpdocs.js). Those seven pages must
+// name the roster's sitting member and party, or say the seat has none; every
+// other seat's page, which the roster has no entry for, must be as it was.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
-import { APP, SHELL, serveFile, shellAssetBase, siteThemes, startSession, zoneFront } from './shell-contract/session.mjs';
+import { APP, SHELL, putLocally, serveFile, shellAssetBase, siteThemes, startSession, zoneFront } from './shell-contract/session.mjs';
 import { TAP } from './lib/mapview.ts';
 import { REGIME_TIERS } from './lib/regime.ts';
 
@@ -41,9 +48,50 @@ const DIST = process.env.SMOKE_DIST ?? fileURLToPath(new URL('../dist/', import.
 const CHROME = process.env.CHROME_PATH
   ?? ['/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync);
 
-/* The assembled site served as the Worker's asset layer serves it. Through the
-   Worker, the zone's routing is session.mjs's zoneFront. */
-const serve = (root) => createServer((req, res) => serveFile(root, req, res));
+/* ── the roster these tests publish ───────────────────────────────────────
+   Seven seats of the map, by the map's ids, with made-up members: a seat whose
+   member died (Shillong), one with two former members and nobody sitting
+   (Srinagar), one filled at a by-election (Wayanad, under a party the atlas has
+   an entry for), one the 2024 data holds no result for (Surat, under a party it
+   has no entry for), one whose party the list leaves blank (Nanded), one whose party
+   has only a short name (Tamluk) and one more (Nagaon). No real member's row is here. */
+const ATLAS = '/elections/india/';
+const MP_MANIFEST = `${ATLAS}data/mp/v1/manifest.json`;
+const ROSTER_KEY = 'data/mp/v1/roster.0123456789ab.json';
+const LIST_READ = '2026-12-30T21:17:05Z';      // 31 Dec 2026, 02:47 in India
+const ROSTER = {
+  schema: 'mp/v1', kind: 'roster', provenance: 'published',
+  source: { publisher: 'sansad', url: 'https://sansad.in/api_ls/member?lang=en&loksabha=18&page=1&size=600', sha256: 'a'.repeat(64), fetched_at: LIST_READ },
+  data: { loksabha: 18, seats: {
+    S15_1: { sitting: null, others: [{ mpsno: 9002, name: 'Member Two', status: 'Died' }] },
+    U08_2: { sitting: null, others: [{ mpsno: 9003, name: 'Member Three', status: 'Resigned' }, { mpsno: 9004, name: 'Member Four', status: 'Died' }] },
+    S11_4: { sitting: { mpsno: 9010, name: 'Member Ten', party: { short: 'INC', name: 'Indian National Congress' } },
+      others: [{ mpsno: 9009, name: 'Member Nine', status: 'Resigned' }] },
+    S06_24: { sitting: { mpsno: 9020, name: 'D K Member-Twenty', party: { short: 'Made Up (X)', name: 'Made Up Party (X)' } }, others: [] },
+    S13_16: { sitting: { mpsno: 9040, name: 'Member Forty', party: { short: '', name: '' } }, others: [] },
+    S25_30: { sitting: { mpsno: 9050, name: 'Member Fifty', party: { short: 'MUP', name: '' } }, others: [] },
+    S03_9: { sitting: { mpsno: 9030, name: 'Member Thirty', party: { short: 'BJP', name: 'Bharatiya Janata Party' } }, others: [] },
+  } },
+};
+/* What the bucket holds, by key: the manifest and the roster it names. */
+const PUBLISHED = {
+  'data/mp/v1/manifest.json': JSON.stringify({ schema: 'mp/v1', published_at: '2026-12-30T21:20:00Z', held: {},
+    documents: { roster: { key: ROSTER_KEY, content: 'c'.repeat(64), sha256: 'd'.repeat(64), bytes: 0, fetched_at: LIST_READ } } }),
+  [ROSTER_KEY]: JSON.stringify(ROSTER),
+};
+
+/* The assembled site served as the Worker's asset layer serves it. The MP
+   documents are the Worker's to serve, from the bucket: here they are answered
+   from PUBLISHED, and the manifest's address answers 204 when nothing is
+   published, as the Worker's does. Through the Worker, the zone's routing is
+   session.mjs's zoneFront. */
+const serve = (root) => createServer((req, res) => {
+  const { pathname } = new URL(req.url, 'http://x');
+  const key = pathname.startsWith(ATLAS) ? pathname.slice(ATLAS.length) : null;
+  if (key !== null && Object.hasOwn(PUBLISHED, key)) { res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end(PUBLISHED[key]); return; }
+  if (pathname === MP_MANIFEST) { res.writeHead(204).end(); return; }
+  serveFile(root, req, res);
+});
 
 /* A console error, or any console message about hydration (React reports a
    mismatch with site-shell's head block as an error or a warning). */
@@ -55,6 +103,14 @@ before(async () => {
   assert.ok(existsSync(join(DIST, 'elections/india/index.html')), `no assembled site at ${DIST}`);
   assert.ok(CHROME, 'set CHROME_PATH to a Chrome binary');
   if (siteThemes) {
+    // the same roster, in the local bucket the Worker binds as DOCS (local workerd only: no account, no token)
+    const files = mkdtempSync(join(tmpdir(), 'atlas-roster-'));
+    for (const [key, body] of Object.entries(PUBLISHED)) {
+      const file = join(files, key.split('/').pop());
+      writeFileSync(file, body);
+      putLocally(APP, 'election-atlas-docs', key, file);
+    }
+    rmSync(files, { recursive: true, force: true });
     worker = await startSession([APP, SHELL]);
     assetBase = shellAssetBase();
     server = zoneFront(worker.origin);
@@ -124,6 +180,9 @@ const PAGES = [
   // a seat with no fund or Lok Sabha record added, and an address that names no seat
   ['MP, Ahmednagar (no record added)', '/elections/india/mp/?s=IN-MH&c=ahmednagar', '.page[data-loaded="seat"]', /Nilesh Dnyandev Lanke/],
   ['MP, no such seat (krishnagar)', '/elections/india/mp/?s=IN-WB&c=krishnagar', '#seat-links a', /no Lok Sabha seat called “krishnagar” in West Bengal/],
+  // two seats of the roster these tests publish (ROSTER): a sitting member, and a seat with two former members and nobody sitting
+  ['MP, Wayanad (the roster\'s sitting member)', '/elections/india/mp/?s=IN-KL&c=wayanad', '.page[data-roster]', /Member Ten/],
+  ['MP, Srinagar (no sitting member)', '/elections/india/mp/?s=IN-JK&c=srinagar', '.page[data-roster]', /No sitting member/],
   ['MLA, Agiaon', '/elections/india/mla/?s=IN-BR&c=agiaon', '.page', /Agiaon/],
 ];
 
@@ -343,6 +402,145 @@ test('MP page: Bathinda shows its fund and Lok Sabha record; Janjgir-Champa and 
   const fatehgarh = await mp('/elections/india/mp/?s=IN-PB&c=fatehgarhsahib');
   assert.deepEqual(fatehgarh.assembly,
     ['Bassi Pathana (SC)', 'Fatehgarh Sahib', 'Amloh', 'Khanna', 'Samrala', 'Sahnewal', 'Payal (SC)', 'Raikot (SC)', 'Amargarh']);
+});
+
+/* ── who holds the seat: the published roster, else the 2024 result ───────
+   PUBLISHED holds a roster for seven seats. Their pages name who the roster says
+   sits, with the party as the Lok Sabha's member list gives it, or say the seat
+   has no sitting member; the 2024 result is then a line of its own. */
+
+/* The hero of an MP page, as drawn. A label's letters are capitals on screen
+   (CSS); the member's name and a sentence about a seat with no member are not. */
+const readHero = (page) => page.evaluate(() => {
+  const el = (sel) => document.querySelector(sel);
+  const text = (sel) => (el(sel)?.innerText ?? '').replace(/\s+/g, ' ').trim();
+  return {
+    seat: el('.page').getAttribute('data-seat'), roster: el('.page').getAttribute('data-roster'),
+    name: text('#p-name'), role: text('#p-role'), party: text('#p-party'), partyHidden: el('#p-who').hidden,
+    monogram: text('#p-face'), symbol: el('#p-sym img')?.getAttribute('src') ?? null, swatch: !!el('#p-sym span.psym'),
+    photo: el('#p-credit a')?.getAttribute('href') ?? null,
+    source: text('#p-src'), link: el('#p-src a')?.getAttribute('href') ?? null,
+    result2024: el('#p-2024') ? text('#p-2024') : null, caveat: text('#caveat'),
+  };
+});
+const hero = async (path) => {
+  const { page, problems } = await openPage(path, '.page[data-loaded="seat"]');
+  const seen = await readHero(page);
+  await page.close();
+  assert.deepEqual(problems, [], path);
+  return seen;
+};
+const LIST_CAVEAT = /Sitting member and party: the Lok Sabha’s member list \(sansad\.in\)\./;
+
+test('MP page, a roster published: Wayanad names the roster\'s sitting member and party, and the 2024 result is a line of its own', async () => {
+  const seen = await hero('/elections/india/mp/?s=IN-KL&c=wayanad');
+  assert.deepEqual([seen.seat, seen.roster], ['S11_4', ROSTER_KEY]);
+  assert.equal(seen.name, 'Member Ten');
+  assert.equal(seen.party, 'INDIAN NATIONAL CONGRESS');
+  assert.equal(seen.role, 'SITTING MEMBER · LOK SABHA');
+  assert.equal(seen.monogram, 'MT');
+  // the atlas has this party, under the same code and name: its symbol is shown
+  assert.equal(seen.symbol, '/elections/india/data/photos/parties/INC.png');
+  assert.equal(seen.source, 'Member and party, per the Lok Sabha’s member list, read 31 Dec 2026 · Profile: sansad.in ↗');
+  assert.equal(seen.link, 'https://sansad.in/ls/members/biography/9010?locale=en');
+  assert.equal(seen.photo, 'https://sansad.in/ls/members/biography/9010?locale=en');
+  // who won in 2024 is still said, and said to be the 2024 result; the member the list has as resigned is not the header
+  assert.match(seen.result2024, /^2024 general election: won by \S.+ \(.+\)$/);
+  assert.doesNotMatch(seen.result2024, /Member Ten/);
+  assert.doesNotMatch(seen.name + seen.role + seen.source, /Member Nine|won the seat/i);
+  assert.match(seen.caveat, LIST_CAVEAT);
+});
+
+test('MP page, a roster published: Surat, which the 2024 data holds no result for, names its sitting member, with the party\'s full name and no symbol of another party', async () => {
+  const seen = await hero('/elections/india/mp/?s=IN-GJ&c=surat');
+  assert.deepEqual([seen.seat, seen.roster], ['S06_24', ROSTER_KEY]);
+  assert.equal(seen.name, 'D K Member-Twenty', 'the list\'s own text');
+  assert.equal(seen.party, 'MADE UP PARTY (X)');
+  assert.deepEqual([seen.symbol, seen.swatch, seen.partyHidden], [null, false, false], 'a party the atlas has no entry for: its name, and nothing drawn for it');
+  assert.equal(seen.monogram, 'DK');
+  assert.equal(seen.link, 'https://sansad.in/ls/members/biography/9020?locale=en');
+  assert.equal(seen.result2024, null, 'no 2024 line: the data holds no poll for Surat');
+});
+
+test('MP page, a roster published: Nanded, whose sitting member the list gives no party for, names the member and hides the party row', async () => {
+  const seen = await hero('/elections/india/mp/?s=IN-MH&c=nanded');
+  assert.deepEqual([seen.seat, seen.roster], ['S13_16', ROSTER_KEY]);
+  assert.equal(seen.name, 'Member Forty');
+  assert.equal(seen.role, 'SITTING MEMBER · LOK SABHA');
+  assert.equal(seen.monogram, 'MF');
+  assert.deepEqual([seen.party, seen.partyHidden, seen.symbol, seen.swatch], ['', true, null, false], 'no party row, and not the 2024 winner\'s party');
+  assert.match(seen.result2024, /^2024 general election: won by \S/);
+});
+
+test('MP page, a roster published: Tamluk, whose sitting member\'s party has only a short name in the list, shows the short name', async () => {
+  const seen = await hero('/elections/india/mp/?s=IN-WB&c=tamluk');
+  assert.deepEqual([seen.seat, seen.roster], ['S25_30', ROSTER_KEY]);
+  assert.equal(seen.name, 'Member Fifty');
+  assert.deepEqual([seen.party, seen.partyHidden, seen.symbol, seen.swatch], ['MUP', false, null, false]);
+});
+
+test('MP page, a roster published: a seat with no sitting member says so, and names the member the list still has', async () => {
+  const shillong = await hero('/elections/india/mp/?s=IN-ML&c=shillong');
+  assert.deepEqual([shillong.seat, shillong.roster], ['S15_1', ROSTER_KEY]);
+  assert.equal(shillong.name, 'No sitting member');
+  assert.equal(shillong.role, 'Last member: Member Two (died), per the Lok Sabha’s member list.');
+  assert.deepEqual([shillong.monogram, shillong.photo, shillong.party, shillong.partyHidden], ['', null, '', true], 'nobody is drawn, and no party');
+  assert.equal(shillong.source, 'The list was read on 31 Dec 2026 · Members: sansad.in ↗');
+  assert.equal(shillong.link, 'https://sansad.in/ls/members');
+  assert.match(shillong.result2024, /^2024 general election: won by \S/);
+  assert.match(shillong.caveat, LIST_CAVEAT);
+  // two former members and nobody sitting: both, as the list has them
+  const srinagar = await hero('/elections/india/mp/?s=IN-JK&c=srinagar');
+  assert.equal(srinagar.name, 'No sitting member');
+  assert.equal(srinagar.role, 'Former members: Member Three (resigned), Member Four (died), per the Lok Sabha’s member list.');
+});
+
+test('MP page, a roster published: a seat the roster has no entry for is as it was, the 2024 winner said to be the 2024 winner', async () => {
+  const seen = await hero('/elections/india/mp/?s=IN-UP&c=aligarh');
+  assert.deepEqual([seen.seat, seen.roster], ['S24_15', null]);
+  assert.equal(seen.role, 'WON THE SEAT · 2024 GENERAL ELECTION');
+  assert.ok(seen.name && seen.party);
+  assert.equal(seen.source, 'Profile: sansad.in ↗');
+  assert.equal(seen.result2024, null);
+  assert.doesNotMatch(seen.caveat, /member list/);
+});
+
+test('state page: a click on Shillong opens its MP page, which says the seat has no sitting member', async () => {
+  const { page, problems } = await openPage('/elections/india/state/?s=IN-ML&y=2024', '#map-pc path.pc');
+  const at = await pointInSeat(page, 'Shillong, Lok Sabha constituency');
+  assert.ok(at, 'Shillong is on the map, under the pointer');
+  await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.mouse.click(at.x, at.y)]);
+  await page.waitForSelector('.page[data-loaded]', { timeout: 15000 });
+  const seen = await readMp(page);
+  const drawn = await readHero(page);
+  // the link in the header leads to the Lok Sabha's own list
+  const link = await page.$eval('#p-src a', (a) => [a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('rel')]);
+  await page.close();
+  assert.deepEqual(problems, []);
+  assert.equal(seen.address, '/elections/india/mp/?s=IN-ML&c=shillong');
+  assert.deepEqual([seen.loaded, seen.seat, seen.title], ['seat', 'S15_1', 'Shillong']);
+  assert.equal(drawn.name, 'No sitting member');
+  assert.equal(drawn.role, 'Last member: Member Two (died), per the Lok Sabha’s member list.');
+  assert.deepEqual(link, ['https://sansad.in/ls/members', '_blank', 'noopener']);
+});
+
+test('the MP documents: the manifest and the roster it names are served as JSON, and nothing else under data/mp/ is', async () => {
+  const manifest = await fetch(origin + MP_MANIFEST);
+  assert.equal(manifest.status, 200);
+  assert.match(manifest.headers.get('content-type'), /^application\/json/);
+  const named = (await manifest.json()).documents.roster.key;
+  assert.equal(named, ROSTER_KEY);
+  const roster = await fetch(`${origin}${ATLAS}${named}`);
+  assert.equal(roster.status, 200);
+  assert.deepEqual(await roster.json(), ROSTER);
+  if (siteThemes) {
+    // through the Worker: read from the bucket, cached as the Worker says, and named by its commit header's rule like every answer
+    assert.equal(manifest.headers.get('cache-control'), 'public, max-age=300');
+    assert.equal(roster.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    for (const path of ['data/mp/v1/roster.ffffffffffff.json', 'data/mp/v1/manifests/20261230T212000Z.json', 'data/mp/v1/', 'data/mp/']) {
+      assert.equal((await fetch(`${origin}${ATLAS}${path}`)).status, 404, path);
+    }
+  }
 });
 
 /* The MLA page's link to its MP page is joined on the seat number too: by name,

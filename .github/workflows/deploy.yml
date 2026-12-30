@@ -188,9 +188,10 @@ name: Deploy
 # CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (the same narrow deploy token);
 # `preprod` also holds CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET, the
 # service token. `portfolio-app bootstrap --env preprod` creates `preprod` and
-# sets all four. No job outside this workflow may declare `environment: preprod`:
-# the tool's release gate reads GitHub's newest preprod deployment record for a
-# commit, and any job with that environment makes one.
+# sets all four. No job outside this workflow may make a preprod deployment
+# record: the tool's release gate reads GitHub's newest one for a commit, and a
+# job with that environment makes one unless it says `deployment: false`, as
+# harvest-parliament.yml's do.
 
 on:
   workflow_dispatch:
@@ -904,9 +905,10 @@ jobs:
   # commit was not deployed, and who decides. The measured total is on
   # Cloudflare's dashboard.
   #
-  # It is one of the two jobs of any workflow whose token may write anything (the
-  # other is release.yml's `tag`, which may write contents, for one tag), and it
-  # may write issues only. It checks nothing out, holds no Cloudflare secret,
+  # It is one of the three jobs of any workflow whose token may write anything
+  # (the others are release.yml's `tag`, which may write contents, for one tag,
+  # and harvest-parliament.yml's `record`, which may write contents and issues),
+  # and it may write issues only. It checks nothing out, holds no Cloudflare secret,
   # runs in no GitHub environment (so it makes no deployment record) and runs
   # no file of the commit. The two workflows that call this one grant
   # `issues: write` for it; the deploy job itself still gets read access only.

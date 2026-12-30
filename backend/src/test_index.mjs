@@ -4,6 +4,7 @@ import test from "node:test";
 import worker, * as main from "./index.js";
 import { byteSpan, listPageNumber, movedTo, notOurs, parseRange, r2Key } from "./index.js";
 import { COMMIT_HEADER } from "./version.js";
+import { mpKey } from "./mpdocs.js";
 import { tailFiles, tailFor, tailQuery, withTail } from "./sitepath.js";
 
 const PDF = "/elections/india/data/state-legislation/IN-AP/bills/documents/f6d43f9459-bills.pdf";
@@ -647,4 +648,124 @@ test("the main module exports handlers and functions only: the Workers runtime r
     const handler = typeof value === "function" || (name === "default" && typeof value?.fetch === "function");
     assert.ok(handler, `index.js exports ${name}, a ${typeof value}: move it to another module`);
   }
+});
+
+// ---- the MP documents the scheduled Harvesters publish (mpdocs.js) ----
+
+const MP = "/elections/india/data/mp/v1/";
+const ROSTER_KEY = "data/mp/v1/roster.0123456789ab.json";
+const MANIFEST_BYTES = new TextEncoder().encode(JSON.stringify({ schema: "mp/v1", documents: { roster: { key: ROSTER_KEY } } }));
+const ROSTER_BYTES = new TextEncoder().encode(JSON.stringify({ schema: "mp/v1", kind: "roster", data: { seats: {} } }));
+const published = () => ({ "data/mp/v1/manifest.json": MANIFEST_BYTES, [ROSTER_KEY]: ROSTER_BYTES });
+/** An env whose bucket records every key it is asked for. */
+function mpEnv(objects) {
+  const asked = [];
+  const bucket = fakeR2(objects);
+  return {
+    asked,
+    DOCS: { head: (key) => (asked.push(key), bucket.head(key)), get: (key, opts) => (asked.push(key), bucket.get(key, opts)) },
+    ASSETS: { fetch: async (req) => new Response(`asset ${new URL(req.url).pathname}`) },
+  };
+}
+
+test("the MP manifest is read from the bucket under its path relative to the atlas root, and cached for five minutes", async () => {
+  const e = mpEnv(published());
+  const res = await worker.fetch(new Request(`https://x${MP}manifest.json`), e);
+  assert.equal(res.status, 200);
+  assert.deepEqual(e.asked, ["data/mp/v1/manifest.json"]);
+  assert.equal(res.headers.get("content-type"), "application/json; charset=utf-8");
+  assert.equal(res.headers.get("cache-control"), "public, max-age=300");
+  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(res.headers.get("content-length"), String(MANIFEST_BYTES.length));
+  assert.deepEqual(await res.json(), { schema: "mp/v1", documents: { roster: { key: ROSTER_KEY } } });
+});
+
+test("with no manifest published the manifest's address answers 204, not an error", async () => {
+  const e = mpEnv({});
+  for (const method of ["GET", "HEAD"]) {
+    const res = await worker.fetch(new Request(`https://x${MP}manifest.json`, { method }), e);
+    assert.equal(res.status, 204, method);
+    assert.equal(await res.text(), "");
+    assert.equal(res.headers.get("cache-control"), "public, max-age=300");
+  }
+  assert.deepEqual(e.asked, ["data/mp/v1/manifest.json", "data/mp/v1/manifest.json"]);
+});
+
+test("a document is served under the name that holds its hash, and cached for a year", async () => {
+  const e = mpEnv(published());
+  const res = await worker.fetch(new Request(`https://x/elections/india/${ROSTER_KEY}`), e);
+  assert.equal(res.status, 200);
+  assert.deepEqual(e.asked, [ROSTER_KEY]);
+  assert.equal(res.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  assert.equal(res.headers.get("content-type"), "application/json; charset=utf-8");
+  assert.equal(res.headers.get("etag"), `"${ROSTER_KEY}"`);
+  assert.deepEqual(await res.json(), { schema: "mp/v1", kind: "roster", data: { seats: {} } });
+});
+
+test("a document the bucket does not hold is 404", async () => {
+  const res = await worker.fetch(new Request(`https://x${MP}roster.ffffffffffff.json`), mpEnv(published()));
+  assert.equal(res.status, 404);
+});
+
+test("HEAD answers a document's headers without its bytes", async () => {
+  const res = await worker.fetch(new Request(`https://x/elections/india/${ROSTER_KEY}`, { method: "HEAD" }), mpEnv(published()));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-length"), String(ROSTER_BYTES.length));
+  assert.equal(await res.text(), "");
+});
+
+test("nothing else under data/mp/ is served, and the bucket is not asked for it", async () => {
+  const objects = {
+    ...published(),
+    "data/mp/v1/manifests/20261230T212000Z.json": MANIFEST_BYTES,
+    "data/mp/v1/notes.json": MANIFEST_BYTES,
+    "data/mp/v2/manifest.json": MANIFEST_BYTES,
+    "data/mp/v1/roster.0123456789ab.txt": MANIFEST_BYTES,
+    "data/state-legislation/IN-AP/bills/documents/f6d43f9459-bills.pdf": BYTES,
+  };
+  const paths = [
+    `${MP}manifests/20261230T212000Z.json`,              // kept for a rollback: the job's to read
+    `${MP}notes.json`, "/elections/india/data/mp/v2/manifest.json", `${MP}roster.0123456789ab.txt`,
+    `${MP}roster.0123456789AB.json`, `${MP}roster.0123456789abc.json`, `${MP}.0123456789ab.json`,
+    `${MP}`, "/elections/india/data/mp/", `${MP}manifest.json/`, `${MP}v1/manifest.json`,
+    `${MP}%2e%2e/state-legislation/IN-AP/bills/documents/f6d43f9459-bills.pdf`,
+    `${MP}..%2Fstate-legislation%2FIN-AP%2Fbills%2Fdocuments%2Ff6d43f9459-bills.pdf`,
+    `${MP}manifest%2Ejson`,
+  ];
+  for (const path of paths) {
+    const e = mpEnv(objects);
+    const res = await worker.fetch(new Request(`https://x${path}`), e);
+    assert.equal(res.status, 404, path);
+    assert.deepEqual(e.asked, [], path);
+  }
+});
+
+test("an MP document takes GET and HEAD only", async () => {
+  for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+    const e = mpEnv(published());
+    const res = await worker.fetch(new Request(`https://x${MP}manifest.json`, { method }), e);
+    assert.equal(res.status, 405, method);
+    assert.equal(res.headers.get("allow"), "GET, HEAD");
+    assert.deepEqual(e.asked, []);
+  }
+});
+
+test("an MP document names the commit the Worker was deployed from, like every other answer", async () => {
+  const e = { ...mpEnv(published()), VERSION: version("0123456789abcdef0123456789abcdef01234567") };
+  for (const path of [`${MP}manifest.json`, `/elections/india/${ROSTER_KEY}`, `${MP}nothing.json`]) {
+    const res = await worker.fetch(new Request(`https://x${path}`), e);
+    assert.equal(res.headers.get(COMMIT_HEADER), "0123456789abcdef0123456789abcdef01234567", path);
+  }
+  const none = await worker.fetch(new Request(`https://x${MP}manifest.json`), { ...mpEnv({}), VERSION: version("0123456789abcdef0123456789abcdef01234567") });
+  assert.equal(none.status, 204);
+  assert.equal(none.headers.get(COMMIT_HEADER), "0123456789abcdef0123456789abcdef01234567");
+});
+
+// That the Worker is run for this path in both environments is the resolved config's to show
+// (frontend/shell-contract/config.test.mjs) and local workerd's (contract.test.mjs).
+test("no file of the build sits under data/mp/, and only the MP documents' paths map to a bucket key", async () => {
+  const { existsSync } = await import("node:fs");
+  assert.equal(existsSync(new URL("../../data/mp", import.meta.url)), false, "a file there would never be served: the Worker answers the path");
+  assert.equal(mpKey(`${MP}manifest.json`), "data/mp/v1/manifest.json");
+  assert.equal(mpKey("/elections/india/data/members/ls/2024.json"), null);
 });

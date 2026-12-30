@@ -17,9 +17,10 @@ name: Upload bill PDFs to R2
 # at the same pinned commit writes the same objects.
 #
 # The job's GitHub environment is `production` for both: it holds the same
-# narrow deploy token as `preprod`, and no job outside deploy.yml may declare
-# `environment: preprod` (the tool's release gate reads GitHub's newest preprod
-# deployment record for a commit, and any job with that environment makes one).
+# narrow deploy token as `preprod`, and no job outside deploy.yml may make a
+# preprod deployment record (the tool's release gate reads GitHub's newest one
+# for a commit, and a job with that environment makes one unless it says
+# `deployment: false`).
 
 on:
   workflow_dispatch:

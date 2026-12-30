@@ -50,18 +50,19 @@ except ImportError as error:  # pragma: no cover
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-from harvest.probe import RUN_LIMIT  # noqa: E402
+from harvest import parliament, probe  # noqa: E402
 sys.path.insert(0, str(REPO / 'backend' / 'd1'))
 import export as d1_export  # noqa: E402
 import migrations as d1_migrations  # noqa: E402
 import test_d1 as d1_fixture  # noqa: E402
 
 WORKFLOWS = REPO / '.github' / 'workflows'
-ALL = ('ci.yml', 'deploy.yml', 'harvest-probe.yml', 'r2-upload.yml', 'release.yml')
+ALL = ('ci.yml', 'deploy.yml', 'harvest-parliament.yml', 'harvest-probe.yml', 'r2-upload.yml', 'release.yml')
 # The workflows whose own steps build, deploy or write on Cloudflare. release.yml's deploy job
 # and the deploy job of ci.yml call deploy.yml: its steps are theirs. release.yml's own steps
 # tag the commit after the deploy (AReleaseIsTaggedWithItsVersion).
-WITH_STEPS = ('ci.yml', 'deploy.yml', 'r2-upload.yml')
+WITH_STEPS = ('ci.yml', 'deploy.yml', 'harvest-parliament.yml', 'r2-upload.yml')
+HARVEST = 'harvest-parliament.yml'
 DEPLOY = './.github/workflows/deploy.yml'
 GATE_READS = {'contents': 'read', 'deployments': 'read'}
 A_SHA = 'a379796bf8a5fb7bcc877c2ee05ee8fc8bfa5a5e'
@@ -452,6 +453,9 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
             ('release.yml', 'tag'): (['workflow_dispatch'], None, {}),
             ('r2-upload.yml', 'upload'): (['workflow_dispatch'], None, {}),
             ('harvest-probe.yml', 'probe'): (['workflow_dispatch'], None, {}),
+            # a schedule: one bucket and no database; each job's `if` is TheParliamentHarvestWritesPreProdOnly's to check
+            **{(HARVEST, job_name): (['schedule', 'workflow_dispatch'], jobs(HARVEST)[job_name]['if'], {})
+               for job_name in ('ready', 'harvest', 'publish', 'record')},
         })
         self.assertEqual([job for job, (_, _, written) in found.items() if LIVE_DATABASE in written], [('release.yml', 'production')],
                          'the live database is written by the release job and by no other')
@@ -470,15 +474,22 @@ class WhichJobWritesWhichDatabase(unittest.TestCase):
 
 
 class PreProdIsItsOwnPlace(unittest.TestCase):
-    def test_only_the_deploy_job_runs_in_the_github_environment_preprod(self):
+    def test_only_the_deploy_job_makes_a_deployment_record_in_the_github_environment_preprod(self):
+        # The release gate reads GitHub's newest `preprod` deployment record. A job that names an environment makes one,
+        # unless it says `deployment: false`: then it gets the environment's secrets and makes none.
         declared = {name: {job_name: job['environment'] for job_name, job in jobs(name).items() if 'environment' in job} for name in ALL}
         self.assertEqual(declared, {
             'ci.yml': {},
             'deploy.yml': {'deploy': '${{ inputs.environment }}'},
+            # the secrets of pre-prod's own key, and no deployment record: TheParliamentHarvestWritesPreProdOnly
+            'harvest-parliament.yml': {'ready': {'name': 'preprod', 'deployment': False}, 'publish': {'name': 'preprod', 'deployment': False}},
             'harvest-probe.yml': {},
             'r2-upload.yml': {'upload': 'production'},
             'release.yml': {'tag': 'production'},
         })
+        recording = [(name, job_name) for name, found in declared.items() for job_name, environment in found.items()
+                     if not (isinstance(environment, dict) and environment.get('deployment') is False) and environment != 'production']
+        self.assertEqual(recording, [('deploy.yml', 'deploy')], 'the only job whose run may be recorded as a pre-prod deployment')
         self.assertEqual(sorted(triggers('deploy.yml')), ['workflow_call', 'workflow_dispatch'])
         self.assertTrue(triggers('deploy.yml')['workflow_call']['inputs']['environment']['required'])
 
@@ -627,7 +638,7 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
                     with self.subTest(workflow=name, uses=uses):
                         # Three numbers: a moving tag (`v1`), a branch and a bare sha are all refused.
                         self.assertRegex(uses, '^' + re.escape(TOOL) + r'(release-gate|check-env|check-access|seed|migrate|verify-deploy|release-tag|flags-check)@v\d+\.\d+\.\d+$')
-        self.assertEqual(len(versions), 10)
+        self.assertEqual(len(versions), 11)
         self.assertEqual(len(set(versions)), 1, 'every line names the same version')
         # A floor, and not the number: before v9.0.0 the tool read a store's document from its
         # key alone, which can answer with what the key held before the last write, and the
@@ -709,6 +720,10 @@ class TheLiveSiteMovesOnlyByARelease(unittest.TestCase):
                     self.assertNotIn('production', given(name), 'ci.yml hands a job the live environment')
                 elif name == 'deploy.yml':
                     self.assertEqual(started_by, ['workflow_call', 'workflow_dispatch'])
+                elif name == HARVEST:
+                    # the one schedule: it deploys nothing and calls no workflow (TheParliamentHarvestWritesPreProdOnly)
+                    self.assertEqual(started_by, ['schedule', 'workflow_dispatch'])
+                    self.assertEqual([job_name for job_name, job in jobs(name).items() if 'uses' in job], [])
                 else:
                     self.assertEqual(started_by, ['workflow_dispatch'], 'started by hand only')
 
@@ -779,10 +794,11 @@ class TheLiveSiteMovesOnlyByARelease(unittest.TestCase):
         for name in ALL:
             self.assertEqual(workflow(name)['permissions'], {'contents': 'read'}, f'{name}: no job gets more by default')
 
-    def test_the_two_tokens_that_may_write_are_the_alert_jobs_for_issues_and_the_tag_jobs_for_contents(self):
-        """Every job of every workflow reads only, but two: the job that opens the one issue of the guard
-        on rows written, and the job that tags a release (AReleaseIsTaggedWithItsVersion). The two jobs that call deploy.yml are granted that write for it and run no
-        step of their own."""
+    def test_the_three_tokens_that_may_write_are_the_alert_jobs_the_tag_jobs_and_the_harvests_record_jobs(self):
+        """Every job of every workflow reads only, but three: the job that opens the one issue of the guard
+        on rows written, the job that tags a release (AReleaseIsTaggedWithItsVersion), and the harvest's job
+        that writes a check record on a side branch and the alert issue. The two jobs that call deploy.yml
+        are granted the first one's write for it and run no step of their own."""
         writers = {}
         for name in ALL:
             for job_name, job in jobs(name).items():
@@ -792,6 +808,7 @@ class TheLiveSiteMovesOnlyByARelease(unittest.TestCase):
         self.assertEqual(writers, {
             ('deploy.yml', ALERT): ({'issues': 'write'}, True),
             ('release.yml', 'tag'): ({'contents': 'write'}, True),
+            (HARVEST, 'record'): ({'contents': 'write', 'issues': 'write'}, True),
             ('ci.yml', 'deploy-preprod'): ({'issues': 'write'}, False),
             ('release.yml', 'production'): ({'issues': 'write'}, False),
         })
@@ -806,7 +823,7 @@ class AReleaseIsTaggedWithItsVersion(unittest.TestCase):
     Which versions the gate refuses is the tool's rule, tested there; what is held here is that
     the version a release is started with reaches the gate unchanged, that a release cannot be
     started with none, and that the gate is asked before every other step that reaches Cloudflare.
-    The tag job is the only job of any workflow whose token may write contents. What the step then does
+    Its token may write contents, as only the harvest's record job's may besides. What the step then does
     with it (one annotated tag, one ref pushed without force, never a move) is the tool's too;
     what GitHub lets that token do, only the first release shows
     (docs/adr/0007-a-release-has-a-version-its-notes-are-drawn-as-the-tools-blocks-and-its-commit-is-tagged.md)."""
@@ -885,11 +902,12 @@ class AReleaseIsTaggedWithItsVersion(unittest.TestCase):
         # the commit tagged is the commit deployed
         self.assertEqual(tag['with']['sha'], jobs('release.yml')['production']['with']['sha'])
 
-    def test_only_the_tag_job_may_write_the_repositorys_contents_and_it_may_write_nothing_else(self):
+    def test_only_the_tag_job_and_the_harvests_record_job_may_write_contents_and_the_tag_job_nothing_else(self):
         writers = {(name, job_name): job['permissions'] for name in ALL for job_name, job in jobs(name).items()
                    if any(level != 'read' for level in job.get('permissions', {}).values())}
         self.assertEqual(writers, {
             ('release.yml', 'tag'): {'contents': 'write'},
+            (HARVEST, 'record'): {'contents': 'write', 'issues': 'write'},
             # the alert of the guard on rows written, and the two calls of deploy.yml that grant it that
             ('deploy.yml', ALERT): {'issues': 'write'},
             ('ci.yml', 'deploy-preprod'): {**GATE_READS, 'issues': 'write'},
@@ -1720,12 +1738,274 @@ class TheHarvestProbeIsStartedByHandAndWritesNothing(unittest.TestCase):
             self.assertNotIn('env', step)
             self.assertNotIn('if', step)
         self.assertNotIn('env', workflow(self.NAME))
+        self.assertEqual(REPO / probe.WORKFLOW, WORKFLOWS / self.NAME, 'the one workflow the probe may ask the hosts from')
 
     def test_one_run_at_a_time_and_the_probe_ends_itself_before_the_job_is_cancelled(self):
         self.assertEqual(workflow(self.NAME)['concurrency'], {'group': 'harvest-probe', 'cancel-in-progress': False})
         minutes = jobs(self.NAME)['probe']['timeout-minutes']
         self.assertLessEqual(minutes, 60)
-        self.assertGreaterEqual(minutes * 60 - RUN_LIMIT, 5 * 60, 'time left for the setup steps and for printing the table')
+        self.assertGreaterEqual(minutes * 60 - probe.RUN_LIMIT, 5 * 60, 'time left for the setup steps and for printing the table')
+
+
+class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
+    """harvest-parliament.yml is the one workflow a schedule starts. It sends two requests a day to
+    sansad.in and writes one bucket: pre-prod's. No live instance exists, and nothing in the file
+    (no input, no variable, no expression) can point it at the live bucket. It publishes with a key
+    of its own, kept in the `preprod` environment, and names no other credential and no other environment."""
+
+    KEY = {'MP_HARVEST_R2_ACCESS_KEY_ID': '${{ secrets.MP_HARVEST_R2_ACCESS_KEY_ID }}',
+           'MP_HARVEST_R2_SECRET_ACCESS_KEY': '${{ secrets.MP_HARVEST_R2_SECRET_ACCESS_KEY }}',
+           'CLOUDFLARE_ACCOUNT_ID': '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}'}
+    CHECKS = 'The key is there and reads the pre-prod bucket, before anything is asked of sansad.in'
+    PUBLISHES = 'Publish what changed to the pre-prod bucket, the manifest last'
+
+    NAME = HARVEST
+
+    def test_a_daily_schedule_and_a_person_start_it_and_the_only_thing_to_fill_in_is_a_rollback(self):
+        started_by = triggers(self.NAME)
+        self.assertEqual(sorted(started_by), ['schedule', 'workflow_dispatch'])
+        self.assertEqual(started_by['schedule'], [{'cron': '17 21 * * *'}], 'once a day, and not at the start of an hour')
+        self.assertEqual(started_by['workflow_dispatch'], {'inputs': {'rollback_to': {
+            'description': started_by['workflow_dispatch']['inputs']['rollback_to']['description'], 'required': False, 'type': 'string', 'default': ''}}})
+
+    def test_it_is_the_only_workflow_a_schedule_starts(self):
+        self.assertEqual([name for name in ALL if 'schedule' in triggers(name)], [self.NAME])
+
+    def test_every_job_refuses_any_branch_but_main(self):
+        self.assertEqual(sorted(jobs(self.NAME)), ['harvest', 'publish', 'ready', 'record'])
+        for job_name, job in jobs(self.NAME).items():
+            with self.subTest(job=job_name):
+                self.assertIn("github.ref == 'refs/heads/main'", job['if'])
+                self.assertNotIn('||', job['if'].split("github.ref == 'refs/heads/main'")[0], 'main is required, not one of two ways in')
+        self.assertEqual(jobs(self.NAME)['ready']['if'], "${{ github.ref == 'refs/heads/main' }}")
+
+    def test_the_bucket_is_the_one_the_worker_config_names_for_the_literal_word_preprod(self):
+        for job_name in ('ready', 'publish'):
+            job = jobs(self.NAME)[job_name]
+            (step,) = [step for step in job['steps'] if step.get('name') == "The pre-prod bucket's name, from the Worker config"]
+            self.assertEqual(commands(step['run'])[0], ['python3', 'backend/worker_config.py', 'preprod'])
+            self.assertNotIn('ENVIRONMENT', job.get('env', {}))
+            # whatever the runner's environment says, the names written are pre-prod's
+            for environment in ('production', 'preprod', ''):
+                with self.subTest(job=job_name, environment=environment), tempfile.TemporaryDirectory() as tmp:
+                    github_env = Path(tmp) / 'env'
+                    github_env.touch()
+                    done = run_step(job, step, {'ENVIRONMENT': environment, 'R2_BUCKET': 'election-atlas-docs', 'GITHUB_ENV': str(github_env)}, workdir(job, step))
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertEqual(github_env.read_text().splitlines(),
+                                     ['D1_DATABASE=election-atlas-preprod', 'R2_BUCKET=election-atlas-docs-preprod', 'WRANGLER_ENV=--env preprod'])
+
+    def test_nothing_in_the_file_names_the_live_environment_or_anything_of_it(self):
+        doc = workflow(self.NAME)
+        self.assertEqual([value for value in values(doc) if 'production' in value], [])
+        self.assertEqual({job_name: job['environment'] for job_name, job in doc['jobs'].items() if 'environment' in job},
+                         {'ready': {'name': 'preprod', 'deployment': False}, 'publish': {'name': 'preprod', 'deployment': False}})
+        self.assertEqual([value for value in values(doc) if 'inputs.' in value and 'inputs.rollback_to' not in value], [])
+        self.assertEqual([value for value in values(doc) if 'vars.' in value], [], 'no repository or environment variable decides anything')
+        self.assertNotIn('env', doc)
+
+    def test_the_publish_is_given_that_bucket_and_that_instance_and_no_step_runs_wrangler(self):
+        job, step = named(self.NAME, self.PUBLISHES)
+        publishes = [words for words in commands(step['run']) if 'harvest/publish.py' in words]
+        self.assertEqual(len(publishes), 2, 'a normal run and a rollback')
+        _, check = named(self.NAME, self.CHECKS)
+        (checks_key,) = [words for words in commands(check['run']) if 'harvest/publish.py' in words]
+        self.assertIn('--check', checks_key)
+        for words in publishes + [checks_key]:
+            self.assertEqual(words[words.index('--bucket') + 1], '$R2_BUCKET')
+            self.assertEqual(words[words.index('--instance') + 1], 'preprod')
+            self.assertEqual((words.count('--bucket'), words.count('--instance')), (1, 1))
+        self.assertEqual(wrangler(self.NAME), [])
+        self.assertEqual([words for _, _, s in steps(self.NAME) for words in commands(s.get('run', '')) if 'harvest/publish.py' in words],
+                         [checks_key] + publishes)
+        names = index(self.NAME, 'publish', lambda s: s.get('name') == "The pre-prod bucket's name, from the Worker config")
+        checks = index(self.NAME, 'publish', lambda s: tool_action(s) == 'check-env')
+        writes = index(self.NAME, 'publish', lambda s: s.get('name') == step['name'])
+        self.assertLess(names, checks)
+        self.assertLess(checks, writes, 'the config is checked before anything is written')
+
+    def test_the_key_is_the_jobs_own_and_only_the_two_steps_that_use_it_hold_it(self):
+        secrets = [(job_name, step.get('name'), value) for job_name, job in jobs(self.NAME).items() for step in job['steps']
+                   for value in values(step.get('env')) + values(step.get('with')) if 'secrets.' in value]
+        self.assertEqual(secrets, [(job_name, step_name, value) for job_name, step_name in (('ready', self.CHECKS), ('publish', self.PUBLISHES))
+                                   for value in self.KEY.values()])
+        self.assertEqual([value for value in values(workflow(self.NAME)) if 'secrets.' in value], [value for _, _, value in secrets], 'and none is set on a job')
+        for step_name in (self.CHECKS, self.PUBLISHES):
+            self.assertEqual(named(self.NAME, step_name)[1]['env'], self.KEY, 'each variable is filled from the secret of its own name')
+        # not the deploy token, which both environments hold, and not the token that passes pre-prod's sign-in gate
+        text = ' '.join(values(workflow(self.NAME)))
+        for other in ('CLOUDFLARE_API_TOKEN', 'CF_ACCESS', 'secrets.GITHUB_TOKEN'):
+            self.assertNotIn(other, text)
+        self.assertEqual([job_name for job_name, job in jobs(self.NAME).items() if 'environment' in job], ['ready', 'publish'])
+
+    def test_the_variables_the_steps_fill_are_the_ones_the_script_reads(self):
+        from harvest import publish
+        self.assertEqual(sorted(self.KEY), sorted([publish.KEY_ID, publish.SECRET, publish.ACCOUNT]))
+
+    def test_with_no_key_the_first_job_fails_naming_the_secret_and_nothing_downstream_can_run(self):
+        job, step = named(self.NAME, self.CHECKS)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {'RUNNER_TEMP': tmp, 'R2_BUCKET': 'election-atlas-docs-preprod', 'MP_HARVEST_R2_ACCESS_KEY_ID': '', 'MP_HARVEST_R2_SECRET_ACCESS_KEY': '',
+                   'CLOUDFLARE_ACCOUNT_ID': '0123456789abcdef0123456789abcdef', 'CLOUDFLARE_API_TOKEN': 'a-deploy-token-that-must-not-be-used'}
+            done = run_step(job, step, env, workdir(job, step))
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn('MP_HARVEST_R2_ACCESS_KEY_ID and MP_HARVEST_R2_SECRET_ACCESS_KEY are not set', done.stdout)
+            self.assertIn('GitHub environment preprod', done.stdout)
+            report = json.loads((Path(tmp) / 'mp' / 'ready-report.json').read_text())
+            self.assertEqual((report['ok'], report['changed']), (False, False))
+            # and the live bucket's name is refused by the same step, key or no key
+            done = run_step(job, step, {**env, 'R2_BUCKET': 'election-atlas-docs'}, workdir(job, step))
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("refused: the bucket given is 'election-atlas-docs'", done.stdout)
+        all_jobs = jobs(self.NAME)
+        self.assertEqual(all_jobs['harvest']['needs'], 'ready')
+        self.assertNotIn('always()', all_jobs['harvest']['if'], 'a harvest is skipped when the key check did not succeed: sansad.in is not asked')
+        self.assertIn("needs.ready.result == 'success' &&", all_jobs['publish']['if'])
+        self.assertEqual(index(self.NAME, 'ready', lambda s: s.get('name') == self.CHECKS), 3)
+
+    def test_the_job_that_asks_sansad_holds_no_secret_and_can_only_read_the_repository(self):
+        job = jobs(self.NAME)['harvest']
+        self.assertNotIn('permissions', job)
+        self.assertNotIn('environment', job)
+        self.assertNotIn('env', job)
+        self.assertEqual(workflow(self.NAME)['permissions'], {'contents': 'read'})
+        for step in job['steps']:
+            self.assertNotIn('env', step)
+        asks = [words for step in job['steps'] for words in commands(step.get('run', '')) if words[:1] == ['python3']]
+        self.assertEqual(asks, [['python3', 'harvest/parliament.py', '--out', '$RUNNER_TEMP/mp/documents', '--report', '$RUNNER_TEMP/mp/harvest-report.json']])
+        self.assertEqual(REPO / parliament.WORKFLOW, WORKFLOWS / self.NAME, 'the one workflow sansad.in may be asked from')
+        for name in ALL:
+            for job_name, job, step in steps(name):
+                if (name, job_name) != (self.NAME, 'harvest'):
+                    self.assertNotIn('harvest/parliament.py', step.get('run', ''), f'{name} {job_name}: a second place the requests are sent from')
+
+    def test_only_the_built_documents_and_the_reports_leave_the_jobs(self):
+        uploads = [(job_name, step) for job_name, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/upload-artifact@')]
+        (documents,) = [(job_name, step) for job_name, step in uploads if step['with']['name'] == 'mp-documents']
+        self.assertEqual(documents[0], 'harvest')
+        self.assertEqual(documents[1]['with'], {'name': 'mp-documents', 'path': '${{ runner.temp }}/mp/documents', 'if-no-files-found': 'error', 'retention-days': 7})
+        self.assertNotIn('if', documents[1], 'no document is handed on from a harvest that failed')
+        self.assertEqual([(job_name, step['with']['name']) for job_name, step in uploads],
+                         [('ready', 'ready-report'), ('harvest', 'harvest-report'), ('harvest', 'mp-documents'), ('publish', 'publish-report')])
+        downloads = [(job_name, step['with']) for job_name, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/download-artifact@')]
+        self.assertEqual(downloads, [('publish', {'name': 'mp-documents', 'path': '${{ runner.temp }}/mp/documents'}),
+                                     ('record', {'pattern': '*-report', 'path': '${{ runner.temp }}/mp', 'merge-multiple': True})])
+
+    def test_each_report_is_handed_on_as_a_file_also_when_its_job_failed_and_never_through_an_output_or_a_variable(self):
+        for job_name in ('ready', 'harvest', 'publish'):
+            with self.subTest(job=job_name):
+                job = jobs(self.NAME)[job_name]
+                written = {words[words.index('--report') + 1] for step in job['steps'] for words in commands(step.get('run', '')) if '--report' in words}
+                (upload,) = [step for step in job['steps'] if step.get('with', {}).get('name') == f'{job_name}-report']
+                self.assertEqual({path.replace('$RUNNER_TEMP', '${{ runner.temp }}') for path in written}, {upload['with']['path']})
+                self.assertEqual(upload['if'], '${{ always() }}')
+                self.assertEqual(upload['with']['if-no-files-found'], 'ignore', 'a job that wrote no report hands on nothing, and that is no second failure')
+        self.assertNotIn('env', workflow(self.NAME))
+        for job_name, job in jobs(self.NAME).items():
+            self.assertNotIn('outputs', job, job_name)
+        # GitHub prints a step's environment in its log: no value there comes out of a step or another job but the word it ended with
+        given_to = [value for job in jobs(self.NAME).values() for where in (job, *job['steps']) for value in values(where.get('env')) if '${{' in value]
+        self.assertEqual([value for value in given_to if '.outputs' in value or 'steps.' in value or 'toJSON' in value], [])
+        self.assertEqual([value for value in given_to if 'needs.' in value],
+                         ['${{ needs.ready.result }}', '${{ needs.harvest.result }}', '${{ needs.publish.result }}'])
+
+    def test_no_script_has_an_expression_written_into_it(self):
+        for job_name, _, step in steps(self.NAME):
+            with self.subTest(job=job_name, step=step.get('name')):
+                self.assertNotIn('${{', step.get('run', ''), 'an input or an output reaches a script through its environment, never as its text')
+        self.assertEqual(jobs(self.NAME)['publish']['env'], {'ROLLBACK_TO': '${{ inputs.rollback_to }}'})
+
+    def test_no_checkout_leaves_the_token_behind(self):
+        checkouts = [step for _, _, step in steps(self.NAME) if step.get('uses', '').startswith('actions/checkout@')]
+        self.assertEqual([step.get('with') for step in checkouts], [{'persist-credentials': False}] * 4)
+
+    def test_the_record_job_runs_whatever_happened_and_can_write_contents_and_issues_only(self):
+        job = jobs(self.NAME)['record']
+        self.assertEqual(job['needs'], ['ready', 'harvest', 'publish'])
+        self.assertTrue(job['if'].startswith('${{ always() &&'))
+        self.assertEqual(job['permissions'], {'contents': 'write', 'issues': 'write'})
+        self.assertNotIn('environment', job)
+        (step,) = [step for step in job['steps'] if 'run' in step]
+        self.assertEqual(step['env'], {'GITHUB_TOKEN': '${{ github.token }}', 'READY_RESULT': '${{ needs.ready.result }}',
+                                       'HARVEST_RESULT': '${{ needs.harvest.result }}', 'PUBLISH_RESULT': '${{ needs.publish.result }}',
+                                       'ROLLBACK_TO': '${{ inputs.rollback_to }}'})
+        (records,) = [words for words in commands(step['run']) if 'harvest/record.py' in words]
+        self.assertEqual(records[records.index('--instance') + 1], 'preprod')
+        self.assertEqual(records[records.index('--harvester') + 1], 'parliament')
+        for other in ('ready', 'harvest', 'publish'):
+            self.assertNotIn('permissions', jobs(self.NAME)[other], f'{other}: its token reads the repository and nothing else')
+
+    def test_the_record_step_reads_the_reports_from_the_files_it_downloaded_and_prints_none_of_them(self):
+        job = jobs(self.NAME)['record']
+        (step,) = [step for step in job['steps'] if 'run' in step]
+        (download,) = [step for step in job['steps'] if step.get('uses', '').startswith('actions/download-artifact@')]
+        self.assertLess(job['steps'].index(download), job['steps'].index(step))
+        self.assertEqual(step.get('if'), '${{ always() }}', 'a download that failed does not keep the alert from being handled')
+        for rollback in ('', '20261230T212000Z'):
+            with self.subTest(rollback=rollback):
+                self.record_step_run(job, step, download, rollback)
+
+    def record_step_run(self, job, step, download, rollback):
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / 'bin'
+            stub.mkdir()
+            (stub / 'python3').write_text('#!/bin/sh\nprintf \'%s\\n\' "$@" > "$RUNNER_TEMP/argv"\n')
+            (stub / 'python3').chmod(0o755)
+            where = Path(download['with']['path'].replace('${{ runner.temp }}', tmp))
+            where.mkdir()
+            reports = {name: where / f'{name}-report.json' for name in ('ready', 'harvest', 'publish')}
+            reports['harvest'].write_text('{"ok":false,"failure":{"what":"seats","reason":"lists 79 seats"}}')     # the only one that was written
+            done = run_step(job, step, {'PATH': f'{stub}:{os.environ["PATH"]}', 'RUNNER_TEMP': tmp, 'READY_RESULT': 'success', 'HARVEST_RESULT': 'failure',
+                                        'PUBLISH_RESULT': 'skipped', 'ROLLBACK_TO': rollback}, tmp)
+            self.assertEqual((done.returncode, done.stdout), (0, ''), done.stderr)
+            argv = (Path(tmp) / 'argv').read_text().split()
+            self.assertIn(f'--rollback-to={rollback}', argv)
+            for name, result in (('ready', 'success'), ('harvest', 'failure'), ('publish', 'skipped')):
+                self.assertEqual(argv[argv.index(f'--{name}-result') + 1], result)
+                self.assertEqual(argv[argv.index(f'--{name}-report') + 1], str(reports[name]))
+            self.assertEqual([path.name for path in where.iterdir()], ['harvest-report.json'], 'a report that is not there is not made up')
+
+    def test_the_publish_waits_for_a_harvest_that_succeeded_or_a_rollback_and_a_rollback_fetches_nothing(self):
+        all_jobs = jobs(self.NAME)
+        self.assertEqual(all_jobs['publish']['needs'], ['ready', 'harvest'])
+        self.assertEqual(all_jobs['publish']['if'], "${{ always() && github.ref == 'refs/heads/main' && needs.ready.result == 'success' "
+                                                    "&& (needs.harvest.result == 'success' || inputs.rollback_to) }}")
+        self.assertEqual(all_jobs['harvest']['if'], "${{ github.ref == 'refs/heads/main' && !inputs.rollback_to }}")
+        (download,) = [step for step in all_jobs['publish']['steps'] if step.get('uses', '').startswith('actions/download-artifact@')]
+        self.assertEqual(download['if'], '${{ !inputs.rollback_to }}')
+
+    def test_both_ways_of_running_the_publish_step_reach_the_script(self):
+        job, step = named(self.NAME, self.PUBLISHES)
+        for rollback, want in (('', ['--documents', '{tmp}/mp/documents']), ('20261230T212000Z', ['--rollback-to', '20261230T212000Z'])):
+            with self.subTest(rollback=rollback), tempfile.TemporaryDirectory() as tmp:
+                stub = Path(tmp) / 'bin'
+                stub.mkdir()
+                (stub / 'python3').write_text('#!/bin/sh\nprintf \'%s\\n\' "$@" > "$RUNNER_TEMP/argv"\n')
+                (stub / 'python3').chmod(0o755)
+                done = run_step(job, step, {'PATH': f'{stub}:{os.environ["PATH"]}', 'RUNNER_TEMP': tmp, 'ROLLBACK_TO': rollback, 'R2_BUCKET': 'the-bucket'}, tmp)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual((Path(tmp) / 'argv').read_text().split(),
+                                 ['harvest/publish.py', '--instance', 'preprod', '--bucket', 'the-bucket', *[word.format(tmp=tmp) for word in want],
+                                  '--report', f'{tmp}/mp/publish-report.json'])
+
+    def test_one_run_at_a_time_and_the_harvest_ends_itself_before_the_job_is_cancelled(self):
+        self.assertEqual(workflow(self.NAME)['concurrency'], {'group': 'harvest-parliament-preprod', 'cancel-in-progress': False})
+        minutes = jobs(self.NAME)['harvest']['timeout-minutes']
+        self.assertGreaterEqual(minutes * 60 - parliament.RUN_LIMIT, 5 * 60, 'time left for the setup steps and for handing the documents on')
+        for job in jobs(self.NAME).values():
+            self.assertLessEqual(job['timeout-minutes'], 30)
+            for step in job['steps']:
+                self.assertNotIn('continue-on-error', step)
+
+    def test_the_one_instance_the_scripts_know_is_pre_prods_and_its_bucket_is_the_one_the_worker_binds_there(self):
+        from harvest import instances, record
+        import worker_config
+        self.assertEqual(sorted(record.INSTANCES), ['preprod'])
+        self.assertEqual(sorted(instances.INSTANCES), ['preprod'])
+        config = json.loads(worker_config.strip_jsonc(worker_config.CONFIG.read_text(encoding='utf-8')))
+        self.assertEqual(instances.INSTANCES['preprod']['bucket'], worker_config.names(config, 'preprod')['R2_BUCKET'])
+        self.assertNotEqual(instances.INSTANCES['preprod']['bucket'], worker_config.names(config, 'production')['R2_BUCKET'])
+        self.assertEqual(instances.INSTANCES['preprod']['environment'], 'preprod', 'the GitHub environment whose secrets the two jobs are given')
 
 
 if __name__ == '__main__':

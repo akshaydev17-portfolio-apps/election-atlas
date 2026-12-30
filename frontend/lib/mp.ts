@@ -4,6 +4,9 @@
    the constituency. Every function takes its inputs explicitly and returns what
    the page renders; nothing here fetches or holds state. */
 import { DEFAULT_STATE, countOf, fold, notAvailable, seatFold, titleCase } from './atlas.ts';
+import { partyAt } from './parties.ts';
+import { MEMBER_YEAR } from './state.ts';
+import type { Party } from './types.ts';
 
 /* ── the data files this page reads (fields it uses only) ─────────────── */
 
@@ -49,6 +52,16 @@ export type DetailDoc = { constituencies: Record<string, { pc?: string; c: Candi
 /* members/ls/2024.json: each seat's 2024 winner with their Sansad member number. */
 export type LsMember = { name?: string; party?: string; mpsno?: number | string };
 export type MembersDoc = { members?: Record<string, LsMember> };
+
+/* mp/v1/manifest.json and the roster it names: who sits for each seat today,
+   per the Lok Sabha's member list. The Parliament-record Harvester publishes
+   both to the environment's bucket (harvest/parliament.py, harvest/publish.py)
+   and the Worker serves them (backend/src/mpdocs.js). An environment no
+   Harvester has published to has neither. */
+export type Sitting = { mpsno: number; name: string; party: { short: string; name: string } };
+export type Former = { mpsno: number; name: string; status: string };
+export type SeatHolder = { sitting: Sitting | null; others: Former[] };
+export type RosterDoc = { data: { seats: Record<string, unknown> } };
 
 /* geo/ls/{S}.json and geo/ac/{S}.json: only the properties the page reads. A
    Lok Sabha seat's ls_seat_code is its number within the state, which an
@@ -148,23 +161,106 @@ export function winnerOf(results: DetailDoc | null, seatKey: string): Candidate 
   return [...seat.c].sort((a, b) => b.v - a.v)[0];
 }
 
+/* ── the roster ───────────────────────────────────────────────────────── *
+ * The page reads the manifest, then the roster the manifest names. Anything
+ * that is not exactly what the Harvester writes is treated as no roster at all,
+ * and the page shows what it showed before there was one: a roster is never
+ * half-read. */
+export const MP_MANIFEST = 'mp/v1/manifest.json';       // under the data directory
+const ROSTER_KEY = /^data\/mp\/v1\/roster\.[0-9a-f]{12}\.json$/;
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
+
+/* The roster a manifest names: its path under the atlas root and when the list
+   it was built from was read. null when the manifest names none. */
+export function rosterRef(manifest: unknown): { key: string; fetchedAt: string } | null {
+  if (!isObject(manifest) || manifest.schema !== 'mp/v1' || !isObject(manifest.documents)) return null;
+  const entry = manifest.documents.roster;
+  if (!isObject(entry) || typeof entry.key !== 'string' || !ROSTER_KEY.test(entry.key)) return null;
+  return { key: entry.key, fetchedAt: typeof entry.fetched_at === 'string' ? entry.fetched_at : '' };
+}
+
+/* A document as a roster, or null when it is not one. */
+export function asRoster(doc: unknown): RosterDoc | null {
+  if (!isObject(doc) || doc.schema !== 'mp/v1' || doc.kind !== 'roster' || doc.provenance !== 'published') return null;
+  return isObject(doc.data) && isObject(doc.data.seats) ? (doc as RosterDoc) : null;
+}
+
+/* The roster's entry for a seat, by the map's id. null when the roster has none
+   for the seat, or one that is not in the shape the Harvester writes. A sitting
+   member's party may be blank, in full or in part: the member is still named,
+   and partyLabelOf says what the page shows of the party. */
+export function seatHolder(roster: RosterDoc | null, uid: string): SeatHolder | null {
+  const entry = roster && Object.hasOwn(roster.data.seats, uid) ? roster.data.seats[uid] : null;
+  if (!isObject(entry) || !Array.isArray(entry.others)) return null;
+  const others = entry.others.filter((o): o is Former => isObject(o) && Number.isInteger(o.mpsno) && isText(o.name) && isText(o.status));
+  if (others.length !== entry.others.length) return null;
+  const s = entry.sitting;
+  if (s === null) return { sitting: null, others };
+  if (!isObject(s) || !Number.isInteger(s.mpsno) || !isText(s.name) || !isObject(s.party)) return null;
+  if (typeof s.party.short !== 'string' || typeof s.party.name !== 'string') return null;
+  return { sitting: s as Sitting, others };
+}
+
+/* "30 Dec 2026" for the moment a list was read, as a day in India; '' when the
+   time cannot be read. */
+export function readOn(fetchedAt: string): string {
+  const at = new Date(fetchedAt);
+  if (!fetchedAt || Number.isNaN(at.getTime())) return '';
+  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(at);
+}
+
+export const MEMBER_LIST = 'the Lok Sabha’s member list';
+export const NO_SITTING_MEMBER = 'No sitting member';
+
+/* What the page says of a seat nobody sits for: the member the list still has
+   for it, with the list's own word for what happened. When the list has more
+   than one, all of them: it gives no dates, so which was last is not ours to say. */
+export function vacantLine(others: readonly Former[]): string {
+  const said = others.map(o => `${o.name} (${o.status.toLowerCase()})`).join(', ');
+  if (!others.length) return `Per ${MEMBER_LIST}.`;
+  return `${others.length === 1 ? 'Last member' : 'Former members'}: ${said}, per ${MEMBER_LIST}.`;
+}
+
+/* A sitting member's party as the page names it: the list's full name, or its
+   short name when it gives no full one; '' when it gives neither. The sweep
+   holds the pages to this same rule. */
+export const partyLabelOf = (party: { short: string; name: string }): string => party.name || party.short;
+
+/* The atlas's own party entry for a party as the member list names it: only
+   when the list's short name is the entry's code letter for letter and the two
+   full names are the same words. Then the entry's colour and symbol are that
+   party's. Otherwise none: a symbol is never matched by likeness. */
+export function partyCodeFor(party: { short: string; name: string }, parties: readonly Party[]): string {
+  const found = parties.find(p => p.code === party.short);
+  return found && fold(found.name) === fold(party.name) ? found.code : '';
+}
+
 /* ── who, and on what evidence ────────────────────────────────────────── *
- * With the Sansad record the page names the sitting member and their age. With
- * only the 2024 result it names who won the seat at that general election, and
- * says so: a later by-election would not be reflected. With neither it says the
- * result is not available yet, and names nobody. */
-export type Evidence = 'record' | 'winner' | 'none';
+ * With a roster the page names the sitting member and their party as the Lok
+ * Sabha's member list gives them, or says the seat has no sitting member and who
+ * the list still has for it; the 2024 result is then a line of its own, labelled.
+ * Without one (no Harvester has published to this environment, or the roster
+ * could not be read) it is as it was: with the Sansad record the page names the
+ * member and their age; with only the 2024 result it names who won the seat at
+ * that general election, and says so: a later by-election would not be
+ * reflected. With neither it says the result is not available yet, and names
+ * nobody. */
+export type Evidence = 'roster' | 'vacant' | 'record' | 'winner' | 'none';
 export type Member = {
   evidence: Evidence;
   constituency: string;
   stateName: string;
   name: string;          // the raw name the monogram is drawn from ('' when none)
-  displayName: string;   // honorific dropped, title case
-  party: string;         // party code ('' when none)
+  displayName: string;   // honorific dropped, title case; the roster's name as the list prints it
+  party: string;         // the atlas's party code, for the colour and the symbol ('' when none)
+  partyLabel: string;    // the party as the page names it ('' when none)
   mpsno: string;
   nameLine: string;
   roleLine: string;
   profileURL: string;
+  listLine: string;      // whose word the member and party are, and when it was read ('' without a roster)
+  result2024: string;    // the 2024 result, labelled, when the header is the roster's ('' otherwise)
 };
 
 export const stripHonorific = (name: string): string => titleCase(String(name).replace(/^(shri|smt|dr|prof)\.?\s+/i, ''));
@@ -183,6 +279,9 @@ export function ageFrom(dob: string | undefined, now: Date): number | '' {
   return a;
 }
 
+const MEMBERS_URL = 'https://sansad.in/ls/members';
+const biography = (mpsno: string): string => (mpsno ? `https://sansad.in/ls/members/biography/${mpsno}?locale=en` : MEMBERS_URL);
+
 export function resolveMember(input: {
   par: ParliamentDoc | null;
   seat: PcGeomProps;
@@ -190,38 +289,70 @@ export function resolveMember(input: {
   lsMember: LsMember | null;
   regionName: string;
   now: Date;
+  holder?: SeatHolder | null;          // the roster's entry for the seat; null or absent without a roster
+  listFetchedAt?: string;              // when the list the roster was built from was read
+  parties?: readonly Party[];       // the atlas's party entries (parties.json)
 }): Member {
-  const { par, seat, winner, lsMember, regionName, now } = input;
+  const { par, seat, winner, lsMember, regionName, now, holder = null, listFetchedAt = '', parties = [] } = input;
   const profile = par?.profile ?? {};
+  const partyName = (code: string): string => partyAt(parties, code, MEMBER_YEAR)?.name || code;
+  const place = { constituency: constituencyOf(par, seat), stateName: profile.state || regionName };
+  if (holder) {
+    const read = readOn(listFetchedAt);
+    const won = winner ? `2024 general election: won by ${stripHonorific(winner.n)} (${partyName(winner.p)})` : '';
+    const sitting = holder.sitting;
+    if (!sitting) {
+      return {
+        ...place, evidence: 'vacant', name: '', displayName: '', party: '', partyLabel: '', mpsno: '',
+        nameLine: NO_SITTING_MEMBER, roleLine: vacantLine(holder.others), profileURL: MEMBERS_URL,
+        listLine: read ? `The list was read on ${read}` : '', result2024: won,
+      };
+    }
+    const mpsno = String(sitting.mpsno);
+    // the Sansad record's age is this member's only when the record is of the same member number
+    const age = par && String(par.mpsno ?? '') === mpsno ? ageFrom(profile.dateOfBirth, now) : '';
+    return {
+      ...place, evidence: 'roster', name: sitting.name, displayName: sitting.name,
+      party: partyCodeFor(sitting.party, parties), partyLabel: partyLabelOf(sitting.party), mpsno,
+      nameLine: sitting.name,
+      roleLine: age === '' ? 'Sitting member · Lok Sabha' : `MP · Lok Sabha · Age ${age}`,
+      profileURL: biography(mpsno),
+      listLine: `Member and party, per ${MEMBER_LIST}${read ? `, read ${read}` : ''}`, result2024: won,
+    };
+  }
   const name = profile.name || (winner ? winner.n : '');
   const mpsno = String(par?.mpsno || lsMember?.mpsno || '');
   const evidence: Evidence = par ? 'record' : winner ? 'winner' : 'none';
   const displayName = stripHonorific(name);
+  const party = profile.party || (winner ? winner.p : '');
   return {
+    ...place,
     evidence,
-    constituency: constituencyOf(par, seat),
-    stateName: profile.state || regionName,
     name,
     displayName,
-    party: profile.party || (winner ? winner.p : ''),
+    party,
+    partyLabel: party ? partyName(party) : '',
     mpsno,
     nameLine: evidence === 'none' ? 'Result not available yet' : displayName,
     roleLine: evidence === 'record' ? `MP · Lok Sabha · Age ${ageFrom(profile.dateOfBirth, now)}`
       : evidence === 'winner' ? 'Won the seat · 2024 general election'
       : 'Member of Parliament · Lok Sabha',
-    profileURL: mpsno ? `https://sansad.in/ls/members/biography/${mpsno}?locale=en` : 'https://sansad.in/ls/members',
+    profileURL: biography(mpsno),
+    listLine: '',
+    result2024: '',
   };
 }
 
 /* The result shown is the Election Commission of India's, so the ECI is
    named as its publisher in every branch, in the same words the national,
    state and MLA pages use; the other sources follow. */
-export function caveatText(hasRecord: boolean, hasMplads: boolean): string {
+export function caveatText(hasRecord: boolean, hasMplads: boolean, hasRoster = false): string {
   const sources = [
     hasRecord ? 'the Lok Sabha record (sansad.in)' : null,
     hasMplads ? 'MPLADS (eSAKSHI portal)' : null,
   ].filter(Boolean);
   return 'Result: Election Commission of India statistical reports. ' +
+    (hasRoster ? 'Sitting member and party: the Lok Sabha’s member list (sansad.in). ' : '') +
     (sources.length ? `Figures from official sources: ${sources.join(' and ')}. ` : '') +
     (hasRecord ? 'Every question and bill links to its official document. ' : '') +
     'Where a section says “not available yet”, that data has not been added.';

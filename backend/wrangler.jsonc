@@ -24,7 +24,8 @@
     "directory": "../dist",
     "binding": "ASSETS",
     // Assets first (free, no Worker invocation); the Worker runs only for the
-    // bill PDFs, which it streams from R2, for the old address, which it
+    // bill PDFs, which it streams from R2, for the MP documents the Harvesters
+    // publish, which it reads from R2 too, for the old address, which it
     // redirects (308) to /elections/india/, for the country list (/elections/,
     // which serves ?page=N's prerendered page, and /elections and
     // /elections/page/*, which it redirects to it), for the release notes
@@ -50,6 +51,9 @@
       // writes this environment's notes into it (src/release-notes.js).
       "/elections/release-notes/",
       "/elections/india/data/state-legislation/*",
+      // The MP documents the scheduled Harvesters publish to the bucket
+      // (src/mpdocs.js). No file of the build is under this path.
+      "/elections/india/data/mp/*",
       "/work/election-atlas",
       "/work/election-atlas/*",
       "/elections/india/",

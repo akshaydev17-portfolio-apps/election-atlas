@@ -23,7 +23,7 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / 'tools'))
 from harvest import probe  # noqa: E402
 from harvest.politefetch import PoliteFetcher, client_string  # noqa: E402
-from standin import StandIn  # noqa: E402
+from standin import StandIn, run_off_the_runner  # noqa: E402
 
 TODAY = dt.date(2026, 12, 29)
 FUND = '/rest/PreLoginDashboardData/'
@@ -388,6 +388,12 @@ class TheCommand(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as said:
             self.assertEqual(probe.main(['--anything']), 2)
         self.assertIn('python3 harvest/probe.py', said.getvalue())
+
+    def test_off_the_runner_it_asks_nobody_says_why_and_fails(self):
+        status, printed, tried = run_off_the_runner('harvest/probe.py')
+        self.assertEqual((status, tried), (1, []), printed)
+        self.assertIn('by the scheduled job on a GitHub runner and by nothing else', printed.splitlines()[-1])
+        self.assertIn('tools/mp_standin.py', printed.splitlines()[-1])
 
 
 if __name__ == '__main__':

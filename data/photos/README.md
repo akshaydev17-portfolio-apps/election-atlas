@@ -13,7 +13,8 @@ https://sansad.in/ls/members/biography/<mpsno>?locale=en
 A Rajya Sabha minister, for whom the atlas holds no per-member id, links to the
 Rajya Sabha list of ministers (`https://sansad.in/rs/members/in-council-of-ministers`).
 A member with neither gets no link rather than a guessed one. The member numbers
-live in `data/members/ls/2024.json` (seat → member) and on each minister in
+live in `data/members/ls/2024.json` (seat → member; an MP page with a published roster
+uses the roster's, `data/members/README.md`) and on each minister in
 `data/cabinet/union/*.json`.
 
 ## Party symbols

@@ -78,5 +78,7 @@ test('the pre-prod twin: the same code over the same build', () => {
   assert.ok(live.compatibility_date >= '2026-08-04', live.compatibility_date);
   assert.deepEqual(twin.assets, live.assets);
   assert.ok(live.assets.run_worker_first.includes('/elections/release-notes/'), 'the release notes are the Worker\'s to fill, never the bare file');
+  assert.equal(live.assets.run_worker_first.filter((rule) => rule === '/elections/india/data/mp/*').length, 1,
+    'the MP documents are read from the bucket by the Worker, in both environments: the asset layer never answers that path');
   assert.deepEqual(twin.observability, live.observability);
 });

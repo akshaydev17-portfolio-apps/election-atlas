@@ -4,19 +4,23 @@
    Each section stands on its own: the Sansad record and the MPLADS file exist for
    some constituencies only, and availability.json says which, so a missing one
    shows "not available yet" and never stops the rest of the page.
+   Who holds the seat comes from the roster the Parliament-record Harvester
+   publishes, when this environment has one: the sitting member and party as the
+   Lok Sabha's member list gives them, or that the seat has no sitting member.
+   With no roster the page names the 2024 winner, and says that is who it names.
    An address that names no seat of the state's Lok Sabha map gets none of that:
    the page says there is no such seat and lists the state's seats. */
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { countOf, fetchOptional, fold, getListed, listed, loadAvailability, lsDetailAvailable, membersAvailable, nf, titleCase } from '@/lib/atlas';
-import { DATA, pageURL } from '@/lib/base';
+import { BASE, DATA, pageURL } from '@/lib/base';
 import { seatLink, sharedSeatKeys } from '@/lib/mla';
 import {
-  MPLADS_MISSING, NO_SEAT_TITLE, NO_STATE_TITLE, QUESTIONS_PAGE, QUESTION_FILTERS, RECORD_MISSING, WORKS_PAGE, WORK_FILTERS,
-  answerOf, assemblySeats, caveatText, cr, filterQuestions, filterWorks, findSeat, fmtDate, fundModel,
-  noSeatText, noStateText, pageOf, parseQuery, recordModel, resolveMember, seatKey, seatsHeading, stageKey, stageLabel,
+  MPLADS_MISSING, MP_MANIFEST, NO_SEAT_TITLE, NO_STATE_TITLE, QUESTIONS_PAGE, QUESTION_FILTERS, RECORD_MISSING, WORKS_PAGE, WORK_FILTERS,
+  answerOf, asRoster, assemblySeats, caveatText, cr, filterQuestions, filterWorks, findSeat, fmtDate, fundModel,
+  noSeatText, noStateText, pageOf, parseQuery, recordModel, resolveMember, rosterRef, seatHolder, seatKey, seatsHeading, stageKey, stageLabel,
   stateSeats, winnerOf,
   type AcTopo, type DetailDoc, type Gauge, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcGeomProps,
-  type PcTopo, type QuestionFilter, type SeatRef, type WorkFilter,
+  type PcTopo, type QuestionFilter, type RosterDoc, type SeatHolder, type SeatRef, type WorkFilter,
 } from '@/lib/mp';
 import { partyAt } from '@/lib/parties';
 import { MEMBER_YEAR } from '@/lib/state';
@@ -36,6 +40,9 @@ type Loaded = {
   regionName: string;
   acTopo: AcTopo | null;
   members: MembersDoc | null;
+  holder: SeatHolder | null;       // the roster's entry for this seat; null with no roster
+  rosterKey: string | null;        // the roster the entry was read from, by its path under the atlas root
+  listFetchedAt: string;           // when the member list that roster was built from was read
 };
 /* What the page shows in place of a seat: why there is none, and, when the
    state is one the atlas has, its seats to choose from. */
@@ -45,6 +52,26 @@ type Page = { seat: Loaded } | { missing: Missing };
 const SUB = 'Parliamentary constituency';
 const subOf = (regionName: string): string => `${SUB} · ${regionName} · 18th Lok Sabha`;
 const unread = (text: string): Page => ({ missing: { title: 'Not loaded', sub: SUB, text, seats: null } });
+
+/* The roster this environment's manifest names, or null. Null is the ordinary
+   answer where no Harvester has published (the manifest's address then answers
+   204, with no body), and the answer too for a manifest or a roster that could
+   not be read or is not in the shape the Harvester writes: the page then shows
+   what it showed before there was a roster, and never part of one. */
+async function loadRoster(): Promise<{ key: string; fetchedAt: string; doc: RosterDoc } | null> {
+  try {
+    const manifest = await fetch(`${DATA}${MP_MANIFEST}`);
+    if (manifest.status !== 200) return null;
+    const ref = rosterRef(await manifest.json());
+    if (!ref) return null;
+    const roster = await fetch(`${BASE}/${ref.key}`);
+    if (roster.status !== 200) return null;
+    const doc = asRoster(await roster.json());
+    return doc ? { ...ref, doc } : null;
+  } catch {
+    return null;
+  }
+}
 
 /* The state, then its Lok Sabha map, then the seat the address names in that
    map: only a seat found there has files to read. A file that could not be read
@@ -77,13 +104,17 @@ async function loadMp({ S, C, text }: Query): Promise<Page> {
   }
 
   const key = seatKey(seat, S), c = encodeURIComponent(key);
-  const [par, mplads, acTopo] = await Promise.all([
+  const [par, mplads, acTopo, roster] = await Promise.all([
     getListed<ParliamentDoc>(listed(avail, 'parliament', S, key), `${DATA}parliament/${s}/${c}.json`),
     getListed<MpladsDoc>(listed(avail, 'mplads', S, key), `${DATA}mplads/${s}/${c}.json`),
     getListed<AcTopo>(!!coverage?.checked?.[S], `${DATA}geo/ac/${s}.json`),
+    loadRoster(),
   ]);
+  // a roster with no entry for this seat, or a broken one, is no roster for this page
+  const holder = roster ? seatHolder(roster.doc, seat.unique_id) : null;
   return { seat: {
     seat, par, mplads, results, acTopo, members, regionName,
+    holder, rosterKey: holder && roster ? roster.key : null, listFetchedAt: holder && roster ? roster.fetchedAt : '',
     parties: parties ?? { parties: [], fallback: { name: '', colour: '#888' } },
     symbols: symbols ?? { symbols: {} },
   } };
@@ -118,6 +149,7 @@ export default function MpView() {
       winner: winnerOf(data.results, uid),
       lsMember: data.members?.members?.[uid] ?? null,
       regionName: data.regionName, now: new Date(),
+      holder: data.holder, listFetchedAt: data.listFetchedAt, parties: data.parties.parties,
     });
   }, [data]);
 
@@ -155,10 +187,13 @@ export default function MpView() {
 
   /* Once the address is resolved the page says which it drew, a seat's page (and
      which seat, by the map's id) or the "no such seat" one: the sweep
-     (frontend/sweep/mp-pages.mjs) reads these to tell that a link opened its seat. */
+     (frontend/sweep/mp-pages.mjs) reads these to tell that a link opened its seat.
+     It says too which roster its member and party are from, when they are from
+     one: the sweep reads that roster and holds the page to it. */
   return (
     <>
-      <div className="page" data-loaded={page ? (data ? 'seat' : 'none') : undefined} data-seat={data?.seat.unique_id}>
+      <div className="page" data-loaded={page ? (data ? 'seat' : 'none') : undefined} data-seat={data?.seat.unique_id}
+        data-roster={data?.rosterKey ?? undefined}>
         <header className="mh">
           <SitePath
             ref={path}
@@ -202,25 +237,29 @@ export default function MpView() {
             <span id="p-credit">{member?.name && <OfficialPhotoLink house="ls" mpsno={member.mpsno} />}</span>
           </div>
           <div className="ident">
-            <div className="who" id="p-who" hidden={loaded && !party}>
+            <div className="who" id="p-who" hidden={loaded && !member?.partyLabel}>
               <span id="p-sym">
                 {party && (sym
                   ? <img className="psym" src={sym} alt={`${party} symbol`} />
                   : <span className="psym" style={{ width: 11, height: 11, borderRadius: 2, background: colour(party), display: 'inline-block' }} />)}
               </span>
-              <span className="lbl" id="p-party">
-                {party ? (partyAt(data?.parties.parties ?? [], party, MEMBER_YEAR)?.name || party) : ''}
-              </span>
+              <span className="lbl" id="p-party">{member?.partyLabel ?? ''}</span>
             </div>
             <p className="name" id="p-name">{member?.nameLine ?? '—'}</p>
-            <p className="role" id="p-role">{member?.roleLine ?? '—'}</p>
+            <p className={member?.evidence === 'vacant' ? 'role sentence' : 'role'} id="p-role">{member?.roleLine ?? '—'}</p>
             <p className="srcrow" id="p-src">
-              {member && <>Profile: <a className="src" href={member.profileURL} target="_blank" rel="noopener">sansad.in ↗</a></>}
+              {member && (
+                <>
+                  {member.listLine && <>{member.listLine} · </>}
+                  {member.evidence === 'vacant' ? 'Members' : 'Profile'}: <a className="src" href={member.profileURL} target="_blank" rel="noopener">sansad.in ↗</a>
+                </>
+              )}
             </p>
+            {member?.result2024 && <p className="srcrow" id="p-2024">{member.result2024}</p>}
           </div>
         </div>
 
-        <p className="caveat" id="caveat">{data && member ? caveatText(!!data.par, !!data.mplads) : ''}</p>
+        <p className="caveat" id="caveat">{data && member ? caveatText(!!data.par, !!data.mplads, !!data.holder) : ''}</p>
 
         <section className="block">
           <h3>Development fund · MPLADS · 18th Lok Sabha</h3>

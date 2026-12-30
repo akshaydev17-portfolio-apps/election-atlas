@@ -9,9 +9,13 @@ names, body) and returns (status, headers, body). A body of CUT_SHORT sends
 half of what the headers promise and closes the connection. No test that uses
 this sends anything to a real host.
 """
+import os
+import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 CUT_SHORT = object()
 
@@ -64,7 +68,7 @@ class StandIn:
                         standin.in_flight -= 1
                         request.ended = time.monotonic()
 
-            do_GET = do_POST = handle_one
+            do_GET = do_POST = do_PUT = do_PATCH = do_CONNECT = handle_one
 
             def log_message(self, *args):
                 pass
@@ -86,6 +90,19 @@ class StandIn:
         self.server.shutdown()
         self.server.server_close()
         self._thread.join(5)
+
+
+def run_off_the_runner(script, *args):
+    """Run a script of this repository as a person at a laptop would: with no runner variable set.
+
+    Returns (exit status, what it printed, the connections it tried to make). Every address is reached through
+    a proxy that is a stand-in here and lets nothing on, so nothing leaves this machine whatever the script does."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith('GITHUB_') and not name.lower().endswith('_proxy')}
+    with StandIn(lambda request: (403, {}, b'')) as proxy:
+        env.update(http_proxy=proxy.url(''), https_proxy=proxy.url(''))
+        done = subprocess.run([sys.executable, script, *args], cwd=Path(__file__).resolve().parents[1], env=env,
+                              capture_output=True, text=True, timeout=25)
+        return done.returncode, done.stdout + done.stderr, [f'{r.method} {r.path}' for r in proxy.requests]
 
 
 def closed_port():

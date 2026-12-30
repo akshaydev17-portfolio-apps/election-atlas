@@ -43,7 +43,19 @@
 //     for in the step that draws the seat. What each section shows is recorded, one
 //     record per seat, in the shape of the hand-run sweep of 2026-12-28: S, c, uid,
 //     name, ready, head, hero, fund, rec, ac, news, mlaLinks, len; and beside those
-//     what the record's text amounts to: named, hasParty, hasFund, hasRec, hasNews.
+//     what the record's text amounts to: named, hasParty, hasFund, hasRec, hasNews,
+//     and `roster`: the roster the page says its member and party are from, if any.
+//     A page that names a roster (the one the Parliament-record Harvester published
+//     to this host: backend/src/mpdocs.js) is held to it. The roster is read from
+//     the host by the pages that name it, a few times in a run and not once a page,
+//     and each such page must show the roster's entry for its own seat: the sitting
+//     member's name, letter for letter, with a monogram and the party as the page names it
+//     (lib/mp.ts partyLabelOf: its full name, or its short name when there is no full one);
+//     or "No sitting member" and every member the roster still has for the seat,
+//     with no monogram and no party. When any page names a roster, every page must:
+//     a page that fell back to the 2024 result beside pages that did not is a
+//     failure. A host with no roster published is no failure: every page then names
+//     the 2024 winner, and the run says that is what it found.
 //  4. For each state one address that names no seat is opened (and, for West Bengal,
 //     ?c=krishnagar, which the map spells Krishnanagar). The page must say there is no
 //     such seat in that state, list the state's seats as the same links the state page
@@ -116,7 +128,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
-import { RENAMED_SEATS } from '../lib/mp.ts';
+import { RENAMED_SEATS, partyLabelOf } from '../lib/mp.ts';
 import { PlainClient, answerFrom, askThrough } from './plain-client.mjs';
 
 export const ATLAS = '/elections/india/';
@@ -202,9 +214,15 @@ const readStatePage = () => ({
   })),
 });
 
-/* The MP page, section by section. */
-const readSeatPage = (clip) => {
+/* The MP page, section by section. `have` is the rosters the sweep has read already: a page that names another reads it
+   from the host, as the page itself did, and hands it back. With no `have` nothing more is read: the page is not held to one. */
+const readSeatPage = async ({ clip, have, atlas }) => {
   const root = document.querySelector('.page');
+  const roster = root?.getAttribute('data-roster') ?? null;
+  let rosterDoc = null;
+  if (roster && have && !have.includes(roster)) {
+    rosterDoc = await fetch(new URL(roster, new URL(atlas, location.href))).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  }
   const el = (sel) => document.querySelector(sel);
   const flat = (node) => (node?.innerText ?? '').replace(/\s+/g, ' ').trim();
   const rows = (node) => (node?.innerText ?? '').split('\n').map((s) => s.trim()).filter(Boolean);
@@ -228,6 +246,8 @@ const readSeatPage = (clip) => {
     hasFund: document.querySelectorAll('#fund .fstep').length > 0,
     hasRec: document.querySelectorAll('#ls-stats .ls-stat').length > 0,
     hasNews: !!news && !news.querySelector('.void'),
+    // who the header says holds the seat, and the roster it says that is from
+    roster, rosterDoc, shown: { name: flat(el('#p-name')), role: flat(el('#p-role')), party: flat(el('#p-party')), monogram: !!el('#p-face')?.firstElementChild },
     // the page for an address that names no seat
     message: flat(el('#no-seat')),
     seatLinks: [...document.querySelectorAll('#seat-links a[href]')].map((a) => new URL(a.getAttribute('href'), location.href).href),
@@ -235,6 +255,37 @@ const readSeatPage = (clip) => {
     hasHero: !!el('.hero'),
   };
 };
+
+/* ── a page against the roster it names ───────────────────────────────── */
+
+/** What the page says of a seat nobody sits for (frontend/lib/mp.ts NO_SITTING_MEMBER). */
+export const NO_SITTING_MEMBER = 'No sitting member';
+
+/**
+ * What is wrong with what a seat's page shows, given the roster's entry for that seat: [] when nothing is.
+ * `shown` is { name, role, party, monogram } as drawn: a party label is drawn in capitals, so it is compared without case;
+ * the member's name is compared letter for letter.
+ */
+export function againstRoster(entry, shown) {
+  if (!entry || typeof entry !== 'object' || !Array.isArray(entry.others)) return ['the roster it names has no entry for this seat'];
+  const wrong = [];
+  if (entry.sitting) {
+    if (shown.name !== entry.sitting.name) wrong.push(`the header names "${shown.name}"; the roster's sitting member is "${entry.sitting.name}"`);
+    const party = String(partyLabelOf(entry.sitting.party ?? {}) ?? '');
+    if (shown.party.toUpperCase() !== party.toUpperCase()) {
+      wrong.push(`the header's party is "${shown.party}"; the roster's is "${party}"`);
+    }
+    if (!shown.monogram) wrong.push('the roster has a sitting member and the page draws no monogram');
+    return wrong;
+  }
+  if (shown.name !== NO_SITTING_MEMBER) wrong.push(`the roster has no sitting member for this seat and the header says "${shown.name}"`);
+  for (const other of entry.others) {
+    const said = `${other.name} (${String(other.status).toLowerCase()})`;
+    if (!shown.role.includes(said)) wrong.push(`the header does not say "${said}", whom the roster still has for this seat`);
+  }
+  if (shown.monogram || shown.party) wrong.push('the roster has no sitting member for this seat and the page draws a member or a party');
+  return wrong;
+}
 
 /* ── an answer that refuses ───────────────────────────────────────────── */
 
@@ -522,7 +573,7 @@ async function pool(run, items, n, task) {
 
 /**
  * Sweep the atlas at `base`. Returns { base, at, states, seats, unknown, renamed,
- * totals, run, failures }; throws CannotRun when the host refuses a page or
+ * roster, totals, run, failures }; throws CannotRun when the host refuses a page or
  * challenges any request, or the plain client cannot be started.
  * Every request a page makes to the host is asked by the plain client
  * (plain-client.mjs), which is given the gate's headers; with `direct`, the browser
@@ -582,10 +633,15 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
     }));
     log(`seat links: ${linked.length}`);
     let done = 0;
+    // the rosters the pages name, by key, as read from the host; and what each page showed, to hold it to its roster once all are read
+    const rosters = new Map();
+    const shownBy = new Map();
     const seats = await pool(run, linked, concurrency, async ({ e, s, href }) => {
-      const seen = await visit(run, href, '.page[data-loaded]', readSeatPage, { arg: CLIP });
+      const seen = await visit(run, href, '.page[data-loaded]', readSeatPage, { arg: { clip: CLIP, have: [...rosters.keys()], atlas: ATLAS } });
       const c = new URL(href).searchParams.get('c') ?? '';
       const where = `seat ${e.S} ${s.name} (${href.slice(origin.length)})`;
+      if (seen.roster && seen.rosterDoc) rosters.set(seen.roster, seen.rosterDoc);
+      shownBy.set(s.uid, { where, shown: seen.shown });
       const opened = seen.ready && seen.loaded === 'seat' && seen.seat === s.uid;
       if (!seen.ready) fail(where, `the page did not draw${seen.error ? ` (${seen.error})` : ''}`);
       else if (seen.loaded !== 'seat') fail(where, `the page drew no seat: ${seen.message || seen.title}`);
@@ -598,8 +654,24 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
         head: seen.head ?? '', hero: seen.hero ?? '', fund: seen.fund ?? '', rec: seen.rec ?? '', ac: seen.ac ?? '', news: seen.news ?? '',
         mlaLinks: seen.mlaLinks ?? 0, len: seen.len ?? 0,
         named: !!seen.named, hasParty: !!seen.hasParty, hasFund: !!seen.hasFund, hasRec: !!seen.hasRec, hasNews: !!seen.hasNews,
+        roster: seen.roster ?? null,
       };
     });
+    // each page that names a roster against that roster's entry for its seat; and no page without one beside pages with one
+    const drawn = seats.filter((r) => r.opened);
+    const named = [...new Set(drawn.map((r) => r.roster).filter(Boolean))];
+    for (const r of drawn.filter((x) => x.roster)) {
+      const { where, shown } = shownBy.get(r.uid);
+      const doc = rosters.get(r.roster);
+      if (!doc) fail(where, `the roster the page names could not be read from the host: ${r.roster}`);
+      else for (const wrong of againstRoster(doc?.data?.seats?.[r.uid], shown)) fail(where, wrong);
+    }
+    const without = named.length ? drawn.filter((r) => !r.roster) : [];
+    if (without.length) {
+      fail('roster', `${without.length} seat page${without.length === 1 ? ' names' : 's name'} no roster though the host publishes ${named.join(', ')}: `
+        + `${without.slice(0, 5).map((r) => `${r.S} ${r.name}`).join(', ')}${without.length > 5 ? ', …' : ''}`);
+    }
+    const roster = { published: named };
 
     // 4. an address that names no seat, in each state
     const probes = [
@@ -610,7 +682,7 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
     const unknown = await pool(run, probes, concurrency, async ({ S, c }) => {
       const i = expected.findIndex((x) => x.S === S);
       const e = expected[i];
-      const seen = await visit(run, pageURL('mp', { s: S, c }), '.page[data-loaded]', readSeatPage, { arg: CLIP });
+      const seen = await visit(run, pageURL('mp', { s: S, c }), '.page[data-loaded]', readSeatPage, { arg: { clip: CLIP, have: null, atlas: ATLAS } });
       const where = `no such seat ${S} ${c}`;
       const said = `no Lok Sabha seat called “${c}” in ${e.state}`;
       const given = [...statePages[i].byCode.values()].map((l) => l.href).sort();
@@ -635,7 +707,7 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
       const where = `renamed address ${S} ${from}`;
       const link = [...statePages[i].byCode.values()].find((l) => new URL(l.href).searchParams.get('c') === to);
       const seat = link && expected[i].seats.find((s) => s.code === link.code);
-      const seen = await visit(run, pageURL('mp', { s: S, c: from }), '.page[data-loaded]', readSeatPage, { arg: CLIP });
+      const seen = await visit(run, pageURL('mp', { s: S, c: from }), '.page[data-loaded]', readSeatPage, { arg: { clip: CLIP, have: null, atlas: ATLAS } });
       const opened = !!seat && seen.ready && seen.loaded === 'seat' && seen.seat === seat.uid;
       if (!seat) fail(where, `the state page links no seat as "${to}", which this address was renamed to`);
       else if (!seen.ready) fail(where, `the page did not draw${seen.error ? ` (${seen.error})` : ''}`);
@@ -663,7 +735,7 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
       asked: client ? 'plain client' : 'browser',
       withheld: [...run.withheld].map(([request, count]) => ({ request, count })),
     };
-    return { base: origin, at: new Date().toISOString(), states: stateRows, seats, unknown, renamed, totals, run: cost, failures };
+    return { base: origin, at: new Date().toISOString(), states: stateRows, seats, unknown, renamed, roster, totals, run: cost, failures };
   } catch (e) {
     // a sweep that is stopped says what it withheld until then, as one that ends does
     if (e instanceof CannotRun && client) e.details.push(row('withheld', withheldText([...run.withheld].map(([request, count]) => ({ request, count })))));
@@ -689,6 +761,15 @@ const countRows = (result) => {
   return [...result.states, { ...t, state: 'All', seats: t.stateSeats }];
 };
 
+/* Whose word the pages' members are: the published roster's, held to it page by page, or the 2024 result's. */
+function rosterLine(result) {
+  const published = result.roster?.published ?? [];
+  if (!published.length) return 'no roster is published at this host: each seat page names the 2024 winner, and says so';
+  const wrong = result.failures.some((f) => /roster/.test(f));
+  return wrong ? `roster ${published.join(', ')}: not every seat page shows its entry (the failures below say which)`
+    : `roster ${published.join(', ')}: every seat page shows its entry, the sitting member and party or that the seat has none`;
+}
+
 /* What the whole run found and cost, a line each. */
 function closing(result) {
   const t = result.totals, cost = result.run;
@@ -698,6 +779,7 @@ function closing(result) {
     `${t.states} state pages, ${t.links} seat links of ${t.stateSeats} seats, ${t.opened} opening their seat's page`,
     `${said} of ${result.unknown.length} addresses that name no seat say so and list the state's seats`,
     `${reopened} of ${result.renamed.length} renamed addresses open the seat they were renamed to`,
+    rosterLine(result),
     `${cost.pages} pages in ${(cost.ms / 1000).toFixed(1)} s, at most ${cost.concurrency} at a time; `
       + `${cost.requests.sent} requests reached the host and ${cost.requests.cached} more were answered from the browser's cache`,
     asking(cost),
