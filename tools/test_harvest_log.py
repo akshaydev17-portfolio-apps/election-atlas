@@ -2,10 +2,14 @@
 
     python3 -m unittest discover -s tools -p 'test_*.py'
 
-Whole days through the three scripts as the workflow runs them: the daily check
-(harvest/parliament.py) against a stand-in sansad.in, the publish
-(harvest/publish.py) into a bucket in memory, the record (harvest/record.py)
-against a stand-in GitHub. Everything each prints is collected. The logs of the
+Whole days through the scripts as the workflow runs them: the key check
+(harvest/publish.py --check), which hands on the manifest it read; the daily
+check and its passes (harvest/parliament.py) against a stand-in sansad.in; the
+publish (harvest/publish.py) into a bucket in memory; the record
+(harvest/record.py) against a stand-in GitHub. Everything each prints is
+collected. The first day finds an empty bucket and so reads every member's
+whole list of questions and every register; the days after it are days on
+which the latest session is on. The logs of the
 real workflow are public; what GitHub or an action prints by itself is not
 shown here.
 """
@@ -21,7 +25,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / 'tools'))
 from harvest import mpdocs, parliament, publish, record  # noqa: E402
-from mp_standin import MEMBERS_PATH, SESSIONS_PATH, MemberList  # noqa: E402
+from mp_standin import BILLS_PATH, MEMBERS_PATH, SESSIONS_PATH, MemberList  # noqa: E402
 from standin import StandIn  # noqa: E402
 from test_harvest_publish import KEY, PREPROD, FakeBucket  # noqa: E402
 from test_harvest_record import ENV, FakeGitHub  # noqa: E402
@@ -46,9 +50,13 @@ class TheLogs(unittest.TestCase):
         """Day `n` as the workflow runs it. `spoil` is called with the documents' directory between the harvest and the publish."""
         day, now = Day(), dt.datetime(2026, 12, 30, 21, 17, tzinfo=dt.timezone.utc) + dt.timedelta(days=n)
         out, paths = self.tmp / f'out{n}', {name: self.tmp / f'{name}{n}.json' for name in ('harvest', 'publish')}
+        said, handed = day.logs.setdefault('ready', []), self.tmp / f'published{n}.json'
+        self.assertEqual(publish.main(['--check', '--published', str(handed), '--instance', 'preprod', '--bucket', PREPROD],
+                                      bucket=self.bucket, now=now, say=said.append, env=KEY), 0)
         said = day.logs['harvest'] = []
         with self.lists.served(log=said.append) as (fetcher, host):
-            ok = parliament.harvest(out, report=paths['harvest'], fetcher=fetcher, say=said.append, wall=lambda: now, env={})
+            ok = parliament.harvest(out, report=paths['harvest'], fetcher=fetcher, say=said.append, wall=lambda: now, env={}, published=handed)
+            day.asked = [request.path for request in host.requests]
         results = ['success' if ok else 'failure', 'skipped']
         if ok:
             if spoil:
@@ -65,8 +73,9 @@ class TheLogs(unittest.TestCase):
         day.logs = {name: '\n'.join(lines) for name, lines in day.logs.items()}
         day.reports = {name: json.loads(path.read_text()) for name, path in paths.items() if path.exists()}
         sitting = sum(row['status'] == 'Sitting' for row in self.lists.rows)
-        day.measured = {len(self.lists.rows), sitting, 543 - sitting, *[len(self.lists.body(path)[2]) for path in (SESSIONS_PATH, MEMBERS_PATH)],
-                        *[path.stat().st_size for path in out.glob('*.json')]} - {0}
+        day.measured = {len(self.lists.rows), sitting, 543 - sitting, self.lists.total(), len(day.asked),
+                        *[len(self.lists.body(path)[2]) for path in (SESSIONS_PATH, MEMBERS_PATH, BILLS_PATH)],
+                        *[path.stat().st_size for path in out.rglob('*.json')]} - set(range(40)) - {parliament.FLOOR}     # a small figure is in every date; a count that happens to equal the fixed floor is the floor
         return day
 
     def assert_silent(self, day, *also):
@@ -118,7 +127,7 @@ class TheLogs(unittest.TestCase):
         self.assert_silent(released, 493)
         self.assertIn('released', released.logs['publish'])
         self.assertEqual(self.last_record()['seats_changed'], {'roster': gone})
-        self.assertIn('sitting-members is 493', self.last_record()['notes'][0])
+        self.assertIn('sitting-members is 493', '\n'.join(self.last_record()['notes']))
 
     def test_a_seat_that_cannot_be_paired(self):
         self.lists.of('S05_2')[0]['constName'] = 'Zzyx'

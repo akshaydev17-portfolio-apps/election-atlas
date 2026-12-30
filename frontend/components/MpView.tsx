@@ -1,13 +1,22 @@
 'use client';
 /* One member of Parliament: their seat and who holds it, their MPLADS fund and
-   works, their Lok Sabha record, and the assembly seats under the constituency.
-   Each section stands on its own: the Sansad record and the MPLADS file exist for
-   some constituencies only, and availability.json says which, so a missing one
-   shows "not available yet" and never stops the rest of the page.
+   works, their Parliament record, and the assembly seats under the constituency.
+   Each section stands on its own: the MPLADS file exists for some constituencies
+   only, and availability.json says which, so a missing one shows "not available
+   yet" and never stops the rest of the page.
    Who holds the seat comes from the roster the Parliament-record Harvester
    publishes, when this environment has one: the sitting member and party as the
    Lok Sabha's member list gives them, or that the seat has no sitting member.
    With no roster the page names the 2024 winner, and says that is who it names.
+   The Parliament record is the sitting member's, from the documents the same
+   Harvester publishes, when this environment has them: attendance from the registers, the private members'
+   bills attributed to the member, and the questions asked, each in a section of
+   its own. They are read when a visitor arrives, from the bucket through the
+   Worker: a section whose document cannot be read says it is not available
+   right now, and the rest of the page is unaffected. Where nothing published can
+   be shown, the page shows the record collected by hand, for the few seats whose
+   file the build has, as it did before there was a Harvester (lib/mp.ts,
+   recordShown, says which of the two a page shows).
    An address that names no seat of the state's Lok Sabha map gets none of that:
    the page says there is no such seat and lists the state's seats. */
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -15,12 +24,14 @@ import { countOf, fetchOptional, fold, getListed, listed, loadAvailability, lsDe
 import { BASE, DATA, pageURL } from '@/lib/base';
 import { seatLink, sharedSeatKeys } from '@/lib/mla';
 import {
-  MPLADS_MISSING, MP_MANIFEST, NO_SEAT_TITLE, NO_STATE_TITLE, QUESTIONS_PAGE, QUESTION_FILTERS, RECORD_MISSING, WORKS_PAGE, WORK_FILTERS,
-  answerOf, asRoster, assemblySeats, caveatText, cr, filterQuestions, filterWorks, findSeat, fmtDate, fundModel,
-  noSeatText, noStateText, pageOf, parseQuery, recordModel, resolveMember, rosterRef, seatHolder, seatKey, seatsHeading, stageKey, stageLabel,
-  stateSeats, winnerOf,
-  type AcTopo, type DetailDoc, type Gauge, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcGeomProps,
-  type PcTopo, type QuestionFilter, type RosterDoc, type SeatHolder, type SeatRef, type WorkFilter,
+  GOVERNMENT_BILLS, MPLADS_MISSING, MP_MANIFEST, NO_BILLS, NO_QUESTIONS, NO_RECORD_VACANT, NO_SEAT_TITLE, NO_STATE_TITLE, QUESTIONS_PAGE,
+  QUESTION_FILTERS, RECORD_MISSING, WORKS_PAGE, WORK_FILTERS,
+  answerOf, asRoster, assemblySeats, attendanceLine, attendanceModel, billsHeading, billsModel, caveatText, cr, docRef, filterQuestions, filterWorks,
+  findSeat, fmtDate, fundModel, noSeatText, noStateText, pageOf, parseQuery, questionsModel, readOn, recordData, recordKinds, recordModel, recordShown,
+  resolveMember, rosterRef,
+  seatHolder, seatKey, seatsHeading, sectionUnavailable, sessionsText, stageKey, stageLabel, stateSeats, winnerOf,
+  type AcTopo, type AttendanceModel, type BillsModel, type DetailDoc, type DocRef, type Gauge, type MembersDoc, type MpladsDoc, type ParliamentDoc, type PcGeomProps,
+  type PcTopo, type QuestionFilter, type QuestionsModel, type RosterDoc, type SeatHolder, type SeatRef, type WorkFilter,
 } from '@/lib/mp';
 import { partyAt } from '@/lib/parties';
 import { MEMBER_YEAR } from '@/lib/state';
@@ -30,9 +41,19 @@ import { Pager } from './Pager';
 import { SitePath } from './SitePath';
 
 type Query = { S: string; C: string; text: string };
+/* The sitting member's Parliament record: what each section shows (null: its
+   document is not published, could not be read, or is of another member), the
+   documents it was read from, and when the newest of them was read. */
+type Rec = {
+  questions: QuestionsModel | null; attendance: AttendanceModel | null; bills: BillsModel | null;
+  keys: string[];
+  whole: boolean;                  // questions and attendance drawn, each from its open and its past document
+  named: boolean;                  // whether the manifest names any record document for the seat
+};
 type Loaded = {
   seat: PcGeomProps;
-  par: ParliamentDoc | null;
+  record: Rec | null;              // null with no roster, and for a seat nobody sits for
+  par: ParliamentDoc | null;       // the record collected by hand, where the build has a file for the seat
   mplads: MpladsDoc | null;
   parties: PartiesDoc;
   symbols: SymbolsDoc;
@@ -53,21 +74,56 @@ const SUB = 'Parliamentary constituency';
 const subOf = (regionName: string): string => `${SUB} · ${regionName} · 18th Lok Sabha`;
 const unread = (text: string): Page => ({ missing: { title: 'Not loaded', sub: SUB, text, seats: null } });
 
-/* The roster this environment's manifest names, or null. Null is the ordinary
-   answer where no Harvester has published (the manifest's address then answers
-   204, with no body), and the answer too for a manifest or a roster that could
-   not be read or is not in the shape the Harvester writes: the page then shows
-   what it showed before there was a roster, and never part of one. */
-async function loadRoster(): Promise<{ key: string; fetchedAt: string; doc: RosterDoc } | null> {
+/* What this environment's manifest names for a seat: the roster's entry for it,
+   and the sitting member's Parliament record. Null is the ordinary answer where
+   no Harvester has published (the manifest's address then answers 204, with no
+   body), and the answer too for a manifest or a roster that could not be read,
+   is not in the shape the Harvester writes, or has no entry for the seat: the
+   page then shows what it showed before there was a roster, and never part of
+   one. A record document that cannot be read leaves its section saying so. */
+type Published = { rosterKey: string; fetchedAt: string; holder: SeatHolder; record: Rec | null };
+const readDoc = async (ref: DocRef | null): Promise<unknown> => {
+  if (!ref) return null;
   try {
-    const manifest = await fetch(`${DATA}${MP_MANIFEST}`);
-    if (manifest.status !== 200) return null;
-    const ref = rosterRef(await manifest.json());
-    if (!ref) return null;
-    const roster = await fetch(`${BASE}/${ref.key}`);
-    if (roster.status !== 200) return null;
-    const doc = asRoster(await roster.json());
-    return doc ? { ...ref, doc } : null;
+    const res = await fetch(`${BASE}/${ref.key}`);
+    return res.status === 200 ? await res.json() : null;
+  } catch {
+    return null;
+  }
+};
+async function loadPublished(uid: string): Promise<Published | null> {
+  try {
+    const res = await fetch(`${DATA}${MP_MANIFEST}`);
+    if (res.status !== 200) return null;
+    const manifest: unknown = await res.json();
+    const ref = rosterRef(manifest);
+    const roster: RosterDoc | null = ref ? asRoster(await readDoc(ref)) : null;
+    const holder = roster ? seatHolder(roster, uid) : null;
+    if (!ref || !roster || !holder) return null;
+    const { loksabha } = roster.data;
+    const mpsno = holder.sitting?.mpsno;
+    if (mpsno === undefined) return { rosterKey: ref.key, fetchedAt: ref.fetchedAt, holder, record: null };
+    const kinds = recordKinds(uid);
+    const refs = Object.values(kinds).map(kind => ({ kind, ref: docRef(manifest, kind) }));
+    const docs = await Promise.all(refs.map(async ({ kind, ref: r }) => ({ kind, ref: r, doc: await readDoc(r) })));
+    const of = (...names: string[]) => docs.filter(d => names.includes(d.kind));
+    const questions = questionsModel(of(kinds.questionsOpen, kinds.questionsPast).filter(d => d.ref), mpsno, loksabha);
+    const attendance = attendanceModel(of(kinds.attendanceOpen, kinds.attendancePast).filter(d => d.ref), mpsno, loksabha);
+    const bills = billsModel(of(kinds.bills)[0]?.doc ?? null, mpsno, loksabha);
+    // the documents a section was drawn from
+    const used = docs.filter(d => d.ref && recordData(d.doc, d.kind, loksabha) && (
+      (questions && (d.kind === kinds.questionsOpen || d.kind === kinds.questionsPast))
+      || (attendance && (d.kind === kinds.attendanceOpen || d.kind === kinds.attendancePast))
+      || (bills && d.kind === kinds.bills)));
+    return {
+      rosterKey: ref.key, fetchedAt: ref.fetchedAt, holder,
+      record: {
+        questions, attendance, bills, keys: used.map(d => d.ref!.key),
+        named: refs.some(r => r.ref),
+        whole: !!questions && !!attendance && attendance.days + attendance.notRequired > 0 && [kinds.questionsOpen, kinds.questionsPast, kinds.attendanceOpen, kinds.attendancePast]
+          .every(kind => used.some(d => d.kind === kind)),
+      },
+    };
   } catch {
     return null;
   }
@@ -104,17 +160,15 @@ async function loadMp({ S, C, text }: Query): Promise<Page> {
   }
 
   const key = seatKey(seat, S), c = encodeURIComponent(key);
-  const [par, mplads, acTopo, roster] = await Promise.all([
+  const [par, mplads, acTopo, published] = await Promise.all([
     getListed<ParliamentDoc>(listed(avail, 'parliament', S, key), `${DATA}parliament/${s}/${c}.json`),
     getListed<MpladsDoc>(listed(avail, 'mplads', S, key), `${DATA}mplads/${s}/${c}.json`),
     getListed<AcTopo>(!!coverage?.checked?.[S], `${DATA}geo/ac/${s}.json`),
-    loadRoster(),
+    loadPublished(seat.unique_id),
   ]);
-  // a roster with no entry for this seat, or a broken one, is no roster for this page
-  const holder = roster ? seatHolder(roster.doc, seat.unique_id) : null;
   return { seat: {
-    seat, par, mplads, results, acTopo, members, regionName,
-    holder, rosterKey: holder && roster ? roster.key : null, listFetchedAt: holder && roster ? roster.fetchedAt : '',
+    seat, par, mplads, results, acTopo, members, regionName, record: published?.record ?? null,
+    holder: published?.holder ?? null, rosterKey: published?.rosterKey ?? null, listFetchedAt: published?.fetchedAt ?? '',
     parties: parties ?? { parties: [], fallback: { name: '', colour: '#888' } },
     symbols: symbols ?? { symbols: {} },
   } };
@@ -176,8 +230,15 @@ export default function MpView() {
   const fund = useMemo(() => (data?.mplads ? fundModel(data.mplads) : null), [data]);
   const works = useMemo(() => data?.mplads?.works ?? [], [data]);
   const worksView = pageOf(filterWorks(works, worksFilter), worksPage, WORKS_PAGE);
-  const record = useMemo(() => (data?.par ? recordModel(data.par) : null), [data]);
-  const qView = record ? pageOf(filterQuestions(record.questions, qFilter), qPage, QUESTIONS_PAGE) : null;
+  const record = data?.record ?? null;
+  const shown = data ? recordShown({
+    used: record?.keys.length ?? 0, whole: !!record?.whole, named: !!record?.named, committed: data.par, holder: data.holder,
+  }) : null;
+  const byHand = useMemo(() => (data?.par ? recordModel(data.par) : null), [data]);
+  const hand = shown === 'committed' ? byHand : null;
+  const handView = hand ? pageOf(filterQuestions(hand.questions, qFilter), qPage, QUESTIONS_PAGE) : null;
+  const qView = record?.questions ? pageOf(filterQuestions(record.questions.rows, qFilter), qPage, QUESTIONS_PAGE) : null;
+  const attendanceRead = record?.attendance ? readOn(record.attendance.readAt) : '';
   const acs = useMemo(() => (data ? assemblySeats(data.acTopo, data.seat) : null), [data]);
   const sharedKeys = useMemo(() => sharedSeatKeys(data?.acTopo ?? null), [data]);
 
@@ -189,11 +250,12 @@ export default function MpView() {
      which seat, by the map's id) or the "no such seat" one: the sweep
      (frontend/sweep/mp-pages.mjs) reads these to tell that a link opened its seat.
      It says too which roster its member and party are from, when they are from
-     one: the sweep reads that roster and holds the page to it. */
+     one, and which documents its Parliament record is from: the sweep reads them
+     and holds the page to them. */
   return (
     <>
       <div className="page" data-loaded={page ? (data ? 'seat' : 'none') : undefined} data-seat={data?.seat.unique_id}
-        data-roster={data?.rosterKey ?? undefined}>
+        data-roster={data?.rosterKey ?? undefined} data-record={shown === 'published' ? record!.keys.join(' ') : undefined}>
         <header className="mh">
           <SitePath
             ref={path}
@@ -259,7 +321,7 @@ export default function MpView() {
           </div>
         </div>
 
-        <p className="caveat" id="caveat">{data && member ? caveatText(!!data.par, !!data.mplads, !!data.holder) : ''}</p>
+        <p className="caveat" id="caveat">{data && member ? caveatText(shown === 'published' ? 'published' : shown === 'committed', !!data.mplads, !!data.holder) : ''}</p>
 
         <section className="block">
           <h3>Development fund · MPLADS · 18th Lok Sabha</h3>
@@ -334,86 +396,196 @@ export default function MpView() {
           <Pager id="works-pager" label="Works pages" page={worksView.page} count={fund ? worksView.count : 1} onPage={setWorksPage} />
         </section>
 
-        <section className="block">
-          <h3>In the Lok Sabha · 18th Lok Sabha</h3>
-          <div id="ls-body">
-            {loaded && !record ? (
-              <div className="void"><p>{RECORD_MISSING}</p></div>
-            ) : (
-              <>
-                <div className="ls-stats" id="ls-stats">
-                  {record && (
-                    <>
-                      <div className="ls-stat">
-                        <span className="ls-num" style={{ color: record.attGood ? 'var(--good)' : 'var(--bad)' }}>{record.attPct.toFixed(1)}%</span>
-                        <span className="ls-cap">Attendance · {record.signedDays} of {record.totalDays} {record.totalDays === 1 ? 'day' : 'days'}</span>
-                        <div className="att-bar">
-                          <span className={record.attGood ? 'att-fill good' : 'att-fill'} style={{ width: `${record.attPct}%` }} />
-                          <span className="att-tick" style={{ left: '85%' }}><span>good ≥85%</span></span>
+        {loaded && shown !== 'published' && shown !== 'unavailable' ? (
+          <section className="block">
+            <h3>In the Lok Sabha · 18th Lok Sabha</h3>
+            <div id="ls-body">
+              {!hand ? (
+                <div className="void"><p>{shown === 'vacant' ? NO_RECORD_VACANT : RECORD_MISSING}</p></div>
+              ) : (
+                <>
+                  <div className="ls-stats" id="ls-stats">
+                    {hand && (
+                      <>
+                        <div className="ls-stat">
+                          <span className="ls-num" style={{ color: hand.attGood ? 'var(--good)' : 'var(--bad)' }}>{hand.attPct.toFixed(1)}%</span>
+                          <span className="ls-cap">Attendance · {hand.signedDays} of {hand.totalDays} {hand.totalDays === 1 ? 'day' : 'days'}</span>
+                          <div className="att-bar">
+                            <span className={hand.attGood ? 'att-fill good' : 'att-fill'} style={{ width: `${hand.attPct}%` }} />
+                            <span className="att-tick" style={{ left: '85%' }}><span>good ≥85%</span></span>
+                          </div>
+                        </div>
+                        <div className="ls-stat">
+                          <span className="ls-num">{hand.questions.length}</span>
+                          <span className="ls-cap">Questions · {hand.unstarred} unstarred · {hand.starred} starred</span>
+                        </div>
+                        <div className="ls-stat">
+                          <span className="ls-num">{hand.bills.length}</span>
+                          <span className="ls-cap">Private member bills · all pending</span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                  <div className="qhead">
+                    <span className="qhead-label" id="bills-label">{hand ? `Bills · ${hand.bills.length}` : 'Bills'}</span>
+                    <a className="src" href="https://sansad.in/ls/legislation/bills" target="_blank" rel="noopener">bills on sansad.in ↗</a>
+                  </div>
+                  <div className="bills" id="bills">
+                    {hand && (hand.bills.length ? hand.bills.map((b, i) => (
+                      <div className="bill" key={i}>
+                        <span className="bill-no">No. {b.billNumber ?? ''}</span>
+                        <div className="bill-body">
+                          <span className="bill-title">{b.billName || ''}</span>
+                          <span className="bill-meta">
+                            {b.introducedOn || ''} · {b.status || 'Pending'} ·{' '}
+                            <a className="src" href={b.sourceUrl || 'https://sansad.in/ls/legislation/bills'} target="_blank" rel="noopener">official text ↗</a>
+                          </span>
                         </div>
                       </div>
+                    )) : <p className="srcrow">No private member bills on hand.</p>)}
+                  </div>
+                  <div className="qhead">
+                    <span className="qhead-label" id="q-label">{hand ? `Questions · ${hand.questions.length}` : 'Questions'}</span>
+                    <a className="src" href="https://sansad.in/ls/questions/questions-and-answers" target="_blank" rel="noopener">questions on sansad.in ↗</a>
+                  </div>
+                  <div className="wfilters" id="q-filters">
+                    {hand && QUESTION_FILTERS.map(f => (
+                      <button key={f} type="button" className={f === qFilter ? 'wf on' : 'wf'} data-qf={f}
+                        onClick={() => { setQFilter(f); setQPage(0); }}>{f}</button>
+                    ))}
+                  </div>
+                  <div className="qs" id="questions">
+                    {handView?.rows.map((q, i) => {
+                      const ans = answerOf(q.replyText);
+                      return (
+                        <div className="q" key={`${qFilter}-${handView.page}-${i}`}>
+                          <span className="q-type">{titleCase(q.type)}</span>
+                          <div className="q-body">
+                            <span className="q-title">{q.subject}</span>
+                            <span className="q-meta">
+                              {titleCase(q.ministry)} · {fmtDate(q.date)} ·{' '}
+                              <a className="src" href={q.pdfUrl || q.sourceUrl || ''} target="_blank" rel="noopener">official Q&amp;A ↗</a>
+                            </span>
+                            {ans && <Answer label={ans.label} body={ans.body} />}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <Pager id="q-pager" label="Questions pages" page={handView?.page ?? 0} count={handView?.count ?? 1} onPage={setQPage} />
+                </>
+              )}
+            </div>
+          </section>
+        ) : (
+          <>
+            <section className="block">
+              <h3>Attendance · 18th Lok Sabha</h3>
+              <div id="att-body" data-signed={record?.attendance?.signed} data-days={record?.attendance?.days}>
+                {record && (record.attendance ? (
+                  <>
+                    <p className="srcrow">
+                      Counted from the Lok Sabha’s attendance registers{record.attendance.sessions.length > 0 && `, ${sessionsText(record.attendance.sessions)}`}{attendanceRead && `, read ${attendanceRead}`} ·{' '}
+                      <a className="src" href="https://sansad.in/ls/members/attendance" target="_blank" rel="noopener">attendance on sansad.in ↗</a>
+                    </p>
+                    <div className="ls-stats" id="ls-stats">
                       <div className="ls-stat">
-                        <span className="ls-num">{record.questions.length}</span>
-                        <span className="ls-cap">Questions · {record.unstarred} unstarred · {record.starred} starred</span>
-                      </div>
-                      <div className="ls-stat">
-                        <span className="ls-num">{record.bills.length}</span>
-                        <span className="ls-cap">Private member bills · all pending</span>
-                      </div>
-                    </>
-                  )}
-                </div>
-                <div className="qhead">
-                  <span className="qhead-label" id="bills-label">{record ? `Bills · ${record.bills.length}` : 'Bills'}</span>
-                  <a className="src" href="https://sansad.in/ls/legislation/bills" target="_blank" rel="noopener">bills on sansad.in ↗</a>
-                </div>
-                <div className="bills" id="bills">
-                  {record && (record.bills.length ? record.bills.map((b, i) => (
-                    <div className="bill" key={i}>
-                      <span className="bill-no">No. {b.billNumber ?? ''}</span>
-                      <div className="bill-body">
-                        <span className="bill-title">{b.billName || ''}</span>
-                        <span className="bill-meta">
-                          {b.introducedOn || ''} · {b.status || 'Pending'} ·{' '}
-                          <a className="src" href={b.sourceUrl || 'https://sansad.in/ls/legislation/bills'} target="_blank" rel="noopener">official text ↗</a>
-                        </span>
+                        {record.attendance.days > 0 && (
+                          <span className="ls-num" style={{ color: record.attendance.good ? 'var(--good)' : 'var(--bad)' }}>{record.attendance.pct.toFixed(1)}%</span>
+                        )}
+                        <span className="ls-cap" id="att-line">{attendanceLine(record.attendance)}</span>
+                        {record.attendance.days > 0 && (
+                          <div className="att-bar">
+                            <span className={record.attendance.good ? 'att-fill good' : 'att-fill'} style={{ width: `${record.attendance.pct}%` }} />
+                            <span className="att-tick" style={{ left: '85%' }}><span>good ≥85%</span></span>
+                          </div>
+                        )}
                       </div>
                     </div>
-                  )) : <p className="srcrow">No private member bills on record.</p>)}
-                </div>
-                <div className="qhead">
-                  <span className="qhead-label" id="q-label">{record ? `Questions · ${record.questions.length}` : 'Questions'}</span>
-                  <a className="src" href="https://sansad.in/ls/questions/questions-and-answers" target="_blank" rel="noopener">questions on sansad.in ↗</a>
-                </div>
-                <div className="wfilters" id="q-filters">
-                  {record && QUESTION_FILTERS.map(f => (
-                    <button key={f} type="button" className={f === qFilter ? 'wf on' : 'wf'} data-qf={f}
-                      onClick={() => { setQFilter(f); setQPage(0); }}>{f}</button>
-                  ))}
-                </div>
-                <div className="qs" id="questions">
-                  {qView?.rows.map((q, i) => {
-                    const ans = answerOf(q.replyText);
-                    return (
-                      <div className="q" key={`${qFilter}-${qView.page}-${i}`}>
-                        <span className="q-type">{titleCase(q.type)}</span>
-                        <div className="q-body">
-                          <span className="q-title">{q.subject}</span>
-                          <span className="q-meta">
-                            {titleCase(q.ministry)} · {fmtDate(q.date)} ·{' '}
-                            <a className="src" href={q.pdfUrl || q.sourceUrl || ''} target="_blank" rel="noopener">official Q&amp;A ↗</a>
-                          </span>
-                          {ans && <Answer label={ans.label} body={ans.body} />}
+                    {record.attendance.pending > 0 && (
+                      <p className="srcrow">The register of {countOf(record.attendance.pending, 'sitting day')} is not out yet.</p>
+                    )}
+                  </>
+                ) : <div className="void"><p>{sectionUnavailable('attendance is')}</p></div>)}
+              </div>
+            </section>
+
+            <section className="block">
+              <h3>Private members’ bills · 18th Lok Sabha</h3>
+              <div id="bills-body" data-count={record?.bills?.rows.length}>
+                {record && (record.bills ? (
+                  <>
+                    <div className="qhead">
+                      <span className="qhead-label" id="bills-label">
+                        {record.bills.rows.length ? `${billsHeading(record.bills.rows.length)} · ${record.bills.statusLine}` : 'Bills'}
+                      </span>
+                      <a className="src" href="https://sansad.in/ls/legislation/bills" target="_blank" rel="noopener">bills on sansad.in ↗</a>
+                    </div>
+                    <div className="bills" id="bills">
+                      {record.bills.rows.length ? record.bills.rows.map(b => (
+                        <div className="bill" key={`${b.year}-${b.number}`}>
+                          <span className="bill-no">No. {b.number} of {b.year}</span>
+                          <div className="bill-body">
+                            <span className="bill-title">{b.title}</span>
+                            <span className="bill-meta">
+                              {b.introduced ? `Introduced ${fmtDate(b.introduced)}` : 'No date of introduction given'} · {b.status ?? 'No status given'} ·{' '}
+                              <a className="src" href={b.text ?? 'https://sansad.in/ls/legislation/bills'} target="_blank" rel="noopener">
+                                {b.text ? 'official text ↗' : 'bills on sansad.in ↗'}
+                              </a>
+                            </span>
+                          </div>
                         </div>
+                      )) : <p className="srcrow">{NO_BILLS}</p>}
+                    </div>
+                    <p className="srcrow" id="bills-note">{GOVERNMENT_BILLS}</p>
+                  </>
+                ) : <div className="void"><p>{sectionUnavailable('private members’ bills are')}</p></div>)}
+              </div>
+            </section>
+
+            <section className="block">
+              <h3>Questions · 18th Lok Sabha</h3>
+              <div id="q-body" data-count={record?.questions?.rows.length}>
+                {record && (record.questions ? (
+                  <>
+                    <div className="qhead">
+                      <span className="qhead-label" id="q-label">
+                        Questions asked: {record.questions.rows.length} · {record.questions.unstarred} unstarred · {record.questions.starred} starred
+                        {' · '}{sessionsText(record.questions.sessions)}
+                      </span>
+                      <a className="src" href="https://sansad.in/ls/questions/questions-and-answers" target="_blank" rel="noopener">questions on sansad.in ↗</a>
+                    </div>
+                    {record.questions.rows.length ? (
+                      <div className="wfilters" id="q-filters">
+                        {QUESTION_FILTERS.map(f => (
+                          <button key={f} type="button" className={f === qFilter ? 'wf on' : 'wf'} data-qf={f}
+                            onClick={() => { setQFilter(f); setQPage(0); }}>{f}</button>
+                        ))}
                       </div>
-                    );
-                  })}
-                </div>
-                <Pager id="q-pager" label="Questions pages" page={qView?.page ?? 0} count={qView?.count ?? 1} onPage={setQPage} />
-              </>
-            )}
-          </div>
-        </section>
+                    ) : <p className="srcrow">{NO_QUESTIONS}</p>}
+                    <div className="qs" id="questions">
+                      {qView?.rows.map(q => (
+                        <div className="q" key={`${q.session}-${q.type}-${q.number}`}>
+                          <span className="q-type">{titleCase(q.type)}</span>
+                          <div className="q-body">
+                            <span className="q-title">{q.subject}</span>
+                            <span className="q-meta">
+                              {titleCase(q.ministry)} · {fmtDate(q.date)} · session {q.session} ·{' '}
+                              <a className="src" href={q.pdf ?? 'https://sansad.in/ls/questions/questions-and-answers'} target="_blank" rel="noopener">
+                                {q.pdf ? 'official Q&A ↗' : 'questions on sansad.in ↗'}
+                              </a>
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <Pager id="q-pager" label="Questions pages" page={qView?.page ?? 0} count={qView?.count ?? 1} onPage={setQPage} />
+                  </>
+                ) : <div className="void"><p>{sectionUnavailable('questions are')}</p></div>)}
+              </div>
+            </section>
+          </>
+        )}
 
         <section className="block">
           <h3 id="ac-heading">{acs && acs.length ? `Made of ${countOf(acs.length, 'assembly seat')}` : 'Assembly seats'}</h3>

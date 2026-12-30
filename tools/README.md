@@ -100,6 +100,12 @@ checks the registry's shape and that both gates read it.
   can show none of them reaches a document, a log line or a report. The publish job runs against
   a bucket held in memory and the record job against a stand-in GitHub. Nothing is sent to a
   real host, bucket or repository.
+- `test_harvest_passes.py`: the same Harvester's passes, against the same stand-ins, whose
+  sansad.in also answers the bills list, the question search and the attendance registers in the
+  shapes read on 2026-12-30: what a day calls for (a session pass, a full pass, neither), what a
+  pass builds, and what a fault stops (a member list cut short, an HTML page where JSON is
+  expected, an empty answer for a register that was published, a question count that falls,
+  more than 11 seats failing), through the publish and the alert.
 - `test_harvest_log.py`: whole days through those three scripts, with the same stand-ins: no
   measured count, size or seat is in what they print, and the check record and the alert issue
   have them.

@@ -24,23 +24,27 @@ sys.path.insert(0, str(REPO / 'tools'))
 from harvest import mpdocs, parliament, seatmatch  # noqa: E402
 from harvest.politefetch import client_string  # noqa: E402
 from harvest.validate import validate  # noqa: E402
-from mp_standin import MEMBERS_PATH, SESSIONS_PATH, MemberList  # noqa: E402
+from mp_standin import DAILY, MEMBERS_PATH, QUIET_DAY, SESSIONS_PATH, MemberList  # noqa: E402
 from standin import run_off_the_runner  # noqa: E402
 
 PERSONAL = ('Made Up Road', '110001', '011-00000000', '0000000000', 'example.org', '01 Jan 1970', 'Married', 'x.jpg')
 
 
-def run(lists, **fetcher_settings):
-    """One daily check against the stand-in: (ok, {kind: document}, index, report, what was printed, the requests)."""
+def run(lists, today=QUIET_DAY, published='everything', full=False, **fetcher_settings):
+    """One run against the stand-in: (ok, {kind: document}, index, report, what was printed, the requests, the files).
+
+    As it is, the daily check alone: a day on which nothing sits, and a manifest in which every member's questions
+    and every register are published already. `published=None` is a bucket with nothing in it."""
     said = []
     with tempfile.TemporaryDirectory() as tmp, lists.served(**fetcher_settings) as (fetcher, host):
         out, report = Path(tmp) / 'out', Path(tmp) / 'report.json'
-        ok = parliament.harvest(out, report=report, fetcher=fetcher, say=said.append,
+        ok = parliament.harvest(out, report=report, fetcher=fetcher, say=said.append, today=today, full=full,
+                                published=lists.published() if published == 'everything' else published,
                                 env={'GITHUB_SHA': 'c' * 40, 'GITHUB_SERVER_URL': 'https://github.com',
                                      'GITHUB_REPOSITORY': 'o/r', 'GITHUB_RUN_ID': '7'})
         index = json.loads((out / mpdocs.INDEX).read_text()) if (out / mpdocs.INDEX).exists() else None
-        docs = {kind: json.loads((out / found['key'].rsplit('/', 1)[-1]).read_text()) for kind, found in (index or {}).get('documents', {}).items()}
-        files = sorted(p.name for p in out.iterdir()) if out.exists() else []
+        docs = {kind: json.loads((out / mpdocs.filename(found['key'])).read_text()) for kind, found in (index or {}).get('documents', {}).items()}
+        files = sorted(str(p.relative_to(out)) for p in out.rglob('*') if p.is_file()) if out.exists() else []
         lists.sleeps = fetcher.sleeps
         return ok, docs, index, json.loads(report.read_text()), '\n'.join(said), list(host.requests), files
 
@@ -149,25 +153,26 @@ class TheDocuments(unittest.TestCase):
 
 
 class TheDailyCheck(unittest.TestCase):
-    def test_it_makes_two_requests_to_sansad_one_at_a_time_named_honestly(self):
+    def test_it_makes_four_requests_to_sansad_one_at_a_time_named_honestly(self):
         ok, docs, index, report, said, requests, files = run(MemberList())
         self.assertTrue(ok, said)
-        self.assertEqual([(r.method, r.path.split('?')[0]) for r in requests], [('GET', SESSIONS_PATH), ('GET', MEMBERS_PATH)])
+        self.assertEqual([(r.method, r.path.split('?')[0]) for r in requests], [('GET', path) for path in DAILY])
         self.assertEqual({r.headers['user-agent'] for r in requests}, {client_string()})
         self.assertEqual(client_string(), 'Election Atlas (+https://akshayprabhakant.com/elections/)')
         self.assertIn('loksabha=18', requests[1].path)        # the highest Lok Sabha the first answer lists, not a number written here
-        self.assertEqual([r['what'] for r in report['requests']], ['sessions', 'members'])
+        self.assertEqual([r['what'] for r in report['requests']], ['sessions', 'members', 'bills', 'question-total'])
+        self.assertIn('no pass: nothing calls for one', said)
         self.assertEqual({r['host'] for r in report['requests']}, {'sansad.in'})
 
-    def test_the_gap_between_the_two_requests_is_the_polite_one(self):
+    def test_the_gap_between_the_requests_is_the_polite_one(self):
         lists = MemberList()
         self.assertTrue(run(lists)[0])
-        self.assertEqual(lists.sleeps, [1.5])
+        self.assertEqual(lists.sleeps, [1.5, 1.5, 1.5])
 
-    def test_it_builds_three_documents_that_pass_the_provenance_gate(self):
+    def test_it_builds_five_documents_that_pass_the_provenance_gate(self):
         ok, docs, index, report, said, requests, files = run(MemberList())
-        self.assertEqual(sorted(docs), ['roster', 'seats', 'sessions'])
-        self.assertEqual(len(files), 4)
+        self.assertEqual(sorted(docs), ['bills', 'question-total', 'roster', 'seats', 'sessions'])
+        self.assertEqual(len(files), 6)
         for kind, doc in docs.items():
             self.assertEqual((doc['schema'], doc['kind'], doc['provenance']), ('mp/v1', kind, 'published'))
             self.assertEqual(validate(doc), [])
@@ -305,8 +310,9 @@ class TheDailyCheck(unittest.TestCase):
                 spoil(lists.sessions[1])
                 ok, docs, index, report, said, requests, files = run(lists)
                 self.assertTrue(ok, said)
-                self.assertEqual((sorted(docs), len(files), len(requests)), (['roster', 'seats'], 3, 2))
-                self.assertEqual({kind: found['content'] for kind, found in index['documents'].items()}, {kind: want[kind]['content'] for kind in ('roster', 'seats')})
+                self.assertEqual((sorted(docs), len(files), len(requests)), (['bills', 'roster', 'seats'], 4, 4))
+                self.assertEqual({kind: found['content'] for kind, found in index['documents'].items()}, {kind: want[kind]['content'] for kind in ('bills', 'roster', 'seats')})
+                self.assertIn('no pass: the sessions could not be read', said)
                 self.assertEqual(list(index['unbuilt']), ['sessions'])
                 self.assertIn(why, index['unbuilt']['sessions'])
                 self.assertEqual((report['unbuilt'], report['failure']), (index['unbuilt'], None))

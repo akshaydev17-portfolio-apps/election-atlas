@@ -42,7 +42,9 @@
 //     when everything it has asked the host for is answered: its party's symbol is asked
 //     for in the step that draws the seat. What each section shows is recorded, one
 //     record per seat, in the shape of the hand-run sweep of 2026-12-28: S, c, uid,
-//     name, ready, head, hero, fund, rec, ac, news, mlaLinks, len; and beside those
+//     name, ready, head, hero, fund, rec, ac, news, mlaLinks, len (`rec` is the one
+//     section that says there is no record, or the leading line of each of the
+//     three record sections); and beside those
 //     what the record's text amounts to: named, hasParty, hasFund, hasRec, hasNews,
 //     and `roster`: the roster the page says its member and party are from, if any.
 //     A page that names a roster (the one the Parliament-record Harvester published
@@ -56,6 +58,15 @@
 //     a page that fell back to the 2024 result beside pages that did not is a
 //     failure. A host with no roster published is no failure: every page then names
 //     the 2024 winner, and the run says that is what it found.
+//     A page that names the documents of a Parliament record (the same Harvester's:
+//     the registers, the bills, the seat's questions) is held to those too. The
+//     sweep reads them from the host, the house's a few times in a run and a
+//     seat's own once, and counts from them what the page must show for the member
+//     the roster says sits: the questions asked, the sitting dates signed of those
+//     asked for, the private members' bills. A page that shows a record for a
+//     seat nobody sits for fails, and so does a seat with a sitting member whose
+//     page shows no record at all when other pages name their documents (a page
+//     that still shows the record collected by hand names none and is no failure).
 //  4. For each state one address that names no seat is opened (and, for West Bengal,
 //     ?c=krishnagar, which the map spells Krishnanagar). The page must say there is no
 //     such seat in that state, list the state's seats as the same links the state page
@@ -128,7 +139,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
-import { RENAMED_SEATS, partyLabelOf } from '../lib/mp.ts';
+import { RENAMED_SEATS, attendanceModel, billsModel, partyLabelOf, questionsModel } from '../lib/mp.ts';
 import { PlainClient, answerFrom, askThrough } from './plain-client.mjs';
 
 export const ATLAS = '/elections/india/';
@@ -214,15 +225,19 @@ const readStatePage = () => ({
   })),
 });
 
-/* The MP page, section by section. `have` is the rosters the sweep has read already: a page that names another reads it
-   from the host, as the page itself did, and hands it back. With no `have` nothing more is read: the page is not held to one. */
+/* The MP page, section by section. `have` is the documents the sweep has read already (the roster, the house's registers
+   and bills): a page that names another reads it from the host, as the page itself did, and hands it back in `docs`. A
+   seat's own questions are in nobody else's reach, so its page always reads them. With no `have` nothing more is read:
+   the page is not held to anything. */
 const readSeatPage = async ({ clip, have, atlas }) => {
   const root = document.querySelector('.page');
   const roster = root?.getAttribute('data-roster') ?? null;
-  let rosterDoc = null;
-  if (roster && have && !have.includes(roster)) {
-    rosterDoc = await fetch(new URL(roster, new URL(atlas, location.href))).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const record = (root?.getAttribute('data-record') ?? '').split(' ').filter(Boolean);
+  const docs = {};
+  for (const key of have ? [roster, ...record].filter((k) => k && !have.includes(k)) : []) {
+    docs[key] = await fetch(new URL(key, new URL(atlas, location.href))).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   }
+  const rosterDoc = roster ? docs[roster] ?? null : null;
   const el = (sel) => document.querySelector(sel);
   const flat = (node) => (node?.innerText ?? '').replace(/\s+/g, ' ').trim();
   const rows = (node) => (node?.innerText ?? '').split('\n').map((s) => s.trim()).filter(Boolean);
@@ -236,7 +251,10 @@ const readSeatPage = async ({ clip, have, atlas }) => {
     head: [flat(el('#p-const')), flat(el('#p-sub')), ...hero, ...profile].filter(Boolean).join(' | '),
     hero: hero.join(' | '),
     fund: flat(el('#mplads-body')).slice(0, clip),
-    rec: flat(el('#ls-body')).slice(0, clip),
+    // the one section that says there is no record to show, or the line each of the three sections leads with
+    rec: el('#ls-body') ? flat(el('#ls-body')).slice(0, clip)
+      : [['#att-line', '#att-body'], ['#bills-label', '#bills-body'], ['#q-label', '#q-body']]
+        .map(([line, body]) => (flat(el(line)) || flat(el(body))).slice(0, clip)).filter(Boolean).join(' | '),
     ac: flat(el('#ac-cross')).slice(0, clip),
     news: flat(news?.querySelector('h3')?.nextElementSibling).slice(0, clip),
     mlaLinks: document.querySelectorAll('#ac-cross a').length,
@@ -244,10 +262,17 @@ const readSeatPage = async ({ clip, have, atlas }) => {
     named: !!el('#p-face')?.firstElementChild,
     hasParty: !!flat(el('#p-party')),
     hasFund: document.querySelectorAll('#fund .fstep').length > 0,
-    hasRec: document.querySelectorAll('#ls-stats .ls-stat').length > 0,
+    // a published record, or the one collected by hand in the section as it was
+    hasRec: record.length > 0 || document.querySelectorAll('#ls-stats .ls-stat').length > 0,
     hasNews: !!news && !news.querySelector('.void'),
     // who the header says holds the seat, and the roster it says that is from
     roster, rosterDoc, shown: { name: flat(el('#p-name')), role: flat(el('#p-role')), party: flat(el('#p-party')), monogram: !!el('#p-face')?.firstElementChild },
+    // the documents its Parliament record is from, those of them read just now, and the figures it shows
+    record, docs,
+    figures: {
+      questions: el('#q-body')?.getAttribute('data-count') ?? null, bills: el('#bills-body')?.getAttribute('data-count') ?? null,
+      signed: el('#att-body')?.getAttribute('data-signed') ?? null, days: el('#att-body')?.getAttribute('data-days') ?? null,
+    },
     // the page for an address that names no seat
     message: flat(el('#no-seat')),
     seatLinks: [...document.querySelectorAll('#seat-links a[href]')].map((a) => new URL(a.getAttribute('href'), location.href).href),
@@ -284,6 +309,42 @@ export function againstRoster(entry, shown) {
     if (!shown.role.includes(said)) wrong.push(`the header does not say "${said}", whom the roster still has for this seat`);
   }
   if (shown.monogram || shown.party) wrong.push('the roster has no sitting member for this seat and the page draws a member or a party');
+  return wrong;
+}
+
+/* ── a page against the record documents it names ─────────────────────── */
+
+const RECORD_KEY = /^data\/mp\/v1\/([a-z][a-z0-9-]*(?:\/[A-Z][0-9]{2}_[0-9]+)?(?:\.[a-z]+)?)\.[0-9a-f]{12}\.json$/;
+/** The kind a document's key says it is (frontend/lib/mp.ts docRef), or ''. */
+export const kindOfKey = (key) => RECORD_KEY.exec(key)?.[1] ?? '';
+/** Whether a key is of a document there is one of for each seat, which only that seat's page names. */
+export const isSeatsOwn = (key) => kindOfKey(key).includes('/');
+
+/**
+ * What is wrong with the Parliament record a seat's page shows: [] when nothing is. `entry` is the roster's entry for the
+ * seat, `loksabha` the roster's, `named` the documents the page names as [{ key, doc }] (doc null when the host did not give it), and `figures`
+ * what the page shows: { questions, bills, signed, days }, each the number as text, or null when its section shows none.
+ * The figures are counted again here, from the documents, with the page's own rules (frontend/lib/mp.ts).
+ */
+export function againstRecord(entry, named, figures, loksabha) {
+  if (!named.length) return [];
+  if (!entry?.sitting) return ['the page shows a Parliament record, and the roster has no sitting member for this seat'];
+  const wrong = named.filter((d) => !d.doc).map((d) => `a record document the page names could not be read from the host: ${d.key}`);
+  if (wrong.length) return wrong;
+  const mpsno = entry.sitting.mpsno;
+  const of = (start) => named.filter((d) => kindOfKey(d.key).startsWith(start)).map((d) => ({ doc: d.doc, kind: kindOfKey(d.key) }));
+  const questions = questionsModel(of('questions/'), mpsno, loksabha);
+  const attendance = attendanceModel(of('attendance.'), mpsno, loksabha);
+  const bills = of('bills').length ? billsModel(of('bills')[0].doc, mpsno, loksabha) : null;
+  const text = (n) => (n === null || n === undefined ? null : String(n));
+  const said = (v) => (v === null ? 'none' : v);
+  const hold = (what, shown, counted) => {
+    if (shown !== text(counted)) wrong.push(`the page shows ${said(shown)} for ${what}; the documents it names give ${said(text(counted))} for member ${mpsno}`);
+  };
+  hold('questions asked', figures.questions, questions?.rows.length);
+  hold('private members\' bills', figures.bills, bills?.rows.length);
+  hold('sitting dates signed', figures.signed, attendance?.signed);
+  hold('sitting dates the register asked for', figures.days, attendance?.days);
   return wrong;
 }
 
@@ -635,13 +696,21 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
     let done = 0;
     // the rosters the pages name, by key, as read from the host; and what each page showed, to hold it to its roster once all are read
     const rosters = new Map();
+    // the registers and the bills, which every page with a record names: read as the roster is, a few times in a run
+    const house = new Map();
     const shownBy = new Map();
     const seats = await pool(run, linked, concurrency, async ({ e, s, href }) => {
-      const seen = await visit(run, href, '.page[data-loaded]', readSeatPage, { arg: { clip: CLIP, have: [...rosters.keys()], atlas: ATLAS } });
+      const seen = await visit(run, href, '.page[data-loaded]', readSeatPage, { arg: { clip: CLIP, have: [...rosters.keys(), ...house.keys()], atlas: ATLAS } });
       const c = new URL(href).searchParams.get('c') ?? '';
       const where = `seat ${e.S} ${s.name} (${href.slice(origin.length)})`;
       if (seen.roster && seen.rosterDoc) rosters.set(seen.roster, seen.rosterDoc);
-      shownBy.set(s.uid, { where, shown: seen.shown });
+      const own = {};
+      for (const [key, doc] of Object.entries(seen.docs ?? {})) {
+        if (key === seen.roster) continue;
+        if (isSeatsOwn(key)) own[key] = doc;
+        else if (doc) house.set(key, doc);
+      }
+      shownBy.set(s.uid, { where, shown: seen.shown, record: seen.record ?? [], own, figures: seen.figures });
       const opened = seen.ready && seen.loaded === 'seat' && seen.seat === s.uid;
       if (!seen.ready) fail(where, `the page did not draw${seen.error ? ` (${seen.error})` : ''}`);
       else if (seen.loaded !== 'seat') fail(where, `the page drew no seat: ${seen.message || seen.title}`);
@@ -654,7 +723,7 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
         head: seen.head ?? '', hero: seen.hero ?? '', fund: seen.fund ?? '', rec: seen.rec ?? '', ac: seen.ac ?? '', news: seen.news ?? '',
         mlaLinks: seen.mlaLinks ?? 0, len: seen.len ?? 0,
         named: !!seen.named, hasParty: !!seen.hasParty, hasFund: !!seen.hasFund, hasRec: !!seen.hasRec, hasNews: !!seen.hasNews,
-        roster: seen.roster ?? null,
+        roster: seen.roster ?? null, record: seen.record ?? [],
       };
     });
     // each page that names a roster against that roster's entry for its seat; and no page without one beside pages with one
@@ -672,6 +741,21 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
         + `${without.slice(0, 5).map((r) => `${r.S} ${r.name}`).join(', ')}${without.length > 5 ? ', …' : ''}`);
     }
     const roster = { published: named };
+    // each page that names record documents against what those documents give for the member the roster says sits
+    const withRecord = drawn.filter((r) => r.record.length);
+    for (const r of withRecord) {
+      const { where, record: keys, own, figures } = shownBy.get(r.uid);
+      const { loksabha, seats } = rosters.get(r.roster)?.data ?? {};
+      const entry = seats?.[r.uid];
+      for (const wrong of againstRecord(entry, keys.map((key) => ({ key, doc: own[key] ?? house.get(key) ?? null })), figures, loksabha)) fail(where, wrong);
+    }
+    const sits = (r) => !!rosters.get(r.roster)?.data?.seats?.[r.uid]?.sitting;
+    const bare = withRecord.length ? drawn.filter((r) => !r.hasRec && sits(r)) : [];
+    if (bare.length) {
+      fail('record', `${bare.length} seat page${bare.length === 1 ? '' : 's'} with a sitting member ${bare.length === 1 ? 'names' : 'name'} no record document though `
+        + `${withRecord.length} do: ${bare.slice(0, 5).map((r) => `${r.S} ${r.name}`).join(', ')}${bare.length > 5 ? ', …' : ''}`);
+    }
+    const record = { pages: withRecord.length, documents: [...house.keys()].sort() };
 
     // 4. an address that names no seat, in each state
     const probes = [
@@ -735,7 +819,7 @@ export async function sweep({ base, browser, gate = {}, direct = false, states =
       asked: client ? 'plain client' : 'browser',
       withheld: [...run.withheld].map(([request, count]) => ({ request, count })),
     };
-    return { base: origin, at: new Date().toISOString(), states: stateRows, seats, unknown, renamed, roster, totals, run: cost, failures };
+    return { base: origin, at: new Date().toISOString(), states: stateRows, seats, unknown, renamed, roster, record, totals, run: cost, failures };
   } catch (e) {
     // a sweep that is stopped says what it withheld until then, as one that ends does
     if (e instanceof CannotRun && client) e.details.push(row('withheld', withheldText([...run.withheld].map(([request, count]) => ({ request, count })))));
@@ -770,6 +854,15 @@ function rosterLine(result) {
     : `roster ${published.join(', ')}: every seat page shows its entry, the sitting member and party or that the seat has none`;
 }
 
+/* Where the pages' Parliament records are from: the published documents, each page held to the ones it names, or nowhere yet. */
+function recordLine(result) {
+  const pages = result.record?.pages ?? 0;
+  if (!pages) return 'no Parliament record is published at this host: each seat page says it has not been added, or that the seat has no sitting member';
+  const wrong = result.failures.some((f) => /record document|documents it names|Parliament record/.test(f));
+  return `Parliament record: ${pages} seat page${pages === 1 ? ' shows' : 's show'} one, `
+    + (wrong ? 'and not every one shows what its documents give (the failures below say which)' : 'each counted again from the documents it names');
+}
+
 /* What the whole run found and cost, a line each. */
 function closing(result) {
   const t = result.totals, cost = result.run;
@@ -780,6 +873,7 @@ function closing(result) {
     `${said} of ${result.unknown.length} addresses that name no seat say so and list the state's seats`,
     `${reopened} of ${result.renamed.length} renamed addresses open the seat they were renamed to`,
     rosterLine(result),
+    recordLine(result),
     `${cost.pages} pages in ${(cost.ms / 1000).toFixed(1)} s, at most ${cost.concurrency} at a time; `
       + `${cost.requests.sent} requests reached the host and ${cost.requests.cached} more were answered from the browser's cache`,
     asking(cost),

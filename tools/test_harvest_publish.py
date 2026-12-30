@@ -26,13 +26,14 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / 'tools'))
 from harvest import instances, mpdocs, parliament, publish, r2s3  # noqa: E402
-from mp_standin import MemberList  # noqa: E402
+from mp_standin import QUIET_DAY, MemberList  # noqa: E402
 from r2_standin import KEY_ID, SECRET, R2StandIn  # noqa: E402
 
 DAY = dt.datetime(2026, 12, 30, 21, 17, 0, tzinfo=dt.timezone.utc)
 PREPROD, LIVE = 'election-atlas-docs-preprod', 'election-atlas-docs'
 # what the workflow puts in the publish step's environment; the values are made up
 KEY = {publish.KEY_ID: KEY_ID, publish.SECRET: SECRET, publish.ACCOUNT: '0123456789abcdef0123456789abcdef'}
+DAILY = ['bills', 'question-total', 'roster', 'seats', 'sessions']      # what the daily check builds when no pass is called for
 
 
 def day(n):
@@ -82,13 +83,16 @@ class Published(unittest.TestCase):
         self.lists = MemberList()
         self.runs = 0
 
-    def harvest(self, when):
-        """One daily check of self.lists at `when`: the output directory."""
+    def harvest(self, when, today=QUIET_DAY, published='everything', full=False):
+        """One run of the Harvester over self.lists at `when`: the output directory.
+
+        As it is, the daily check alone: a day on which nothing sits and a manifest in which every member's
+        questions and every register are published already. `published=None` is a bucket with nothing in it."""
         self.runs += 1
         out = Path(self.tmp.name) / f'out{self.runs}'
         with self.lists.served() as (fetcher, host):
-            self.assertTrue(parliament.harvest(out, fetcher=fetcher, say=lambda line: None, wall=lambda: when,
-                                               env={'GITHUB_SHA': 'c' * 40}))
+            self.assertTrue(parliament.harvest(out, fetcher=fetcher, say=lambda line: None, wall=lambda: when, env={'GITHUB_SHA': 'c' * 40}, today=today,
+                                               published=self.lists.published() if published == 'everything' else published, full=full))
         return out
 
     def publish(self, n=0, documents=None, argv=None, bucket=PREPROD, env=KEY):
@@ -108,14 +112,14 @@ class Published(unittest.TestCase):
 
 
 class TheFirstPublish(Published):
-    def test_it_writes_the_three_documents_then_the_kept_manifest_then_the_manifest_last(self):
+    def test_it_writes_the_documents_then_the_kept_manifest_then_the_manifest_last(self):
         status, report, said = self.publish()
         self.assertEqual(status, 0, said)
-        self.assertEqual(len(self.bucket.puts), 5)
-        self.assertEqual([key.split('/')[-1].split('.')[0] for key in self.bucket.puts[:3]], ['roster', 'seats', 'sessions'])
-        self.assertEqual(self.bucket.puts[3:], ['data/mp/v1/manifests/20261230T212000Z.json', 'data/mp/v1/manifest.json'])
+        self.assertEqual(len(self.bucket.puts), 7)
+        self.assertEqual([key.split('/')[-1].split('.')[0] for key in self.bucket.puts[:5]], DAILY)
+        self.assertEqual(self.bucket.puts[5:], ['data/mp/v1/manifests/20261230T212000Z.json', 'data/mp/v1/manifest.json'])
         self.assertIn('first publish', said)
-        self.assertEqual(report['published'], ['roster', 'seats', 'sessions'])
+        self.assertEqual(report['published'], DAILY)
         self.assertTrue(report['changed'])
 
     def test_the_manifest_names_each_document_by_key_and_hash_and_the_object_is_those_bytes(self):
@@ -123,9 +127,10 @@ class TheFirstPublish(Published):
         manifest = self.bucket.manifest()
         self.assertEqual((manifest['schema'], manifest['published_at'], manifest['held']), ('mp/v1', '2026-12-30T21:20:00Z', {}))
         self.assertEqual(manifest['harvester']['commit'], 'c' * 40)
-        self.assertEqual(sorted(manifest['documents']), ['roster', 'seats', 'sessions'])
+        self.assertEqual(sorted(manifest['documents']), DAILY)
+        self.assertEqual(manifest['documents']['question-total']['covers'], f'18:{self.lists.total()}')
         for kind, found in manifest['documents'].items():
-            self.assertEqual(sorted(found), sorted(mpdocs.ENTRY_KEYS))
+            self.assertEqual(sorted(set(found) - {'covers'}), sorted(mpdocs.ENTRY_KEYS))
             self.assertEqual(mpdocs.check_entry(kind, found, self.bucket.objects[found['key']]), [])
             self.assertEqual(found['fetched_at'], '2026-12-30T21:17:00Z')
         self.assertEqual(self.bucket.objects['data/mp/v1/manifests/20261230T212000Z.json'], self.bucket.objects[mpdocs.MANIFEST_KEY])
@@ -148,9 +153,9 @@ class ARunThatFindsNothingNew(Published):
         before = dict(self.bucket.objects)
         status, report, said = self.publish(1)
         self.assertEqual((status, report['changed'], report['published']), (0, False, []))
-        self.assertEqual(report['same'], ['roster', 'seats', 'sessions'])
+        self.assertEqual(report['same'], DAILY)
         self.assertEqual(self.bucket.objects, before)
-        self.assertEqual(len(self.bucket.puts), 5)
+        self.assertEqual(len(self.bucket.puts), 7)
         self.assertIn('nothing new', said)
         self.assertEqual(self.bucket.manifest()['published_at'], '2026-12-30T21:20:00Z')      # and so the fetch time shown stays the last change's
 
@@ -161,13 +166,13 @@ class AChange(Published):
         first = self.bucket.manifest()
         self.lists.vacate('S15_1', 'Died')
         status, report, said = self.publish(1)
-        self.assertEqual((status, report['published'], report['same']), (0, ['roster'], ['seats', 'sessions']))
+        self.assertEqual((status, report['published'], report['same']), (0, ['roster'], ['bills', 'question-total', 'seats', 'sessions']))
         now = self.bucket.manifest()
         self.assertEqual(now['documents']['seats'], first['documents']['seats'])
         self.assertEqual(now['documents']['sessions'], first['documents']['sessions'])
         self.assertNotEqual(now['documents']['roster']['key'], first['documents']['roster']['key'])
         self.assertEqual(now['documents']['roster']['fetched_at'], '2026-12-31T21:17:00Z')
-        self.assertEqual(len(self.bucket.puts), 5 + 3)       # the roster, the kept manifest, the manifest
+        self.assertEqual(len(self.bucket.puts), 7 + 3)       # the roster, the kept manifest, the manifest
         self.assertEqual(report['seats_changed'], {'roster': ['S15_1']})
 
     def test_nothing_is_written_over_and_the_old_roster_stays_in_the_bucket(self):
@@ -371,7 +376,7 @@ class SessionsThatCannotBeBuilt(Published):
         self.lists.vacate('S15_1', 'Died')
         self.spoil()
         status, report, said = self.publish(1)
-        self.assertEqual((status, report['ok'], report['changed'], report['published'], report['same']), (1, False, True, ['roster'], ['seats']))
+        self.assertEqual((status, report['ok'], report['changed'], report['published'], report['same']), (1, False, True, ['roster'], ['bills', 'seats']))
         self.assertEqual(report['unbuilt'], {'sessions': 'a sitting date that is not dd/mm/yyyy'})
         now = self.bucket.manifest()
         self.assertEqual(now['documents']['sessions'], first['documents']['sessions'])
@@ -381,19 +386,19 @@ class SessionsThatCannotBeBuilt(Published):
     def test_a_first_publish_names_no_sessions_document_until_one_can_be_built(self):
         self.spoil()
         status, report, said = self.publish(0)
-        self.assertEqual((status, report['published'], report['manifest']['confirmed']), (1, ['roster', 'seats'], True))
-        self.assertEqual(sorted(self.bucket.manifest()['documents']), ['roster', 'seats'])
+        self.assertEqual((status, report['published'], report['manifest']['confirmed']), (1, ['bills', 'roster', 'seats'], True))
+        self.assertEqual(sorted(self.bucket.manifest()['documents']), ['bills', 'roster', 'seats'])
         self.lists = MemberList()
         status, report, said = self.publish(1)
-        self.assertEqual((status, report['published'], report['unbuilt']), (0, ['sessions'], {}))
-        self.assertEqual(sorted(self.bucket.manifest()['documents']), ['roster', 'seats', 'sessions'])
+        self.assertEqual((status, report['published'], report['unbuilt']), (0, ['question-total', 'sessions'], {}))
+        self.assertEqual(sorted(self.bucket.manifest()['documents']), DAILY)
 
     def test_with_nothing_else_new_nothing_is_written_and_the_run_still_fails(self):
         self.publish(0)
         before = dict(self.bucket.objects)
         self.spoil()
         status, report, said = self.publish(1)
-        self.assertEqual((status, report['ok'], report['changed'], report['same']), (1, False, False, ['roster', 'seats']))
+        self.assertEqual((status, report['ok'], report['changed'], report['same']), (1, False, False, ['bills', 'roster', 'seats']))
         self.assertEqual(self.bucket.objects, before)
 
 
@@ -428,7 +433,7 @@ class ARosterUnderItsFloor(Published):
         self.vacate(50)
         status, report, said = self.publish(0)
         self.assertEqual(status, 1)
-        self.assertEqual(sorted(self.bucket.manifest()['documents']), ['seats', 'sessions'])
+        self.assertEqual(sorted(self.bucket.manifest()['documents']), ['bills', 'question-total', 'seats', 'sessions'])
 
     def test_the_same_roster_on_a_second_run_of_the_same_day_does_not_count_twice(self):
         self.publish(0)
@@ -506,6 +511,31 @@ class ARollback(Published):
         self.assertEqual(now['rolled_back_to'], '20261230T212000Z')
         self.assertEqual(self.bucket.puts[puts:], ['data/mp/v1/manifests/20270101T212000Z.json', mpdocs.MANIFEST_KEY])
         self.assertEqual((report['published'], report['rolled_back_to']), (['roster'], '20261230T212000Z'))
+
+    def test_only_the_named_documents_are_put_back_and_the_rest_stay_as_they_are(self):
+        self.publish(0)
+        first = self.bucket.manifest()
+        self.lists.vacate('S15_1', 'Died')
+        self.publish(1)
+        # an entry of another Harvester, and one of this Harvester under another name, both published since
+        now = self.bucket.manifest()
+        now['documents']['fund'] = now['documents']['sessions']
+        now['documents']['questions/S15_1.open'] = now['documents']['seats']
+        self.bucket.objects[mpdocs.MANIFEST_KEY] = json.dumps(now).encode()
+
+        with mock.patch.object(mpdocs, 'check_entry', return_value=[]):     # the two made-up entries borrow another document's bytes
+            status, report, said = self.publish(2, argv=['--rollback-to', '20261230T212000Z', '--only', 'roster'])
+        self.assertEqual(status, 0, said)
+        after = self.bucket.manifest()
+        self.assertEqual(after['documents'], dict(now['documents'], roster=first['documents']['roster']))
+        self.assertEqual((after['rolled_back_to'], after['rolled_back_only']), ('20261230T212000Z', ['roster']))
+
+        with mock.patch.object(mpdocs, 'check_entry', return_value=[]):
+            status, report, said = self.publish(3, argv=['--rollback-to', '20261230T212000Z', '--only', 'questions'])
+        self.assertEqual(status, 0, said)
+        self.assertEqual(sorted(self.bucket.manifest()['documents']), sorted([*first['documents'], 'fund']),
+                         'a document from before the kept manifest is taken out, and only one of the name asked for')
+        self.assertNotIn('S15_1', said)
 
     def test_a_time_no_manifest_was_kept_for_is_refused(self):
         self.publish(0)
@@ -644,7 +674,7 @@ class ThroughTheRealClient(Published):
         r2 = self.serve([PREPROD])
         self.assertEqual(self.publish(0, argv=['--check'])[0], 0)
         status, report, said = self.publish(0)
-        self.assertEqual((status, report['published'], report['manifest']['confirmed']), (0, ['roster', 'seats', 'sessions'], True), said)
+        self.assertEqual((status, report['published'], report['manifest']['confirmed']), (0, DAILY, True), said)
         held = r2.objects[PREPROD]
         manifest = json.loads(held[mpdocs.MANIFEST_KEY])
         self.assertEqual(sorted(held), sorted([mpdocs.MANIFEST_KEY, 'data/mp/v1/manifests/20261230T212000Z.json',
@@ -653,7 +683,7 @@ class ThroughTheRealClient(Published):
             self.assertEqual(mpdocs.check_entry(kind, found, held[found['key']]), [])
         writes = [request for request in r2.requests if request.method == 'PUT']
         self.assertEqual([request.path for request in writes][-1], f'/{PREPROD}/{mpdocs.MANIFEST_KEY}', 'the manifest last')
-        self.assertEqual([request.headers.get('if-none-match') for request in writes], ['*', '*', '*', '*', None],
+        self.assertEqual([request.headers.get('if-none-match') for request in writes], ['*', '*', '*', '*', '*', '*', None],
                          'every name but the manifest\'s is written only if the bucket does not hold it')
         before = len(r2.requests)
         status, report, said = self.publish(1)
@@ -676,8 +706,8 @@ class ThroughTheRealClient(Published):
     def test_a_write_the_bucket_did_but_answered_as_failed_is_sent_again_found_there_and_kept(self):
         r2 = self.serve([PREPROD], fail=lambda method, name, key, count: 'lost' if method == 'PUT' and 'roster.' in key and count == 1 else None)
         status, report, said = self.publish(0)
-        self.assertEqual((status, report['published']), (0, ['roster', 'seats', 'sessions']), said)
-        self.assertEqual(sorted(json.loads(r2.objects[PREPROD][mpdocs.MANIFEST_KEY])['documents']), ['roster', 'seats', 'sessions'])
+        self.assertEqual((status, report['published']), (0, DAILY), said)
+        self.assertEqual(sorted(json.loads(r2.objects[PREPROD][mpdocs.MANIFEST_KEY])['documents']), DAILY)
 
     def test_a_manifest_whose_write_or_read_back_is_cut_short_is_reported_as_unconfirmed(self):
         for method, first_cut in (('PUT', 1), ('GET', 2)):          # the first GET is the read before publishing

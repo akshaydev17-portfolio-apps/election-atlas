@@ -12,6 +12,10 @@
 //   /elections/india/data/mp/v1/<kind>.<12 hex>.json
 //     A document. Its name ends in the hash of its bytes and is never written
 //     over, so it is cached for a year. One the bucket does not hold is 404.
+//     A kind is a name (`roster`, `bills`), a name and a part
+//     (`attendance.open`), or, for a document there is one of for each seat, a
+//     name, the seat's id on the map and a part (`questions/S19_11.past`):
+//     harvest/mpdocs.py, KIND.
 //
 // The key in the bucket is the path relative to the atlas root, the rule the
 // bill PDFs follow (index.js, r2Key). Nothing else under data/mp/ is served:
@@ -21,7 +25,7 @@
 export const MP_PREFIX = "/elections/india/data/mp/";
 const ROOT = "/elections/india/";
 const MANIFEST = "data/mp/v1/manifest.json";
-const DOCUMENT = /^data\/mp\/v1\/[a-z][a-z0-9-]*\.[0-9a-f]{12}\.json$/;
+const DOCUMENT = /^data\/mp\/v1\/[a-z][a-z0-9-]*(?:\/[A-Z][0-9]{2}_[0-9]+)?(?:\.[a-z]+)?\.[0-9a-f]{12}\.json$/;
 
 /** The bucket key for a path under MP_PREFIX, or null when it is not one this Worker serves. */
 export function mpKey(pathname) {
