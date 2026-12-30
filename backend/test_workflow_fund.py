@@ -106,8 +106,8 @@ class TheFundHarvestWritesPreProdOnly(base.TheParliamentHarvestWritesPreProdOnly
                 self.assertNotIn('continue-on-error', step)
 
     def test_it_differs_from_the_first_harvesters_file_only_in_what_is_its_own(self):
-        """Step for step the two files are one, but for the script that asks, the name of the Harvester, the rollback's
-        `--only fund`, two step names and two time limits. A rule added to one and not the other shows here."""
+        """Step for step the two files are one, but for the script that asks, the name of the Harvester, the kinds each
+        rollback names, two step names and two time limits. A rule added to one and not the other shows here."""
         def shape(name):
             found = {}
             for job_name, job in jobs(name).items():
@@ -115,11 +115,19 @@ class TheFundHarvestWritesPreProdOnly(base.TheParliamentHarvestWritesPreProdOnly
                 found[job_name]['steps'] = [{key: value for key, value in step.items() if key not in ('name', 'run')} for step in job['steps']]
             return found
         self.assertEqual(shape(self.NAME), shape(base.HARVEST))
-        mine = [step['run'] for _, _, step in steps(self.NAME) if 'run' in step]
-        first = [step['run'] for _, _, step in steps(base.HARVEST) if 'run' in step]
-        same = [run.replace('harvest/fund.py', 'harvest/parliament.py').replace('--harvester fund', '--harvester parliament').replace(' --only fund', '')
-                for run in mine]
-        self.assertEqual(same, first)
+        own = {'harvest/fund.py': 'harvest/parliament.py', 'fund': 'parliament'}
+
+        def ran(name, renamed):
+            found = []
+            for _, _, step in steps(name):
+                if 'run' not in step:
+                    continue
+                found.append([])
+                for words in commands(step['run']):
+                    words = iter(words)
+                    found[-1].append([renamed.get(word, word) for word in words if word != '--only' or not next(words)])
+            return found
+        self.assertEqual(ran(self.NAME, own), ran(base.HARVEST, {}))
 
 
 if __name__ == '__main__':

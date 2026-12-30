@@ -1980,7 +1980,8 @@ class TheParliamentHarvestWritesPreProdOnly(unittest.TestCase):
 
     def test_both_ways_of_running_the_publish_step_reach_the_script(self):
         job, step = named(self.NAME, self.PUBLISHES)
-        for rollback, want in (('', ['--documents', '{tmp}/mp/documents']), ('20261230T212000Z', ['--rollback-to', '20261230T212000Z'])):
+        for rollback, want in (('', ['--documents', '{tmp}/mp/documents']),
+                               ('20261230T212000Z', ['--rollback-to', '20261230T212000Z', '--only', 'roster', '--only', 'seats', '--only', 'sessions'])):
             with self.subTest(rollback=rollback), tempfile.TemporaryDirectory() as tmp:
                 stub = Path(tmp) / 'bin'
                 stub.mkdir()

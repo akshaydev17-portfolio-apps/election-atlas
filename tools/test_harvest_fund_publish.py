@@ -385,6 +385,25 @@ class TwoHarvestersOneManifest(Weeks):
         self.assertEqual(self.roster(9, members)[0], 0)
         self.assertEqual(self.bucket.manifest()['held'], held)
 
+    def test_rolling_the_roster_back_leaves_the_fund_and_what_it_holds_as_they_are(self):
+        members = MemberList()
+        self.roster(0, members)
+        roster = dict(self.bucket.manifest()['documents'])
+        kept = day(0) + dt.timedelta(minutes=5)
+        self.set_works('S91_1', 20)
+        self.publish(0)
+        members.vacate('S15_1', 'Died')
+        self.roster(1, members)
+        self.portal.drop_works('S91_1')
+        self.publish(7)
+        before = self.bucket.manifest()
+        self.assertEqual(list(before['held']), ['fund'])
+        status, report, said = self.publish(8, argv=['--rollback-to', kept.strftime('%Y%m%dT%H%M%SZ'),
+                                                     '--only', 'roster', '--only', 'seats', '--only', 'sessions'])
+        self.assertEqual(status, 0, said)
+        now = self.bucket.manifest()
+        self.assertEqual((now['documents'], now['held']), ({**roster, 'fund': before['documents']['fund']}, before['held']))
+
     def test_what_another_harvester_published_while_this_one_was_writing_is_kept(self):
         self.publish(0)
         self.portal.add_works('S92_4')

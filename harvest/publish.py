@@ -91,8 +91,9 @@ must still be in the bucket with the bytes it names, and then that set is
 written as the current manifest. Nothing is fetched and no document is written.
 The next scheduled run publishes what the source says then, so a rollback
 holds only while the workflow is disabled or the fault is fixed. With --only
-<kind> it puts back that kind alone and leaves the others as they are: the
-fund's rollback does not move the roster. A kept manifest from before the kind
+<kind> it puts back that kind alone and leaves the others as they are: each
+workflow names its own Harvester's kinds, so neither's rollback moves the
+other's. A kept manifest from before the kind
 was first published names none, and going back to it takes the kind out of the
 manifest: the pages then show what they showed before it was published. Of a set it is the
 index that is checked; the parts it names are not read again, since nothing
@@ -578,8 +579,8 @@ def main(argv=None, bucket=None, now=None, say=None, env=None):
     ap.add_argument('--instance', required=True, choices=sorted(instances.INSTANCES), help='the instance of the job')
     ap.add_argument('--bucket', required=True, help='the bucket to publish to; it must be the instance\'s own')
     ap.add_argument('--only', action='append', metavar='KIND',
-                    help='with --rollback-to: put back this kind of document alone (fund), or take it out when the kept manifest names '
-                         'none, and leave every other kind as it is')
+                    help='with --rollback-to, once for each kind: put back the kinds named alone, or take one out when the kept manifest '
+                         'does not name it, and leave every other kind as it is')
     ap.add_argument('--report', help='write what happened here as JSON')
     args = ap.parse_args(argv)
     if args.only and not args.rollback_to:

@@ -47,10 +47,11 @@ name: Release
 #               another commit. A tag that already names this commit is left as
 #               it is and the step passes, so the job can be run again.
 #
-# The tag job is one of the three jobs of any workflow here whose token may
+# The tag job is one of the four jobs of any workflow here whose token may
 # write. The others are deploy.yml's `rows-guard-alert`, which may write issues
-# only and never runs in a release, and harvest-parliament.yml's `record`, which
-# may write contents and issues. The tag job has `contents: write`, which a push
+# only and never runs in a release, and the `record` jobs of
+# harvest-parliament.yml and harvest-fund.yml, which may write contents and
+# issues. The tag job has `contents: write`, which a push
 # of a tag needs, and nothing else. The step uses it to create one
 # tag. It never moves or deletes a tag and never forces a push: a tag of that
 # name on another commit is refused before anything is pushed, and git itself

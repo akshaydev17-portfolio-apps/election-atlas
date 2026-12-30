@@ -10,8 +10,9 @@ name: Harvest Parliament (pre-prod)
 #   the key    The job publishes with an R2 token that can read and write the
 #              objects of the bucket election-atlas-docs-preprod and can do
 #              nothing else in the account. It is kept in two secrets of the
-#              GitHub environment `preprod` that only this workflow names:
-#              MP_HARVEST_R2_ACCESS_KEY_ID and MP_HARVEST_R2_SECRET_ACCESS_KEY.
+#              GitHub environment `preprod` that only this workflow and
+#              harvest-fund.yml name: MP_HARVEST_R2_ACCESS_KEY_ID and
+#              MP_HARVEST_R2_SECRET_ACCESS_KEY.
 #              The job reads no other credential: not CLOUDFLARE_API_TOKEN, the
 #              deploy token, and nothing of the `production` environment.
 #   the guard  harvest/publish.py refuses to run unless the bucket it is given
@@ -60,7 +61,8 @@ name: Harvest Parliament (pre-prod)
 #             and compared, then the manifest, last. Nothing new writes nothing.
 #             A roster with fewer sitting members than its floor is held back
 #             and the job fails. With `rollback_to` it fetches nothing and puts
-#             back the set a kept manifest names.
+#             back the `roster`, `seats` and `sessions` a kept manifest names,
+#             and leaves every other document as it is.
 #   record    Runs whatever happened. harvest/record.py writes the check record
 #             of a publish to the branch `harvest-log`, and opens, adds to or
 #             closes the one alert issue. Its token can write this repository's
@@ -221,7 +223,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ -n "$ROLLBACK_TO" ]; then
-            python3 harvest/publish.py --instance preprod --bucket "$R2_BUCKET" --rollback-to "$ROLLBACK_TO" --report "$RUNNER_TEMP/mp/publish-report.json"
+            python3 harvest/publish.py --instance preprod --bucket "$R2_BUCKET" --rollback-to "$ROLLBACK_TO" --only roster --only seats --only sessions --report "$RUNNER_TEMP/mp/publish-report.json"
           else
             python3 harvest/publish.py --instance preprod --bucket "$R2_BUCKET" --documents "$RUNNER_TEMP/mp/documents" --report "$RUNNER_TEMP/mp/publish-report.json"
           fi

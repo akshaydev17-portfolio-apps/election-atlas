@@ -16,7 +16,8 @@ The answers have the portal's envelopes: a list of {ID, CAPTION}; tiles as
 lists of text with a no-break space before each amount, written the Indian
 way; a chart inside one named object; the works as JSON text inside JSON, with
 one last row that is the total and no work; and every answer sent as
-text/plain in ISO-8859-1.
+text/plain said to be ISO-8859-1, its text in UTF-8 and each no-break space the
+one byte 0xA0.
 
 `small_map()` writes a made-up map of three states and fourteen seats, for the
 tests that run a whole pass many times.
@@ -87,6 +88,11 @@ def indian(amount):
         groups.insert(0, head[-2:])
         head = head[:-2]
     return '\u00a0' + ','.join([*groups, last]) + '.' + paise
+
+
+def portal_bytes(doc):
+    """An answer as the portal sends it: UTF-8, but for the no-break space, which is the one byte 0xA0."""
+    return json.dumps(doc, ensure_ascii=False).encode('utf-8').replace(b'\xc2\xa0', b'\xa0')
 
 
 class Portal:
@@ -180,7 +186,7 @@ class Portal:
 
     def report(self, row):
         works = self.works.get(row, [])
-        return {'Total Works Recommended': json.dumps([*works, {'Total_Amt': float(sum(work['RECOMMENDED_AMOUNT'] for work in works))}])}
+        return {'Total Works Recommended': json.dumps([*works, {'Total_Amt': float(sum(work['RECOMMENDED_AMOUNT'] for work in works))}], ensure_ascii=False)}
 
     def answer(self, request):
         path, body = request.path[len(PATH):], request.body.decode('utf-8')
@@ -210,7 +216,7 @@ class Portal:
             return 500, {'Content-Type': 'text/html'}, b'<html><body>Error</body></html>'
         if path in self.changed:
             doc = self.changed[path](doc, body)
-        return 200, HEADERS, json.dumps(doc, ensure_ascii=False).encode('iso-8859-1')
+        return 200, HEADERS, portal_bytes(doc)
 
     @contextlib.contextmanager
     def served(self, **fetcher_settings):

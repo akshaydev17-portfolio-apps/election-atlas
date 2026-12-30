@@ -905,10 +905,10 @@ jobs:
   # commit was not deployed, and who decides. The measured total is on
   # Cloudflare's dashboard.
   #
-  # It is one of the three jobs of any workflow whose token may write anything
+  # It is one of the four jobs of any workflow whose token may write anything
   # (the others are release.yml's `tag`, which may write contents, for one tag,
-  # and harvest-parliament.yml's `record`, which may write contents and issues),
-  # and it may write issues only. It checks nothing out, holds no Cloudflare secret,
+  # and the `record` jobs of harvest-parliament.yml and harvest-fund.yml, which
+  # may write contents and issues), and it may write issues only. It checks nothing out, holds no Cloudflare secret,
   # runs in no GitHub environment (so it makes no deployment record) and runs
   # no file of the commit. The two workflows that call this one grant
   # `issues: write` for it; the deploy job itself still gets read access only.

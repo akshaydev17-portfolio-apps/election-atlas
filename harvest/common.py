@@ -14,6 +14,7 @@ Fetches use curl, because this machine's Python SSL bundle is broken (see
 countries/IN/harvest/README.md). A country's harvesters import this module as `harvest.common`
 with the repository root on sys.path.
 """
+import codecs
 import datetime as dt
 import hashlib
 import io
@@ -38,6 +39,14 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 
 class SourceShapeError(RuntimeError):
     """The source did not look the way the harvester expects. Never guess past it."""
+
+
+codecs.register_error('latin-1-bytes', lambda error: (error.object[error.start:error.end].decode('latin-1'), error.end))
+
+
+def portal_text(body):
+    """An MPLADS portal answer as text: UTF-8, and Latin-1 for the bytes that are not (the lone 0xA0 before an amount)."""
+    return body.decode('utf-8', 'latin-1-bytes')
 
 
 def sha256_bytes(b: bytes) -> str:
