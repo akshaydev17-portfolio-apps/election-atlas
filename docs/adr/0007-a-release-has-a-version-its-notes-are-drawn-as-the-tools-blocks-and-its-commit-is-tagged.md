@@ -131,6 +131,9 @@ and this change takes it before it merges ("What `v7.0.0` could not be asked", b
    pre-prod, for the owner to read there; the release, on the owner's word; then the same on
    live, with the owner's words. This change runs none of them.
 
+**Added 2026-12-30.** ADR 0009 moves the lines of decision 1 to `@v9.0.0`, and gives the gate and
+the tag step two more reasons to refuse than are named here.
+
 ## Consequences
 
 - Right after this change's merge deploys, pre-prod's page still reads "No release notes yet.":

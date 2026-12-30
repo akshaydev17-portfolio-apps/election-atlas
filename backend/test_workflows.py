@@ -629,6 +629,11 @@ class PreProdIsItsOwnPlace(unittest.TestCase):
                         self.assertRegex(uses, '^' + re.escape(TOOL) + r'(release-gate|check-env|check-access|seed|migrate|verify-deploy|release-tag|flags-check)@v\d+\.\d+\.\d+$')
         self.assertEqual(len(versions), 10)
         self.assertEqual(len(set(versions)), 1, 'every line names the same version')
+        # A floor, and not the number: before v9.0.0 the tool read a store's document from its
+        # key alone, which can answer with what the key held before the last write, and the
+        # tool requires everything that works on a store to be on v9.0.0 or later. The release
+        # gate and the tag step decide from the two release records (README, "Releases").
+        self.assertGreaterEqual(int(versions[0][1:].split('.')[0]), 9, 'a version of the tool from before v9.0.0')
 
     def test_dependabot_watches_the_actions_the_workflows_use(self):
         config = yaml.safe_load((REPO / '.github' / 'dependabot.yml').read_text(encoding='utf-8'))
