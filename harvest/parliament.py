@@ -668,7 +668,7 @@ class Check:
             late = stale(today, loksabha, sessions, self.published, total)
             if late:
                 self.said['stale'] = late
-                self.say(f'   STALE: a session is on, the question total is ahead of the published one, and that one was last read or changed {late["days"]} days ago')
+                self.say(f'   STALE: a session is on, the question total is ahead of the published one, and that one was last read or changed {STALE_DAYS} or more days ago')
         self.said['pass'].update(requests=dict(self.asked), seats_built=len(asked), seats_failed=dict(self.seats_failed))
 
     def registers(self, part, loksabha, sessions):

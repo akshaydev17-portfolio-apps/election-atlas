@@ -45,7 +45,8 @@ Sabha and about 36,000 questions.
 4. **A part that fails stops that part only.** The sound parts are published, the publish job
    fails and the alert says why. More than 11 seats failing in one run hands on no seat's
    questions. A document with fewer questions in a session, or fewer rows on a sitting date,
-   than the one published is held until it has been built on three different days. When more
+   than the one published is held until it has been built on three different days. A seat's held
+   entry is dropped once the roster shows it has no sitting member. When more
    than 11 seats have a document held or not built, no seat's document and no new question total
    is published. The accepted plan's rule "3 days behind, even if every run was green" is met
    differently: any run that fails to hand on a moved total fails its job and alerts that same

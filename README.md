@@ -659,7 +659,8 @@ answer and not for the world: the job stops asking, and no seat's questions are 
 that run. A document with **fewer** of something than the version published before it (a member's
 questions in a session, the rows of a register that was out) is held like a short roster: not
 published, the run fails and alerts, and it is released once the same document has been built on
-three different days. When more than 11 seats have a document held or not built, no seat's
+three different days. A seat's held entry is dropped once the roster shows it has no sitting
+member. When more than 11 seats have a document held or not built, no seat's
 document and no new question total is published. A run that does not hand on a moved question total
 fails and alerts that same day; if a session is on, the total is then ahead of the published one, and
 that one was last read or changed three or more days ago, the alert also says so.

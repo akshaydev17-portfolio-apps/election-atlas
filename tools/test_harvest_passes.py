@@ -409,6 +409,17 @@ class PublishedPasses(Published):
         self.assertEqual((status, report['held']), (0, {}), said)
         self.assertIn(f'questions/{fell}.open', report['published'])
 
+    def test_what_is_held_for_a_seat_that_falls_vacant_is_dropped_and_the_run_succeeds(self):
+        first = self.first()
+        uid, mpsno = next((uid, mpsno) for uid, mpsno in sorted(sitting(self.lists).items()) if mpsno % 3 == 2)
+        self.lists.questions[mpsno] = self.lists.questions[mpsno][:1]
+        status, report, said = self.publish(1, documents=self.harvest(day(1), today=SITTING_DAY, published=first))
+        self.assertEqual(status, 1, said)
+        self.assertTrue(report['held'])
+        self.lists.vacate(uid, 'Resigned')
+        status, report, said = self.publish(2, documents=self.harvest(day(2), published=self.bucket.manifest()))
+        self.assertEqual((status, report['held'], self.bucket.manifest()['held']), (0, {}, {}), said)
+
     def test_an_empty_answer_for_a_register_that_was_published_holds_the_attendance_document(self):
         first = self.first()
         self.lists.not_out = {'2026-12-24'}
@@ -574,7 +585,7 @@ class TheRecordOfAPass(unittest.TestCase):
         ok, docs, index, report, said, requests, files = run(lists, today=SITTING_DAY, published=published)
         self.assertNotIn('question-total', docs)
         self.assertEqual(report['stale'], late)
-        self.assertIn('STALE: a session is on, the question total is ahead of the published one, and that one was last read or changed 3 days ago', said)
+        self.assertIn('STALE: a session is on, the question total is ahead of the published one, and that one was last read or changed 3 or more days ago', said)
         self.assertNotIn(str(lists.total()), said)
         failed = {'ok': False, 'changed': False, 'manifest': None, 'published': [], 'same': ['roster'], 'held': {}, 'unbuilt': index['unbuilt'], 'notes': []}
         status, said = self.record(report, failed, ('success', 'success', 'failure'))

@@ -57,7 +57,9 @@ already, to ask sansad.in only for what can have changed.
      after publishing the rest. A document is also held when it has fewer of
      something than the version published before it (harvest/mpdocs.py,
      measures: a member's questions in a session, the rows of a sitting date):
-     that version is read from the bucket and compared. When more than 11
+     that version is read from the bucket and compared. A seat's held entry is
+     dropped when a roster of this run that is not itself held shows the seat
+     has no sitting member: its document is not built again. When more than 11
      seats (2% of 543) have a document that is held or could not be built in
      one run, no seat's document is published from that run, and no new question
      total, which would say they had been read: that many at once is a block or
@@ -365,6 +367,9 @@ def publish(documents, bucket, now, say=print):
             report['held'][kind] = holding
         else:
             report['same' if what == 'same' else 'published'].append(kind)
+    if 'roster' in stored and 'roster' not in report['held']:
+        vacant = {uid for uid, found in json.loads(stored['roster'])['data']['seats'].items() if not found['sitting']}
+        held = {kind: entry for kind, entry in held.items() if seat(kind) not in vacant}
     for kind, said in sorted(of_seats.items()):
         for logged in sorted(said):
             say(f'{kind}, a document for a seat: {"all" if len(said) == 1 else "some"} {logged}')
