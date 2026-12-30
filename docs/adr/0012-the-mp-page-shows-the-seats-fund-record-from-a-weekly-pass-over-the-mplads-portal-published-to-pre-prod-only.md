@@ -122,9 +122,11 @@ What was known when this was built:
    production secret, no database. Its own: the name, the schedule (Saturday 20:43 UTC), the
    concurrency group, the Harvester it runs, the time limits (240 minutes for the harvest job,
    which stops itself at 225; 30 for the publish), `--only fund` on the rollback and
-   `--harvester fund` on the record. `backend/test_workflow_fund.py` runs every rule of the
-   roster's workflow over it and fails on any other difference between the two files. Its tool
-   line is `check-env@v9.0.0`, the twelfth.
+   `--harvester fund` on the record. It also lacks what only the first Harvester has: the `full`
+   and `rollback_of` inputs and the hand-over of the published manifest to the harvest job.
+   `backend/test_workflow_fund.py` runs the rules of the first workflow over it, leaving out or
+   rewriting those that do not apply, and compares the two files job for job and step for step.
+   Its tool line is `check-env@v9.0.0`, the twelfth.
 
 10. **The public log says what happened, not how much, and not where.** The scripts print each
     kind of request with its status and attempts, each check by name, and whether the set was
@@ -245,8 +247,8 @@ next daily roster run publishes the roster again.
 
 ## Files this change shares with the other steps
 
-The Parliament-record step is built from the same base and is expected to change some of the
-same files. This change touched, beyond its own new files: `harvest/common.py`,
+The Parliament-record step (ADR 0013) was built from the same base and merged first; this change
+was then rebased onto it. Beyond its own new files, this change touched: `harvest/common.py`,
 `harvest/validate.py`, `harvest/seatmatch.py`, `harvest/publish.py`, `harvest/record.py`,
 `tools/test_harvest_publish.py` (one count), `backend/src/mpdocs.js`, `backend/src/test_index.mjs`,
 `backend/test_workflows.py`, `frontend/lib/mp.ts`, `frontend/lib/mp.test.ts`,

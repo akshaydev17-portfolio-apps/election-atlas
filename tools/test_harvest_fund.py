@@ -173,8 +173,11 @@ class TheWholeMap(unittest.TestCase):
     def test_the_log_names_no_seat_and_holds_no_figure_of_the_data(self):
         counted = self.ran.report['sets']['fund']['counted']
         self.assertEqual((counted['seats'], counted['states'], counted['rows']), (543, 36, 543))
+        # the pass's own start time is not a figure of the data, and its minutes or seconds may read as one
+        started, log = self.ran.log.split('\n', 1)
+        self.assertRegex(started, r'^Weekly pass started [0-9T:-]+Z; client string: ')
         for value in {*counted.values(), len(self.ran.requests)} - {0}:
-            self.assertNotRegex(self.ran.log, rf'(?<![0-9A-Za-z]){value}(?![0-9A-Za-z])')
+            self.assertNotRegex(log, rf'(?<![0-9A-Za-z]){value}(?![0-9A-Za-z])')
         self.assertNotRegex(self.ran.log, SEAT_ID)
         self.assertNotIn('MEMBER', self.ran.log.upper().replace('MEMBER ROWS', ''))
 

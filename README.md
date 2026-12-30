@@ -769,9 +769,9 @@ not measured: the harvest job is cut off at 170 minutes and the fetcher stops as
 A Lok Sabha seat's MPLADS record (the allocated limit, the works recommended, sanctioned and
 completed, the expenditure, and each work) is read from the eSAKSHI MPLADS portal by a second
 scheduled Harvester, once a week, for every seat of the map. It uses the Parliament-record
-Harvester's fetcher, publish, check record and alert, and the same key and guard: everything
-under "The MP documents" above about pre-prod only, the two locks, the public log and the
-hand-run commands holds for it, with `harvest-fund.yml` for `harvest-parliament.yml`. ADR 0012
+Harvester's fetcher, publish, check record and alert, and the same key and guard: what
+"The MP documents" above says about pre-prod only, the two locks and the public log holds for it,
+with `harvest-fund.yml` for `harvest-parliament.yml`; its hand-run commands are below. ADR 0012
 records the decisions, where the build left the accepted plan, and what is still unproven.
 
 **The committed files stay for now.** `data/mplads/` holds a record, fetched by hand, for 82
@@ -999,8 +999,8 @@ reads them). `harvest-parliament.yml` uses neither that token nor the environmen
 its `ready` and `publish` jobs name the environment `preprod` with
 `deployment: false`, which gives a job the environment's secrets and makes no deployment record,
 and they read only the job's own key and the account's id from it (above, "The MP documents").
-`harvest-fund.yml` is the same file but for what is the fund's own (its name, schedule, time
-limits, Harvester and rollback), and `backend/test_workflow_fund.py` holds it to that.
+`harvest-fund.yml` is built the same way (ADR 0012, decision 9, says where the two differ), and
+`backend/test_workflow_fund.py` holds it to that.
 
 ### How new data and a migration reach each database
 
