@@ -339,7 +339,7 @@ jobs:
       # variable, never as text of a script.
       - name: Release gate (production)
         if: inputs.environment == 'production'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v9.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v10.0.0
         with:
           sha: ${{ env.SHA }}
           version: ${{ inputs.version }}
@@ -379,7 +379,7 @@ jobs:
       # prefixes are given here; with them given, a config that states routes at
       # its top level is refused too.
       - name: Refuse a config whose pre-prod environment could touch a live resource
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v9.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v10.0.0
         with:
           domain: ${{ env.DOMAIN }}
           path: |
@@ -393,7 +393,7 @@ jobs:
 
       - name: Refuse to deploy unless the pre-prod hostname is behind its sign-in app (preprod)
         if: env.ENVIRONMENT == 'preprod'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-access@v9.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-access@v10.0.0
         with:
           env: preprod
           domain: ${{ env.DOMAIN }}
@@ -525,7 +525,7 @@ jobs:
       # atlas stores none).
       - name: Replace the pre-prod database with a copy of the live one (preprod)
         if: inputs.environment == 'preprod' && steps.copy.outputs.copy == 'yes'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/seed@v9.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/seed@v10.0.0
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -538,7 +538,7 @@ jobs:
       # release reaches here, after the release gate above. With none pending
       # the tool writes nothing.
       - name: Apply pending migrations to this environment's database
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/migrate@v9.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/migrate@v10.0.0
         with:
           env: ${{ inputs.environment }}
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -797,7 +797,7 @@ jobs:
           $WRANGLER deploy $WRANGLER_ENV --tag "$SHA" --message "$SHA" | tee ../deploy.log
 
       - name: Cloudflare must say the Worker is running this commit
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/verify-deploy@v9.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/verify-deploy@v10.0.0
         with:
           env: ${{ env.ENVIRONMENT }}
           sha: ${{ env.SHA }}
