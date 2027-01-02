@@ -1,0 +1,45 @@
+{
+ "commit": "1331cf85edb5eb8fe68578f53973c0c0bf5e73a3",
+ "documents": {
+  "attendance.open": {
+   "after": "e76a3473f50b7b65dc48e9776cefcb92a12726b96f21a7d8339d09b5535b60cf",
+   "before": "3423863d37b24af92a8300dc825b3148ca62400b467ed9294611dd8d6eefe425"
+  },
+  "bills": {
+   "after": "fe142be185a6017e9be668bb1364f4cbd9f0cde24ff76c69f6c6eaf7cff7723d",
+   "before": "fe142be185a6017e9be668bb1364f4cbd9f0cde24ff76c69f6c6eaf7cff7723d"
+  },
+  "question-total": {
+   "after": "849dc09a53d07b29ec2bb779471f1f0b70de0c610da32cdee7f410f448fe1063",
+   "before": "849dc09a53d07b29ec2bb779471f1f0b70de0c610da32cdee7f410f448fe1063"
+  },
+  "roster": {
+   "after": "ba86050bce55311dbf63ef0f922f160bc4b79b4903af1a3f319e59582450f550",
+   "before": "ba86050bce55311dbf63ef0f922f160bc4b79b4903af1a3f319e59582450f550"
+  },
+  "seats": {
+   "after": "153c7924f2d388321ee49459507de8126b883b7ecf082e620f16c07fc4733f86",
+   "before": "153c7924f2d388321ee49459507de8126b883b7ecf082e620f16c07fc4733f86"
+  },
+  "sessions": {
+   "after": "625d94147cdd7305260546e35f14fe926371518daefc20a65a6acf4f51c0bcaa",
+   "before": "625d94147cdd7305260546e35f14fe926371518daefc20a65a6acf4f51c0bcaa"
+  }
+ },
+ "harvester": "parliament",
+ "held": {},
+ "instance": "preprod",
+ "manifest": {
+  "confirmed": true,
+  "sha256": "488b993570a8618bf1c7a066bf08ad33d443b4fe6372d2d7a0b4ef03781aee73",
+  "stamp": "20270102T022753Z"
+ },
+ "notes": [],
+ "published": [
+  "attendance.open"
+ ],
+ "rolled_back_to": null,
+ "run": "https://github.com/akshaydev17-portfolio-apps/election-atlas/actions/runs/53232658000",
+ "seats_changed": {},
+ "unbuilt": {}
+}
